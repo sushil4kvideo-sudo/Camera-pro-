@@ -57,6 +57,12 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     private var height = 0
     private var loggedImportFailure = false
     private var loggedZeroCopy = false
+    // A saturated source ring means the GPU has not finished sampling earlier camera buffers.
+    // Track this explicitly so the next on-device report can prove whether fence waits are stalling.
+    private var sourceSlotFenceWaitCount = 0L
+    private var sourceSlotFenceWaitTotalNs = 0L
+    private var sourceSlotFenceWaitMaxNs = 0L
+    private var pendingSourceSamplingHighWatermark = 0
 
     /**
      * Attempts the zero-copy path. On success this renderer takes ownership of the acquired image
@@ -143,6 +149,10 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
                     fence = fence,
                     image = frame.image,
                 )
+                pendingSourceSamplingHighWatermark = maxOf(
+                    pendingSourceSamplingHighWatermark,
+                    pendingSourceSampling.size,
+                )
                 imageHandle = 0L // Ownership moved to pendingSourceSampling.
             }
 
@@ -175,20 +185,40 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
      */
     private fun acquireSourceTextureSlot(): Int {
         pollCompletedSourceSampling()
-        val occupied = pendingSourceSampling.mapTo(mutableSetOf()) { it.slot }
+        // Avoid allocating a temporary Set on every 4K frame.
         for (offset in sourceTextureIds.indices) {
             val slot = (nextSourceTextureSlot + offset) % sourceTextureIds.size
-            if (slot !in occupied) {
+            if (pendingSourceSampling.none { it.slot == slot }) {
                 nextSourceTextureSlot = (slot + 1) % sourceTextureIds.size
                 return slot
             }
         }
 
         val oldest = pendingSourceSampling.firstOrNull() ?: return 0
+        val waitStartedNs = System.nanoTime()
         waitForSourceSampling(oldest)
+        val waitDurationNs = (System.nanoTime() - waitStartedNs).coerceAtLeast(0L)
+        sourceSlotFenceWaitCount += 1L
+        sourceSlotFenceWaitTotalNs += waitDurationNs
+        sourceSlotFenceWaitMaxNs = maxOf(sourceSlotFenceWaitMaxNs, waitDurationNs)
         pendingSourceSampling.remove(oldest)
         nextSourceTextureSlot = (oldest.slot + 1) % sourceTextureIds.size
         return oldest.slot
+    }
+
+    fun diagnosticsSnapshot(): String {
+        val averageWaitMs = if (sourceSlotFenceWaitCount == 0L) 0.0 else {
+            sourceSlotFenceWaitTotalNs.toDouble() / sourceSlotFenceWaitCount / 1_000_000.0
+        }
+        return listOf(
+            "eisSourceTextureSlots=" + SOURCE_TEXTURE_SLOT_COUNT,
+            "eisSourceFenceWaitCount=" + sourceSlotFenceWaitCount,
+            "eisSourceFenceWaitAverageMs=" +
+                String.format(java.util.Locale.US, "%.3f", averageWaitMs),
+            "eisSourceFenceWaitMaxMs=" +
+                String.format(java.util.Locale.US, "%.3f", sourceSlotFenceWaitMaxNs / 1_000_000.0),
+            "eisSourceFencePendingHighWatermark=" + pendingSourceSamplingHighWatermark,
+        ).joinToString("\n")
     }
 
     private fun pollCompletedSourceSampling() {
@@ -365,7 +395,7 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     }
 
     private companion object {
-        const val SOURCE_TEXTURE_SLOT_COUNT = 3
+        const val SOURCE_TEXTURE_SLOT_COUNT = 6
 
         val VERTEX_SHADER = """
             #version 300 es
