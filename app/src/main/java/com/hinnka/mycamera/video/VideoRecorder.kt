@@ -44,7 +44,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -124,6 +127,20 @@ class VideoRecorder(
     private val realtimeFrameLock = Any()
     private val videoCodecLock = Any()
     private val audioCodecLock = Any()
+
+    // MediaMuxer writes can take tens of milliseconds on removable or contended storage.
+    // Serialize them on a bounded worker so codec draining does not hold encoder output
+    // buffers while waiting for storage. CallerRunsPolicy is the bounded backpressure
+    // fallback: it engages only when the writer has already accumulated 48 samples.
+    private val muxerWriteExecutor = ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(48),
+        { task -> Thread(task, "Photon-MuxerWriter") },
+        ThreadPoolExecutor.CallerRunsPolicy(),
+    )
 
     @Volatile
     private var isRecording = false
@@ -642,14 +659,15 @@ class VideoRecorder(
                 acceptStopDrainFrames = false
                 withContext(renderDispatcher) {
                     drainRealtimeFrames(allowWhenStopping = true)
-                    // Snapshot EIS queue state before pausing the last session resets its counters.
-                    finishVideoDiagnostics()
                     renderer?.pauseStabilization()
                     signalVideoEndOfInputStream()
                 }
                 queueAudioEndOfStream()
                 videoDrainJob?.join()
                 audioDrainJob?.join()
+                awaitMuxerWrites()
+                // Include the final encoder output and completed muxer writes in the report.
+                finishVideoDiagnostics()
 
                 if (sharedTimelineVideoEndReporter != null) {
                     val videoEndPtsUs = normalizedSpecialVideoEndPtsUs()
@@ -1881,14 +1899,7 @@ class VideoRecorder(
             if (sharedTimelineVideoEndReporter != null) {
                 enqueueSpecialVideoTailSampleLocked(isVideo, buffer, info)
             } else {
-                val sampleBuffer = buffer.duplicate()
-                sampleBuffer.position(info.offset)
-                sampleBuffer.limit(info.offset + info.size)
-                writeEncodedSampleLocked(
-                    isVideo = isVideo,
-                    buffer = sampleBuffer.slice(),
-                    info = info,
-                )
+                enqueueMuxerSampleLocked(isVideo, buffer, info)
             }
         }
     }
@@ -1909,6 +1920,36 @@ class VideoRecorder(
             data = sampleBytes,
             info = copiedInfo,
         )
+    }
+
+    /**
+     * Copies the codec-owned output buffer before it is released, then schedules the muxer write.
+     * Calls are made while holding muxerLock, so the single writer observes the same inter-track
+     * order as the encoder drain callbacks. The worker takes muxerLock only while writing.
+     */
+    private fun enqueueMuxerSampleLocked(
+        isVideo: Boolean,
+        buffer: ByteBuffer,
+        info: MediaCodec.BufferInfo,
+    ) {
+        val sample = copyEncodedSample(buffer, info)
+        muxerWriteExecutor.execute {
+            synchronized(muxerLock) {
+                writeEncodedSampleLocked(
+                    isVideo = isVideo,
+                    buffer = ByteBuffer.wrap(sample.data),
+                    info = sample.info,
+                )
+            }
+        }
+    }
+
+    private suspend fun awaitMuxerWrites() {
+        withContext(Dispatchers.IO) {
+            // A barrier submitted after the last encoded sample completes only after all
+            // preceding samples have been committed to the muxer.
+            muxerWriteExecutor.submit {}.get()
+        }
     }
 
     private fun normalizeSampleInfo(
@@ -2170,7 +2211,7 @@ class VideoRecorder(
             if (sharedTimelineVideoEndReporter != null) {
                 enqueueSpecialVideoTailSampleLocked(true, ByteBuffer.wrap(sample.data), sample.info)
             } else {
-                writeEncodedSampleLocked(
+                enqueueMuxerSampleLocked(
                     isVideo = true,
                     buffer = ByteBuffer.wrap(sample.data),
                     info = sample.info,
@@ -2183,7 +2224,7 @@ class VideoRecorder(
             if (sharedTimelineVideoEndReporter != null) {
                 enqueueSpecialVideoTailSampleLocked(false, ByteBuffer.wrap(sample.data), sample.info)
             } else {
-                writeEncodedSampleLocked(
+                enqueueMuxerSampleLocked(
                     isVideo = false,
                     buffer = ByteBuffer.wrap(sample.data),
                     info = sample.info,
@@ -2224,6 +2265,9 @@ class VideoRecorder(
         val privateFile = privateOutputFile
         if (output == null && privateFile == null) return null
         var muxerStopSucceeded = false
+
+        // Finish startup buffering while protected by muxerLock, then release the lock before
+        // waiting for the writer. The writer itself needs muxerLock to commit each sample.
         synchronized(muxerLock) {
             if (!muxerStarted && videoFormat != null) {
                 maybeStartMuxerLocked()
@@ -2237,8 +2281,13 @@ class VideoRecorder(
                     flushPendingSamplesLocked()
                 }
             }
-
             flushPendingSamplesLocked()
+        }
+
+        // Do not stop/release MediaMuxer while asynchronous samples are still being written.
+        awaitMuxerWrites()
+
+        synchronized(muxerLock) {
             if (sharedTimelineVideoEndReporter != null && sharedTimelineEndResolved) {
                 flushSpecialVideoTailLocked(sharedTimelineResolvedCommonEndUs)
             }
@@ -2371,6 +2420,7 @@ class VideoRecorder(
     }
 
     private suspend fun cleanup() {
+        awaitMuxerWrites()
         finishVideoDiagnostics()
         releaseCaptureResources()
 
@@ -2516,6 +2566,7 @@ class VideoRecorder(
         }
         scope.cancel()
         renderDispatcher.close()
+        muxerWriteExecutor.shutdown()
     }
 }
 
