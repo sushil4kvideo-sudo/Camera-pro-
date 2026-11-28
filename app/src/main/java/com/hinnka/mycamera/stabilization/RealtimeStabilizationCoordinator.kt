@@ -1440,7 +1440,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
         @Synchronized
         fun dequeueFrame(): StabilizationFrame? = dequeueFrameThrough(Long.MAX_VALUE)
 
-        /** Photo preview presents the freshest pose; recording keeps the sequential API. */
+        /** Preview presents the freshest pose; recording and Live Photo use sequential dequeueFrame(). */
         @Synchronized
         fun dequeueLatestFrame(): StabilizationFrame? {
             if (!active) return null
