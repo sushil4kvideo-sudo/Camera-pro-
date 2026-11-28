@@ -206,6 +206,9 @@ internal class VideoFrameDiagnostics(
         val yuvFallbackFrames = metric(rendererSnapshot, "eisYuvFallbackFrames")
         val cameraCaptureMissing = metric(eisSnapshot, "captureEstimatedMissing")
         val imageReaderMissing = metric(eisSnapshot, "imageEstimatedMissing")
+        val sensorExposureAverageMs = metricDouble(eisSnapshot, "sensorExposureAverageMs")
+        val sensorFrameDurationAverageMs = metricDouble(eisSnapshot, "sensorFrameDurationAverageMs")
+        val sensorFrameDurationMaxMs = metricDouble(eisSnapshot, "sensorFrameDurationMaxMs")
         val nativeAverageMs = metricDouble(eisSnapshot, "nativeProcessAverageMs")
         val eisImageAverageMs = metricDouble(rendererSnapshot, "eisImageRenderAverageMs")
         val eisImageMaxMs = metricDouble(rendererSnapshot, "eisImageRenderMaxMs")
@@ -219,6 +222,20 @@ internal class VideoFrameDiagnostics(
             diagnosis += "EIS+ feeder/image pairing lost frames: queueOverflow=" + eisOverflow +
                 ", missingMetadata=" + eisMissingMetadata + ", resultImageMissing=" + eisMissingImages +
                 ". Inspect look-ahead depth, ImageReader pressure and timestamp matching."
+        }
+        if (sensorFrameDurationAverageMs > budgetMs * 1.05) {
+            diagnosis += "Camera2 SENSOR_FRAME_DURATION averages " +
+                String.format(Locale.US, "%.2f", sensorFrameDurationAverageMs) +
+                " ms (max " + String.format(Locale.US, "%.2f", sensorFrameDurationMaxMs) +
+                " ms), above the " + String.format(Locale.US, "%.2f", budgetMs) +
+                " ms frame budget. The source sensor/HAL is already delivering below-target cadence; " +
+                "inspect the active AE FPS range, exposure priority and selected YUV stream duration."
+        }
+        if (sensorExposureAverageMs > budgetMs * 1.05) {
+            diagnosis += "Average sensor exposure is " +
+                String.format(Locale.US, "%.2f", sensorExposureAverageMs) +
+                " ms, longer than the " + String.format(Locale.US, "%.2f", budgetMs) +
+                " ms frame budget. Auto-exposure or a manual shutter setting can prevent true 30-fps capture."
         }
         if (cameraCaptureMissing > 0L) {
             diagnosis += "Camera2 CaptureResult SENSOR_TIMESTAMP cadence has about " + cameraCaptureMissing +
