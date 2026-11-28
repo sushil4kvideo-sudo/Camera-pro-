@@ -223,8 +223,11 @@ class RealtimeStabilizationCoordinator(context: Context) {
             DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD + 3
         private const val MIN_OPTICAL_CORRECTION_SAMPLES_PER_FRAME = 2
         private const val DIAGNOSTIC_30FPS_INTERVAL_NS = 1_000_000_000L / 30L
+        // The setting allows 10 look-ahead frames. Do not size the feeder from the native
+        // profile's 7-frame default: reserve 10 more slots for GPU leases, both EIS consumers,
+        // and short scheduling bursts, then keep two additional ImageReader acquisition slots.
         private const val MAX_BUFFERED_STABILIZATION_IMAGES =
-            STABILIZATION_LOOKAHEAD_FRAME_COUNT + 8
+            MAX_VIDEO_STABILIZATION_LOOKAHEAD + 10
         const val STABILIZATION_IMAGE_READER_MAX_IMAGES =
             MAX_BUFFERED_STABILIZATION_IMAGES + 2
     }
@@ -296,6 +299,13 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private var diagnosticImageQueueOverflow = 0L
     private var diagnosticResultImageMissing = 0L
     private var diagnosticResultQueueTrimmed = 0L
+    private var diagnosticSensorExposureSamples = 0L
+    private var diagnosticSensorExposureTotalNs = 0L
+    private var diagnosticSensorExposureMaxNs = 0L
+    private var diagnosticSensorFrameDurationSamples = 0L
+    private var diagnosticSensorFrameDurationTotalNs = 0L
+    private var diagnosticSensorFrameDurationMaxNs = 0L
+    private var diagnosticReportedAeTargetFpsRange = "unavailable"
     private var consecutiveHalStabilizationConflictCount = 0
     private var rawGyroCallbackCount = 0L
     private var opticalCorrectionSourceActive = false
@@ -505,6 +515,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
         val externalMagnification = externalLensStabilizationConfig
             .magnificationFor(stabilizationCameraId)
         val timestampNs = value(CaptureResult.SENSOR_TIMESTAMP) ?: return
+        val reportedAeTargetFpsRange =
+            value(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE)?.toString() ?: "unavailable"
         val reportedFocalLengthMm = value(CaptureResult.LENS_FOCAL_LENGTH)
             ?.coerceAtLeast(0f) ?: 0f
         val metadata = FrameMetadata(
@@ -531,6 +543,23 @@ class RealtimeStabilizationCoordinator(context: Context) {
         synchronized(lock) {
             captureResultCount += 1L
             diagnosticCaptureResultFrames += 1L
+            diagnosticReportedAeTargetFpsRange = reportedAeTargetFpsRange
+            if (metadata.exposureTimeNs > 0L) {
+                diagnosticSensorExposureSamples += 1L
+                diagnosticSensorExposureTotalNs += metadata.exposureTimeNs
+                diagnosticSensorExposureMaxNs = maxOf(
+                    diagnosticSensorExposureMaxNs,
+                    metadata.exposureTimeNs,
+                )
+            }
+            if (metadata.frameDurationNs > 0L) {
+                diagnosticSensorFrameDurationSamples += 1L
+                diagnosticSensorFrameDurationTotalNs += metadata.frameDurationNs
+                diagnosticSensorFrameDurationMaxNs = maxOf(
+                    diagnosticSensorFrameDurationMaxNs,
+                    metadata.frameDurationNs,
+                )
+            }
             val requestedVideoStabilization = request?.get(
                 CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
             )
@@ -1027,6 +1056,13 @@ class RealtimeStabilizationCoordinator(context: Context) {
         diagnosticImageQueueOverflow = 0L
         diagnosticResultImageMissing = 0L
         diagnosticResultQueueTrimmed = 0L
+        diagnosticSensorExposureSamples = 0L
+        diagnosticSensorExposureTotalNs = 0L
+        diagnosticSensorExposureMaxNs = 0L
+        diagnosticSensorFrameDurationSamples = 0L
+        diagnosticSensorFrameDurationTotalNs = 0L
+        diagnosticSensorFrameDurationMaxNs = 0L
+        diagnosticReportedAeTargetFpsRange = "unavailable"
     }
 
     private fun resetFeederLocked() {
@@ -1504,6 +1540,11 @@ class RealtimeStabilizationCoordinator(context: Context) {
     fun videoDiagnosticsSnapshot(): String = synchronized(lock) {
         val nativeAverageMs = if (diagnosticNativeProcessCount <= 0L) 0.0 else
             diagnosticNativeProcessTotalNs.toDouble() / diagnosticNativeProcessCount / 1_000_000.0
+        val sensorExposureAverageMs = if (diagnosticSensorExposureSamples <= 0L) 0.0 else
+            diagnosticSensorExposureTotalNs.toDouble() / diagnosticSensorExposureSamples / 1_000_000.0
+        val sensorFrameDurationAverageMs = if (diagnosticSensorFrameDurationSamples <= 0L) 0.0 else
+            diagnosticSensorFrameDurationTotalNs.toDouble() /
+                diagnosticSensorFrameDurationSamples / 1_000_000.0
         listOf(
             "cameraSupported=" + isCurrentCameraSupported,
             "gyroReady=" + gyroSourceReady,
@@ -1512,6 +1553,21 @@ class RealtimeStabilizationCoordinator(context: Context) {
             "inputSize=" + nativeFrameWidth + "x" + nativeFrameHeight,
             "lookaheadFrames=" + nativeLookaheadFrames,
             "captureResults=" + diagnosticCaptureResultFrames,
+            "actualAeTargetFpsRange=" + diagnosticReportedAeTargetFpsRange,
+            "sensorExposureSamples=" + diagnosticSensorExposureSamples,
+            "sensorExposureAverageMs=" + String.format(
+                java.util.Locale.US, "%.3f", sensorExposureAverageMs
+            ),
+            "sensorExposureMaxMs=" + String.format(
+                java.util.Locale.US, "%.3f", diagnosticSensorExposureMaxNs / 1_000_000.0
+            ),
+            "sensorFrameDurationSamples=" + diagnosticSensorFrameDurationSamples,
+            "sensorFrameDurationAverageMs=" + String.format(
+                java.util.Locale.US, "%.3f", sensorFrameDurationAverageMs
+            ),
+            "sensorFrameDurationMaxMs=" + String.format(
+                java.util.Locale.US, "%.3f", diagnosticSensorFrameDurationMaxNs / 1_000_000.0
+            ),
             "imageFrames=" + diagnosticImageFrames,
             "boundaries=" + diagnosticBoundaryFrames,
             "nativeFrameAttempts=" + diagnosticNativeProcessCount,
