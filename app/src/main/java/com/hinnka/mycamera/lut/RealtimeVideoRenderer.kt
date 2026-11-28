@@ -1680,7 +1680,7 @@ class RealtimeVideoRenderer(
                 it.key + ":" + it.value
             },
             "stabilization=" + stabilizationDiagnostics(),
-        ).joinToString("\n")
+        ).joinToString("\n") + "\n" + mgcEisHardwareBufferRenderer.diagnosticsSnapshot()
     }
 
     @Synchronized
