@@ -112,9 +112,9 @@ internal class VideoFrameDiagnostics(
         isHardwareAccelerated: Boolean,
         size: Size,
         bitrate: Int,
-        bitrateRange: String = "unavailable",
         profile: String,
         colorPipeline: String,
+        bitrateRange: String = "unavailable",
     ) {
         encoderName = name
         encoderMime = mime
