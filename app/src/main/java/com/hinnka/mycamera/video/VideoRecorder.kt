@@ -1113,6 +1113,7 @@ class VideoRecorder(
                         isHardwareAccelerated = candidate.codecInfo.isHardwareAccelerated,
                         size = candidateSize,
                         bitrate = videoBitrate,
+                        bitrateRange = "${capabilities.videoCapabilities.bitrateRange.lower}..${capabilities.videoCapabilities.bitrateRange.upper}",
                         profile = resolvedColorConfig.codecProfile?.toString() ?: "unavailable",
                         colorPipeline = resolvedColorConfig.pipeline.toString(),
                     )
@@ -1123,7 +1124,9 @@ class VideoRecorder(
                             "preferredMime=$preferredMime, hardware=${candidate.codecInfo.isHardwareAccelerated}, " +
                             "encoder=${candidateSize.width}x${candidateSize.height}, " +
                             "requestedCanvas=${requestedOutputSize.width}x${requestedOutputSize.height}, " +
-                            "sizeFallback=${sizeIndex > 0}, bitrateMode=${if (bitrateMode == 2) "CBR" else "VBR"}, " +
+                            "sizeFallback=${sizeIndex > 0}, requestedBitrateBps=$requestedVideoBitrate, " +
+                            "supportedBitrateRange=${capabilities.videoCapabilities.bitrateRange}, configuredBitrateBps=$videoBitrate, " +
+                            "bitrateMode=${if (bitrateMode == 2) "CBR" else "VBR"}, " +
                             "colorPipeline=${resolvedColorConfig.pipeline}, colorStandard=${resolvedColorConfig.colorStandard}, " +
                             "colorTransfer=${resolvedColorConfig.colorTransfer}, colorRange=${resolvedColorConfig.colorRange}, " +
                             "codecProfile=${resolvedColorConfig.codecProfile}, " +
