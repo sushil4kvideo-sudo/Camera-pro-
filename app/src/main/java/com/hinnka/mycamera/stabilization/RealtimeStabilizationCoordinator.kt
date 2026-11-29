@@ -458,8 +458,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private fun drainQueuedGyroSamples() {
         try {
             val batch = ArrayList<QueuedGyroSample>(MAX_GYRO_SAMPLES_PER_FEEDER_BATCH)
-            repeat(MAX_GYRO_SAMPLES_PER_FEEDER_BATCH) {
-                val sample = queuedGyroSamples.poll() ?: return@repeat
+            for (index in 0 until MAX_GYRO_SAMPLES_PER_FEEDER_BATCH) {
+                val sample = queuedGyroSamples.poll() ?: break
                 batch.add(sample)
             }
 
@@ -468,36 +468,37 @@ class RealtimeStabilizationCoordinator(context: Context) {
                     diagnosticGyroDrainBatchCount += 1L
                     diagnosticGyroDrainMaxBatchSize = maxOf(diagnosticGyroDrainMaxBatchSize, batch.size)
                     batch.forEach { sample ->
-                    recordFeederQueueDelayLocked(sample.queuedAtNs)
-                    if (sample.submittedGeneration != cameraTimelineGeneration) {
-                        return@forEach
-                    }
-                    rawGyroCallbackCount += 1L
-                    if (rawGyroCallbackCount <= 3L || rawGyroCallbackCount % 500L == 0L) {
-                        PLog.i(
-                            TAG,
-                            "MGC raw gyro callback #$rawGyroCallbackCount: " +
-                                "sensorType=${sample.sensorType}, values=3, ts=${sample.timestampNs}",
+                        recordFeederQueueDelayLocked(sample.queuedAtNs)
+                        if (sample.submittedGeneration != cameraTimelineGeneration) {
+                            return@forEach
+                        }
+                        rawGyroCallbackCount += 1L
+                        if (rawGyroCallbackCount <= 3L || rawGyroCallbackCount % 500L == 0L) {
+                            PLog.i(
+                                TAG,
+                                "MGC raw gyro callback #$rawGyroCallbackCount: " +
+                                    "sensorType=${sample.sensorType}, values=3, ts=${sample.timestampNs}",
+                            )
+                        }
+                        if (activeSessionCount <= 0) return@forEach
+                        val mapped = remapMgcGyro(
+                            x = sample.x,
+                            y = sample.y,
+                            z = sample.z,
+                            calibration = calibration,
                         )
+                        val previousTimestampNs = pendingGyroSamples.lastOrNull()?.timestampNs
+                            ?: lastProcessedGyroTimestampNs
+                        if (sample.timestampNs <= previousTimestampNs) return@forEach
+                        pendingGyroSamples.addLast(
+                            GyroSample(sample.timestampNs, mapped.first, mapped.second, mapped.third),
+                        )
+                        gyroSourceReady = true
+                        while (pendingGyroSamples.size > MAX_PENDING_GYRO_COUNT) {
+                            pendingGyroSamples.removeFirst()
+                        }
                     }
-                    if (activeSessionCount <= 0) return@forEach
-                    val mapped = remapMgcGyro(
-                        x = sample.x,
-                        y = sample.y,
-                        z = sample.z,
-                        calibration = calibration,
-                    )
-                    val previousTimestampNs = pendingGyroSamples.lastOrNull()?.timestampNs
-                        ?: lastProcessedGyroTimestampNs
-                    if (sample.timestampNs <= previousTimestampNs) return@forEach
-                    pendingGyroSamples.addLast(
-                        GyroSample(sample.timestampNs, mapped.first, mapped.second, mapped.third),
-                    )
-                    gyroSourceReady = true
-                    while (pendingGyroSamples.size > MAX_PENDING_GYRO_COUNT) {
-                        pendingGyroSamples.removeFirst()
-                    }
-                }
+
                     // All samples in this batch precede the next feeder task. Feed them together,
                     // preserving timestamp order while avoiding repeated native-boundary checks.
                     if (activeSessionCount > 0) {
