@@ -198,7 +198,6 @@ object VideoCapabilitiesResolver {
             // a matching 8.3 MP 16:9 4K stream without adding detail to the saved 4K frame.
             val fpsQualifiedInputSize = findFrameRateCapableEnhancedStabilizationInputSize(
                 outputSizes = yuvOutputSizes,
-                activeArray = activeArray,
                 streamConfigMap = streamConfigMap,
                 targetFps = requestedConfig.fps.fps,
                 requiredOutputSize = presetOutputSize,
@@ -418,23 +417,20 @@ object VideoCapabilitiesResolver {
      */
     private fun findFrameRateCapableEnhancedStabilizationInputSize(
         outputSizes: List<Size>,
-        activeArray: android.graphics.Rect?,
         streamConfigMap: android.hardware.camera2.params.StreamConfigurationMap?,
         targetFps: Int,
         requiredOutputSize: Size,
     ): Size? {
         if (targetFps <= 0 || streamConfigMap == null) return null
         val maximumFrameDurationNs = 1_000_000_000L / targetFps
-        val isUhdOutput = maxOf(requiredOutputSize.width, requiredOutputSize.height) >=
-            VideoResolutionPreset.UHD_2160P.longEdge
         val targetAspect = getPortraitAspectRatio(requiredOutputSize)
+        // Stream duration is reported per output format/size, but it is still the only
+        // Camera2-advertised cadence signal available before creating the real session.
+        // Do not silently fall back to a large-but-slower YUV stream merely because it can
+        // be cropped to 4K. Prefer the highest-detail YUV stream that advertises the target
+        // frame cadence, even when the renderer must upscale it to the encoder canvas.
         val cadenceQualified = outputSizes.mapNotNull { size ->
-            if (size.width <= 0 || size.height <= 0 ||
-                (!canProduceOutputWithoutUpscaling(size, requiredOutputSize) &&
-                    !(isUhdOutput && isEightMpFourThreeSource(size)))
-            ) {
-                return@mapNotNull null
-            }
+            if (size.width <= 0 || size.height <= 0) return@mapNotNull null
             val minimumDurationNs = runCatching {
                 streamConfigMap.getOutputMinFrameDuration(ImageFormat.YUV_420_888, size)
             }.getOrDefault(0L)
@@ -447,13 +443,14 @@ object VideoCapabilitiesResolver {
         if (cadenceQualified.isEmpty()) {
             PLog.w(
                 TAG,
-                "No YUV input advertises ${targetFps}fps for ${requiredOutputSize.width}x${requiredOutputSize.height}; " +
-                    "using compatible fallback",
+                "No YUV input advertises ${targetFps}fps for " +
+                    "${requiredOutputSize.width}x${requiredOutputSize.height}; " +
+                    "all YUV sizes and their individual minimum frame durations must be inspected",
             )
             return null
         }
         val selected = cadenceQualified.minWithOrNull(
-            compareBy<Pair<Size, Long>> {
+            compareByDescending<Pair<Size, Long>> {
                 it.first.width.toLong() * it.first.height.toLong()
             }.thenBy {
                 abs(getPortraitAspectRatio(it.first) - targetAspect)
@@ -462,14 +459,17 @@ object VideoCapabilitiesResolver {
             },
         ) ?: return null
         val cadenceSummary = cadenceQualified
-            .sortedBy { it.first.width.toLong() * it.first.height.toLong() }
+            .sortedByDescending { it.first.width.toLong() * it.first.height.toLong() }
             .joinToString { (size, durationNs) ->
                 "${size.width}x${size.height}:${"%.2f".format(java.util.Locale.US, durationNs / 1_000_000.0)}ms"
             }
+        val needsUpscale = !canProduceOutputWithoutUpscaling(selected.first, requiredOutputSize)
         PLog.i(
             TAG,
-            "MGC EIS+ YUV candidates for ${requiredOutputSize.width}x${requiredOutputSize.height}@${targetFps}: " +
-                "$cadenceSummary; selected=${selected.first.width}x${selected.first.height}",
+            "MGC EIS+ cadence-qualified YUV candidates for " +
+                "${requiredOutputSize.width}x${requiredOutputSize.height}@${targetFps}: " +
+                "$cadenceSummary; selected=${selected.first.width}x${selected.first.height}, " +
+                "upscaleToEncoder=$needsUpscale",
         )
         return selected.first
     }
