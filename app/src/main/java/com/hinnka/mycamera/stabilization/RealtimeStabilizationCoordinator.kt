@@ -1900,8 +1900,8 @@ internal fun resolveEisImageMatchingTimestampNs(
     physicalTimestampNs: Long?,
     preferPhysicalTimestamp: Boolean,
 ): Long? {
-    val preferredTimestamp = if (preferPhysicalTimestamp) physicalTimestamp else logicalTimestamp
-    val fallbackTimestamp = if (preferPhysicalTimestamp) logicalTimestamp else physicalTimestamp
+    val preferredTimestamp = if (preferPhysicalTimestamp) physicalTimestampNs else logicalTimestampNs
+    val fallbackTimestamp = if (preferPhysicalTimestamp) logicalTimestampNs else physicalTimestampNs
     return preferredTimestamp?.takeIf { it > 0L }
         ?: fallbackTimestamp?.takeIf { it > 0L }
 }
