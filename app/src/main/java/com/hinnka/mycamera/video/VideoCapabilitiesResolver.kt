@@ -193,11 +193,9 @@ object VideoCapabilitiesResolver {
         }.toMap()
         val enhancedStabilizationInputSizesByResolution = availableResolutions.mapNotNull { preset ->
             val presetOutputSize = preset.resolveOutputSize(targetPortraitAspect)
-            // EIS+ consumes YUV, not the PRIVATE/SurfaceTexture stream used by the normal
-            // recorder. A 12 MP YUV size can be advertised but still have a slower minimum
-            // frame duration than the requested video cadence. Prefer the highest-detail
-            // YUV stream that Camera2 advertises for the selected FPS; keep the previous
-            // 12 MP choice only when the HAL does not publish usable duration metadata.
+            // EIS+ consumes YUV alongside preview. Prefer the smallest stream that can feed
+            // the selected encoder canvas. A 12 MP 4:3 stream adds substantial bandwidth over
+            // a matching 8.3 MP 16:9 4K stream without adding detail to the saved 4K frame.
             val fpsQualifiedInputSize = findFrameRateCapableEnhancedStabilizationInputSize(
                 outputSizes = yuvOutputSizes,
                 activeArray = activeArray,
@@ -205,15 +203,27 @@ object VideoCapabilitiesResolver {
                 targetFps = requestedConfig.fps.fps,
                 requiredOutputSize = presetOutputSize,
             )
-            val fallbackInputSize = preferredEnhancedStabilizationInputSize
+            val minimumSourceAreaInput = yuvOutputSizes
+                .filter { canProduceOutputWithoutUpscaling(it, presetOutputSize) }
+                .minWithOrNull(
+                    compareBy<Size> { it.width.toLong() * it.height.toLong() }
+                        .thenBy { abs(getPortraitAspectRatio(it) - getPortraitAspectRatio(presetOutputSize)) }
+                )
+            val eightMpUhdFallback = if (preset == VideoResolutionPreset.UHD_2160P) {
+                yuvOutputSizes.filter(::isEightMpFourThreeSource)
+                    .minByOrNull { it.width.toLong() * it.height.toLong() }
+            } else {
+                null
+            }
+            val fallbackInputSize = minimumSourceAreaInput
+                ?: eightMpUhdFallback
+                ?: preferredEnhancedStabilizationInputSize
                 ?: findBestOutputSize(
                     yuvOutputSizes,
                     preset,
                     requestedConfig.aspectRatio,
                     openGateAspect,
-                )?.takeIf { source ->
-                    canProduceOutputWithoutUpscaling(source, presetOutputSize)
-                }
+                )
             (fpsQualifiedInputSize ?: fallbackInputSize)?.let { preset to it }
         }.toMap()
         PLog.i(
@@ -402,10 +412,9 @@ object VideoCapabilitiesResolver {
 
     /**
      * Selects a YUV input whose advertised minimum frame duration can sustain the requested
-     * cadence, while retaining enough source pixels for the encoder canvas. Some camera HALs
-     * expose a large YUV stream but can only deliver it below the requested video FPS.
-     * A zero duration means the HAL did not publish a usable constraint, so the caller keeps
-     * the existing high-detail fallback rather than treating unknown as unsupported.
+     * cadence. Choose the smallest sufficient source rather than the largest sensor readout.
+     * UHD also admits the existing ~8 MP 4:3 compatibility source when it is slightly smaller
+     * than the encoder canvas; its upscale is preferable to forcing a 12 MP stream at 30 FPS.
      */
     private fun findFrameRateCapableEnhancedStabilizationInputSize(
         outputSizes: List<Size>,
@@ -416,9 +425,13 @@ object VideoCapabilitiesResolver {
     ): Size? {
         if (targetFps <= 0 || streamConfigMap == null) return null
         val maximumFrameDurationNs = 1_000_000_000L / targetFps
+        val isUhdOutput = maxOf(requiredOutputSize.width, requiredOutputSize.height) >=
+            VideoResolutionPreset.UHD_2160P.longEdge
+        val targetAspect = getPortraitAspectRatio(requiredOutputSize)
         val cadenceQualified = outputSizes.mapNotNull { size ->
             if (size.width <= 0 || size.height <= 0 ||
-                !canProduceOutputWithoutUpscaling(size, requiredOutputSize)
+                (!canProduceOutputWithoutUpscaling(size, requiredOutputSize) &&
+                    !(isUhdOutput && isEightMpFourThreeSource(size)))
             ) {
                 return@mapNotNull null
             }
@@ -431,13 +444,34 @@ object VideoCapabilitiesResolver {
                 null
             }
         }
-        if (cadenceQualified.isEmpty()) return null
-
-        val candidates = cadenceQualified.map { it.first }
-        return findPreferred12MpInputSize(candidates, activeArray)
-            ?: cadenceQualified.maxByOrNull { (size, _) ->
-                size.width.toLong() * size.height.toLong()
-            }?.first
+        if (cadenceQualified.isEmpty()) {
+            PLog.w(
+                TAG,
+                "No YUV input advertises ${targetFps}fps for ${requiredOutputSize.width}x${requiredOutputSize.height}; " +
+                    "using compatible fallback",
+            )
+            return null
+        }
+        val selected = cadenceQualified.minWithOrNull(
+            compareBy<Pair<Size, Long>> {
+                it.first.width.toLong() * it.first.height.toLong()
+            }.thenBy {
+                abs(getPortraitAspectRatio(it.first) - targetAspect)
+            }.thenBy {
+                it.second
+            },
+        ) ?: return null
+        val cadenceSummary = cadenceQualified
+            .sortedBy { it.first.width.toLong() * it.first.height.toLong() }
+            .joinToString { (size, durationNs) ->
+                "${size.width}x${size.height}:${"%.2f".format(java.util.Locale.US, durationNs / 1_000_000.0)}ms"
+            }
+        PLog.i(
+            TAG,
+            "MGC EIS+ YUV candidates for ${requiredOutputSize.width}x${requiredOutputSize.height}@${targetFps}: " +
+                "$cadenceSummary; selected=${selected.first.width}x${selected.first.height}",
+        )
+        return selected.first
     }
 
     private fun findPreferred12MpInputSize(

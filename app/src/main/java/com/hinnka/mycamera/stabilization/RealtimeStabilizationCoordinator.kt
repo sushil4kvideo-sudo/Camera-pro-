@@ -294,6 +294,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private var captureResultCount = 0L
     // Cumulative EIS+ feeder diagnostics, reset with the camera timestamp timeline.
     private var diagnosticImageFrames = 0L
+    private var diagnosticFirstImageTimestampNs = 0L
+    private var diagnosticFirstCaptureTimestampNs = 0L
     private var diagnosticFeederQueueSamples = 0L
     private var diagnosticFeederQueueDelayTotalNs = 0L
     private var diagnosticFeederQueueDelayMaxNs = 0L
@@ -596,6 +598,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
             if (submittedGeneration != cameraTimelineGeneration) return@synchronized
             captureResultCount += 1L
             diagnosticCaptureResultFrames += 1L
+            if (diagnosticFirstCaptureTimestampNs == 0L) {
+                diagnosticFirstCaptureTimestampNs = timestampNs
+            }
             diagnosticReportedAeTargetFpsRange = reportedAeTargetFpsRange
             if (metadata.exposureTimeNs > 0L) {
                 diagnosticSensorExposureSamples += 1L
@@ -815,6 +820,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
             }
             cameraReconfigurationPending = false
             diagnosticImageFrames += 1L
+            if (diagnosticFirstImageTimestampNs == 0L) {
+                diagnosticFirstImageTimestampNs = timestampNs
+            }
             if (diagnosticLastImageTimestampNs > 0L &&
                 timestampNs > diagnosticLastImageTimestampNs
             ) {
@@ -1133,6 +1141,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
 
     private fun resetVideoDiagnosticsLocked() {
         diagnosticImageFrames = 0L
+        diagnosticFirstImageTimestampNs = 0L
+        diagnosticFirstCaptureTimestampNs = 0L
         diagnosticFeederQueueSamples = 0L
         diagnosticFeederQueueDelayTotalNs = 0L
         diagnosticFeederQueueDelayMaxNs = 0L
@@ -1647,6 +1657,14 @@ class RealtimeStabilizationCoordinator(context: Context) {
         val feederQueueAverageMs = if (diagnosticFeederQueueSamples <= 0L) 0.0 else
             diagnosticFeederQueueDelayTotalNs.toDouble() / diagnosticFeederQueueSamples / 1_000_000.0
         val feederQueueMaxMs = diagnosticFeederQueueDelayMaxNs / 1_000_000.0
+        val captureSpanNs = diagnosticLastCaptureTimestampNs - diagnosticFirstCaptureTimestampNs
+        val imageSpanNs = diagnosticLastImageTimestampNs - diagnosticFirstImageTimestampNs
+        val captureMeasuredFps = if (diagnosticCaptureResultFrames > 1L && captureSpanNs > 0L) {
+            (diagnosticCaptureResultFrames - 1L) * 1_000_000_000.0 / captureSpanNs
+        } else 0.0
+        val imageMeasuredFps = if (diagnosticImageFrames > 1L && imageSpanNs > 0L) {
+            (diagnosticImageFrames - 1L) * 1_000_000_000.0 / imageSpanNs
+        } else 0.0
         val nativeAverageMs = if (diagnosticNativeProcessCount <= 0L) 0.0 else
             diagnosticNativeProcessTotalNs.toDouble() / diagnosticNativeProcessCount / 1_000_000.0
         val sensorExposureAverageMs = if (diagnosticSensorExposureSamples <= 0L) 0.0 else
@@ -1666,6 +1684,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
             "lookaheadFrames=" + nativeLookaheadFrames,
             "captureResults=" + diagnosticCaptureResultFrames,
             "actualAeTargetFpsRange=" + diagnosticReportedAeTargetFpsRange,
+            "captureTimestampMeasuredFps=" + String.format(java.util.Locale.US, "%.3f", captureMeasuredFps),
+            "imageTimestampMeasuredFps=" + String.format(java.util.Locale.US, "%.3f", imageMeasuredFps),
             "sensorExposureSamples=" + diagnosticSensorExposureSamples,
             "sensorExposureAverageMs=" + String.format(
                 java.util.Locale.US, "%.3f", sensorExposureAverageMs

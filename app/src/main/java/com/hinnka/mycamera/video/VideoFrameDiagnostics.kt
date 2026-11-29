@@ -232,6 +232,8 @@ internal class VideoFrameDiagnostics(
         val yuvFallbackFrames = metric(rendererSnapshot, "eisYuvFallbackFrames")
         val cameraCaptureMissing = metric(eisSnapshot, "captureEstimatedMissing")
         val imageReaderMissing = metric(eisSnapshot, "imageEstimatedMissing")
+        val cameraCaptureMeasuredFps = metricDouble(eisSnapshot, "captureTimestampMeasuredFps")
+        val imageReaderMeasuredFps = metricDouble(eisSnapshot, "imageTimestampMeasuredFps")
         val sensorExposureAverageMs = metricDouble(eisSnapshot, "sensorExposureAverageMs")
         val sensorFrameDurationAverageMs = metricDouble(eisSnapshot, "sensorFrameDurationAverageMs")
         val sensorFrameDurationMaxMs = metricDouble(eisSnapshot, "sensorFrameDurationMaxMs")
@@ -266,6 +268,16 @@ internal class VideoFrameDiagnostics(
         if (cameraCaptureMissing > 0L) {
             diagnosis += "Camera2 CaptureResult SENSOR_TIMESTAMP cadence has about " + cameraCaptureMissing +
                 " missing 30-fps intervals. This points upstream (sensor/HAL cadence, exposure limits or thermal throttling)."
+        }
+        if (cameraCaptureMeasuredFps > 0.0 && cameraCaptureMeasuredFps < requestedFps * 0.98) {
+            diagnosis += "Measured CaptureResult timestamp cadence is " +
+                String.format(Locale.US, "%.2f", cameraCaptureMeasuredFps) +
+                " fps, below the requested " + requestedFps + " fps. This is upstream of EGL and MediaCodec."
+        }
+        if (imageReaderMeasuredFps > 0.0 && imageReaderMeasuredFps < requestedFps * 0.98) {
+            diagnosis += "Measured EIS YUV ImageReader timestamp cadence is " +
+                String.format(Locale.US, "%.2f", imageReaderMeasuredFps) +
+                " fps, below the requested " + requestedFps + " fps. Check the selected YUV stream size and Camera2 multi-stream bandwidth."
         }
         if (imageReaderMissing > cameraCaptureMissing) {
             diagnosis += "EIS ImageReader timestamps have about " + imageReaderMissing +
