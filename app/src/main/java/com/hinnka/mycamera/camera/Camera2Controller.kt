@@ -4286,12 +4286,28 @@ class Camera2Controller(private val context: Context) {
             }
         }
         val captureMode = _state.value.captureMode
+        val videoRecordingRequest =
+            captureMode == CaptureMode.VIDEO &&
+                _state.value.videoRecordingState.shouldAttachCameraInput()
         val reader = imageReader
         val highSpeedVideo = captureMode == CaptureMode.VIDEO &&
             _state.value.videoConfig.fps == VideoFpsPreset.FPS_120 &&
-            _state.value.videoRecordingState.shouldAttachCameraInput()
-        val stabilizationReader = if (highSpeedVideo || dualAspectRecordingActive) null else ensureStabilizationImageReader()
+            videoRecordingRequest
         val useMgcStabilization = shouldUseVideoMgcStabilization()
+        // The optional physical ultra-wide AE meter is a third YUV output on the logical
+        // camera. It is useful for lens handoff while previewing, but should not compete
+        // with the main EIS+ YUV stream and 4K encoder during an active stabilized recording.
+        val skipUltraWideAeForEisRecording = useMgcStabilization && videoRecordingRequest
+        if (skipUltraWideAeForEisRecording) {
+            closeUltraWideAeMeteringReader()
+            activeUltraWideAeMeteringPhysicalCameraId = null
+            ultraWideAeMeteringSessionAttached = false
+            latestUltraWideAeReading = null
+            pendingUltraWideAeHandoff = null
+            ultraWideAeHandoffActiveForSession = false
+            PLog.i(TAG, "EIS+ recording priority: temporarily removing optional ultra-wide AE YUV output")
+        }
+        val stabilizationReader = if (highSpeedVideo || dualAspectRecordingActive) null else ensureStabilizationImageReader()
         val videoSurface = if (
             captureMode == CaptureMode.VIDEO &&
             _state.value.videoRecordingState.shouldAttachCameraInput() &&
@@ -4349,7 +4365,9 @@ class Camera2Controller(private val context: Context) {
         val ultraWideRecordSurface = if (usesUltraWideDualCapture) dualCaptureRecordSurface else null
         val ultraWidePhysicalCameraId = dualCapturePhysicalCameraId
         val ultraWideAeMeteringPhysicalCameraId = if (
-            dualAspectRecordingActive || _topOffPositionLockActive.value
+            dualAspectRecordingActive ||
+            _topOffPositionLockActive.value ||
+            skipUltraWideAeForEisRecording
         ) {
             null
         } else {
@@ -4368,9 +4386,6 @@ class Camera2Controller(private val context: Context) {
         ultraWideAeHandoffActiveForSession = false
         val sessionGeneration = ++previewSessionGeneration
         pendingVendorSessionParameterRestart = false
-        val videoRecordingRequest =
-            captureMode == CaptureMode.VIDEO &&
-                _state.value.videoRecordingState.shouldAttachCameraInput()
         val useRecordTemplate = captureMode == CaptureMode.VIDEO &&
             (!useMgcStabilization || videoRecordingRequest)
         val templateType = if (useRecordTemplate) {
@@ -4429,6 +4444,23 @@ class Camera2Controller(private val context: Context) {
             if (captureMode == CaptureMode.PHOTO) {
                 val captureReader = reader ?: return
                 surfaces += captureReader.surface
+            }
+
+            if (captureMode == CaptureMode.VIDEO && useMgcStabilization) {
+                val previewSize = _state.value.currentPreviewSize
+                val yuvSize = stabilizationReader?.let { "${it.width}x${it.height}" } ?: "none"
+                val aeRange = previewRequestBuilder
+                    ?.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)
+                    ?.toString() ?: "unset"
+                val sessionSummary = "template=${if (templateType == CameraDevice.TEMPLATE_RECORD) "RECORD" else "PREVIEW"};" +
+                    "aeRange=$aeRange;targets=${surfaces.size};" +
+                    "preview=${previewSize.width}x${previewSize.height};eisYuv=$yuvSize;" +
+                    "recordSurface=${videoSurface != null};" +
+                    "ultraWideAe=${ultraWideAeMeteringSurface != null};" +
+                    "ultraWideAePhysical=${ultraWideAeMeteringPhysicalCameraId ?: "none"};" +
+                    "spatial=${spatialSurface != null};telephoto=${spatialTelephotoSurface != null}"
+                realtimeStabilizationCoordinator.updateVideoSessionDiagnostics(sessionSummary)
+                PLog.i(TAG, "EIS+ active Camera2 session outputs: $sessionSummary")
             }
 
             if (captureMode == CaptureMode.VIDEO) {
@@ -5569,7 +5601,11 @@ class Camera2Controller(private val context: Context) {
         }
 
         // 10. 统计信息设置
-        if (availableLensShadingMapModes.contains(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON)) {
+        // Lens-shading-map statistics are not consumed by the video pipeline. Requesting
+        // this additional per-frame metadata during recording only adds work to the camera HAL.
+        if (currentState.captureMode != CaptureMode.VIDEO &&
+            availableLensShadingMapModes.contains(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON)
+        ) {
             builder.set(
                 CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
                 CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON
