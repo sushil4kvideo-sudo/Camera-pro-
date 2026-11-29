@@ -36,17 +36,17 @@ class EnhancedStabilizationYuvSelectionTest {
     }
 
     @Test
-    fun prefersCloserAspectRatioWhenFullResolutionCandidatesHaveEqualArea() {
+    fun prefersShorterAdvertisedFrameDurationWhenGeometryIsIdentical() {
         val selected = selectCadenceQualifiedEisInputCandidate(
             candidates = listOf(
-                EnhancedStabilizationYuvCandidate(4000, 2250, 30_000_000L),
-                EnhancedStabilizationYuvCandidate(3840, 2343, 31_000_000L),
+                EnhancedStabilizationYuvCandidate(3840, 2160, 32_000_000L),
+                EnhancedStabilizationYuvCandidate(3840, 2160, 30_000_000L),
             ),
             outputWidth = 2160,
             outputHeight = 3840,
         )
 
-        assertEquals(EnhancedStabilizationYuvCandidate(4000, 2250, 30_000_000L), selected)
+        assertEquals(EnhancedStabilizationYuvCandidate(3840, 2160, 30_000_000L), selected)
     }
 
     @Test
