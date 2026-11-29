@@ -257,6 +257,16 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private val activeSessions = LinkedHashMap<Long, (() -> Unit)?>()
 
     @Volatile
+    private var cameraSessionDiagnostic = "not_recorded"
+
+    fun updateVideoSessionDiagnostics(summary: String) {
+        cameraSessionDiagnostic = summary
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .take(768)
+    }
+
+    @Volatile
     private var calibration: CameraCalibration? = null
     @Volatile
     private var cameraTimelineGeneration = 0L
@@ -1673,6 +1683,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
             diagnosticSensorFrameDurationTotalNs.toDouble() /
                 diagnosticSensorFrameDurationSamples / 1_000_000.0
         listOf(
+            "cameraSession=" + cameraSessionDiagnostic,
             "cameraSupported=" + isCurrentCameraSupported,
             "gyroReady=" + gyroSourceReady,
             "halStabilizationConflict=" + halStabilizationConflictDetected,
