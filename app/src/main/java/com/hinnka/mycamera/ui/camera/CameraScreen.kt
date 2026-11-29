@@ -351,6 +351,7 @@ fun CameraScreen(
     val currentRecipeParams by viewModel.currentRecipeParams.collectAsState()
     val currentVideoRecipeParams by viewModel.currentVideoRecipeParams.collectAsState()
     val videoHdrEnabled by viewModel.videoHdrEnabled.collectAsState()
+    val autoVideoHdrEnabled by viewModel.autoVideoHdrEnabled.collectAsState()
     val lutSelectorMode by viewModel.lutSelectorMode.collectAsState()
     val activePresetId by viewModel.activePresetId.collectAsState()
     val activePresetModified by viewModel.isActivePresetModified.collectAsState()
@@ -1594,6 +1595,7 @@ fun CameraScreen(
                     videoSettingsPanelOpen = !videoSettingsPanelOpen
                 },
                 videoHdrEnabled = videoHdrEnabled,
+                videoHdrAutoEnabled = autoVideoHdrEnabled,
                 onVideoHdrToggle = {
                     viewModel.setVideoHdrEnabled(!videoHdrEnabled)
                 },
@@ -2024,9 +2026,9 @@ fun CameraScreen(
                             focusSuccess = state.focusSuccess,
                             meteringMode = state.effectiveMeteringMode,
                             // Auto HDR plans its bracket from this histogram: sample the raw scene, not the styled look.
-                            meteringFromSceneFrame = state.autoHdrEnabled &&
-                                state.captureMode == CaptureMode.PHOTO &&
-                                !state.useRaw,
+                            meteringFromSceneFrame = (state.autoHdrEnabled &&
+                                state.captureMode == CaptureMode.PHOTO && !state.useRaw) ||
+                                (autoVideoHdrEnabled && state.captureMode == CaptureMode.VIDEO),
                             onSurfaceTextureReady = { surfaceTexture ->
                                 previewSurfaceTexture = surfaceTexture
                             },
