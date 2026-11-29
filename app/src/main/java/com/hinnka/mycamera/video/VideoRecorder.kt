@@ -283,6 +283,7 @@ class VideoRecorder(
     private var statsRenderTimeTotalMs: Long = 0L
     private var statsRenderTimeMaxMs: Long = 0L
     private var frameDiagnostics: VideoFrameDiagnostics? = null
+    @Volatile private var stabilizationDiagnosticsAtStop: String? = null
 
     private var videoDrainJob: Job? = null
     private var audioDrainJob: Job? = null
@@ -474,6 +475,7 @@ class VideoRecorder(
         }
         stopRequested = false
         cameraInputStarted = false
+        stabilizationDiagnosticsAtStop = null
         var rendererInitialized = false
         try {
             prepareVideoEncoder()
@@ -681,6 +683,7 @@ class VideoRecorder(
                 acceptStopDrainFrames = false
                 withContext(renderDispatcher) {
                     drainRealtimeFrames(allowWhenStopping = true)
+                    stabilizationDiagnosticsAtStop = renderer?.stabilizationDiagnostics()
                     renderer?.pauseStabilization()
                     signalVideoEndOfInputStream()
                 }
@@ -695,7 +698,8 @@ class VideoRecorder(
                     val videoEndPtsUs = normalizedSpecialVideoEndPtsUs()
                     val audioEndPtsUs = normalizedSpecialAudioEndPtsUs()
                     val tailOverflowed = synchronized(muxerLock) { sharedTailOverflowed }
-                    val stabilizationState = renderer?.stabilizationDiagnostics()
+                    val stabilizationState = stabilizationDiagnosticsAtStop
+                        ?: renderer?.stabilizationDiagnostics()
                         ?: "renderer-unavailable"
                     val timestampSource = if (
                         requestedCameraTimestampSource == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
@@ -2440,7 +2444,7 @@ class VideoRecorder(
         frameDiagnostics = null
         val snapshots = withContext(renderDispatcher) {
             stabilizationCoordinator?.videoDiagnosticsSnapshot().orEmpty() to
-                renderer?.videoDiagnosticsSnapshot().orEmpty()
+                renderer?.videoDiagnosticsSnapshot(stabilizationStateOverride = stabilizationDiagnosticsAtStop).orEmpty()
         }
         withContext(kotlinx.coroutines.Dispatchers.IO) {
             diagnostics.finish(
