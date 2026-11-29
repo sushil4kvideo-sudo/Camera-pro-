@@ -378,6 +378,7 @@ fun SettingsScreen(
     val videoRecordingTreeUri by viewModel.videoRecordingTreeUri.collectAsState()
     val separateVideoLutEnabled by viewModel.separateVideoLutEnabled.collectAsState()
     val videoLutId by viewModel.videoLutId.collectAsState()
+    val autoVideoHdrEnabled by viewModel.autoVideoHdrEnabled.collectAsState()
     val videoLensLockEnabled by viewModel.videoLensLockEnabled.collectAsState()
     val videoWhiteBalanceLockEnabled by viewModel.videoWhiteBalanceLockEnabled.collectAsState()
     val keepUltraWideAeReady by viewModel.keepUltraWideAeReady.collectAsState()
@@ -1797,6 +1798,20 @@ fun SettingsScreen(
                             description = externalLensSummary,
                             enabled = viewModel.isAlgorithmicStabilizationSupported,
                             onClick = { showExternalLensStabilizationDialog = true },
+                        )
+
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+
+                        SwitchSettingItem(
+                            title = stringResource(R.string.settings_auto_video_hdr),
+                            description = stringResource(R.string.settings_auto_video_hdr_description),
+                            checked = autoVideoHdrEnabled,
+                            onCheckedChange = viewModel::setAutoVideoHdrEnabled,
+                            enabled = !state.videoRecordingState.isRecording &&
+                                !state.videoRecordingState.isProcessing,
                         )
 
                         HorizontalDivider(
