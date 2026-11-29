@@ -314,6 +314,8 @@ class Camera2Controller(private val context: Context) {
     private var previewRequestBuilder: CaptureRequest.Builder? = null
     private var previewSessionGeneration: Long = 0L
     private val previewUpdateScheduled = AtomicBoolean(false)
+    private val topOffAeMeteringUpdateScheduled = AtomicBoolean(false)
+    private val topOffAeMeteringUpdateGeneration = AtomicInteger()
     private var pendingVendorSessionParameterRestart = false
     private var oppoSuperStabilizationEnabled = false
 
@@ -8352,14 +8354,14 @@ class Camera2Controller(private val context: Context) {
             selectedMode
         }
         if (mode == MeteringMode.SYSTEM_DEFAULT) {
-            if (
-                _topOffPositionLockActive.value &&
-                currentState.captureMode == CaptureMode.VIDEO &&
-                maxAeRegions > 0
-            ) {
-                // Default AE must meter only the frame visible after Position Lock's
-                // virtual-camera crop. Leaving this unset would make the HAL expose for
-                // off-screen sensor content and visibly shift brightness in the crop.
+            val positionLockCropActive = currentState.captureMode == CaptureMode.VIDEO &&
+                _topOffPositionLockActive.value
+            val tapOffZoomCropActive = isTopOffZoomSoftwareCropActive(currentState)
+            if ((positionLockCropActive || tapOffZoomCropActive) && maxAeRegions > 0) {
+                // Camera2 intentionally receives the full sensor for Top-Off Zoom because
+                // framing is applied by the preview/encoder renderer. Constrain AE to the
+                // exact software-visible crop so bright/dark content outside the frame cannot
+                // bias exposure. Position Lock uses the same visible-frame metering path.
                 val visiblePreview = mapPreviewMeteringPoint(0.5f, 0.5f, null)
                     ?.visibleRegion
                 if (visiblePreview != null) {
@@ -8374,11 +8376,13 @@ class Camera2Controller(private val context: Context) {
                     )
                     PLog.d(
                         TAG,
-                        "Position Lock default AE follows visible preview crop: " +
-                            "region=$visiblePreview zoom=${_topOffZoomFactor.value}",
+                        "Software-cropped preview default AE: " +
+                            "mode=${if (positionLockCropActive) "POSITION_LOCK" else "TAP_OFF_ZOOM"} " +
+                            "region=$visiblePreview",
                     )
                 } else {
                     clearCustomAeRegions(builder)
+                    PLog.w(TAG, "Software-cropped preview AE region unavailable; falling back to HAL default")
                 }
             } else {
                 clearCustomAeRegions(builder)
@@ -8415,6 +8419,18 @@ class Camera2Controller(private val context: Context) {
     }
 
     // AF 和 AE 共享预览裁切、前摄镜像和变焦坐标映射。
+    private fun isTopOffZoomSoftwareCropActive(state: CameraState): Boolean {
+        if (
+            state.captureMode != CaptureMode.VIDEO ||
+            !_topOffZoomEnabled.value ||
+            _topOffPositionLockActive.value ||
+            spatialVideoEnabled ||
+            dualCaptureEnabled ||
+            state.zoomRatio < 1f
+        ) return false
+        return !shouldUseLogicalMultiCameraZoom(state, state.getCurrentCameraInfo())
+    }
+
     private fun mapPreviewMeteringPoint(
         normX: Float,
         normY: Float,
@@ -8424,6 +8440,8 @@ class Camera2Controller(private val context: Context) {
         val openCameraId = getActiveOpenCameraId().takeIf { it.isNotEmpty() } ?: return null
         val characteristics = resolveZoomRequestCharacteristics(openCameraId)
         val activeRect = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return null
+        val currentState = _state.value
+        val cameraInfo = currentState.getCurrentCameraInfo()
         val zoomRatioRange = characteristics.readMetadataOrNull(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
         val zoomMode = if (shouldUseControlZoomRatio(zoomRatioRange)) {
             PreviewMeteringZoomMode.POST_ZOOM_ACTIVE_ARRAY
@@ -8436,6 +8454,28 @@ class Camera2Controller(private val context: Context) {
         } else {
             null
         }
+        val sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION)
+            ?: cameraInfo?.sensorOrientation ?: getSensorOrientation()
+        val positionLockCropActive = currentState.captureMode == CaptureMode.VIDEO &&
+            _topOffPositionLockActive.value
+        val tapOffZoomCropActive = isTopOffZoomSoftwareCropActive(currentState)
+        val previewCropZoom = when {
+            positionLockCropActive -> _topOffZoomFactor.value
+            tapOffZoomCropActive -> resolveTopOffZoomLockedRatio(currentState.zoomRatio)
+            else -> 1f
+        }
+        val previewCropPan = if (tapOffZoomCropActive) {
+            // The preview/encoder crop is stored in viewfinder coordinates. Convert it to
+            // the same unrotated sensor axes used by Camera2 AE/AF metering rectangles.
+            resolveTopOffZoomPan(
+                cameraInfo,
+                _topOffZoomPanX.value,
+                _topOffZoomPanY.value,
+                sensorOrientation,
+            )
+        } else {
+            0f to 0f
+        }
         return PreviewMeteringMapper.mapPoint(
             normalizedX = normX,
             normalizedY = normY,
@@ -8443,15 +8483,13 @@ class Camera2Controller(private val context: Context) {
             scalerCropRegion = requestedScalerCrop?.toCameraCoordinateRect(),
             zoomMode = zoomMode,
             previewViewAspectRatio = previewViewAspectRatio?.takeIf { it.isFinite() && it > 0f }
-                ?: _state.value.getPreviewAspectRatio(),
-            sensorOrientationDegrees = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION)
-                ?: getSensorOrientation(),
+                ?: currentState.getPreviewAspectRatio(),
+            sensorOrientationDegrees = sensorOrientation,
             isFrontFacing = (characteristics.get(CameraCharacteristics.LENS_FACING) ?: getLensFacing()) ==
                 CameraCharacteristics.LENS_FACING_FRONT,
-            previewCropZoom = if (
-                _topOffPositionLockActive.value &&
-                _state.value.captureMode == CaptureMode.VIDEO
-            ) _topOffZoomFactor.value else 1f,
+            previewCropZoom = previewCropZoom,
+            previewCropPanX = previewCropPan.first,
+            previewCropPanY = previewCropPan.second,
         )
     }
 
@@ -11115,6 +11153,7 @@ class Camera2Controller(private val context: Context) {
             if (dualAspectRecordingActive && spatialVideoRecorder.isRecording()) {
                 spatialVideoRecorder.updateCameraInputCrop(zoom, safePanX, safePanY, 0f)
             }
+            scheduleTopOffZoomAeMeteringUpdate()
         } else if (!recording) {
             // Camera2 request updates are only needed in the idle preview path. During video,
             // the preview follows StateFlow and the encoder receives the matching crop directly.
@@ -11177,6 +11216,7 @@ class Camera2Controller(private val context: Context) {
                 spatialVideoRecorder.updateCameraInputCrop(encoderZoom, safePanX, safePanY, 0f)
             }
         }
+        scheduleTopOffZoomAeMeteringUpdate()
 
         _topOffPanLatencyMs.value =
             ((SystemClock.elapsedRealtimeNanos() - requestedAtNs).coerceAtLeast(0L) / 1_000_000f)
@@ -11222,6 +11262,7 @@ class Camera2Controller(private val context: Context) {
         if (dualAspectRecordingActive && spatialVideoRecorder.isRecording()) {
             spatialVideoRecorder.updateCameraInputCrop(zoom, safePanX, safePanY, safeRoll)
         }
+        scheduleTopOffZoomAeMeteringUpdate()
         _topOffPanLatencyMs.value = 0f
     }
 
@@ -11276,10 +11317,39 @@ class Camera2Controller(private val context: Context) {
         builder.apply {
             applyBaseCameraSettings(this, isCapture = false, currentState = _state.value)
         }
-        // Position Lock's preview crop can change independently of Camera2's zoom request.
-        // Rebuild the AE region at the same time so exposure follows the new visible frame.
+        // Software crops can change independently of Camera2's sensor crop. Always rebuild
+        // AE/AF metering against the latest visible preview frame.
         applyMeteringRegions()
         updatePreview()
+    }
+
+    /**
+     * Coalesce high-frequency pan/gyro/preset updates into a modest Camera2 AE-region refresh
+     * cadence. The GPU preview and encoder still receive every crop sample; only the AE
+     * metering rectangle is rate-limited to avoid flooding the repeating-request queue.
+     */
+    private fun scheduleTopOffZoomAeMeteringUpdate() {
+        topOffAeMeteringUpdateGeneration.incrementAndGet()
+        val handler = cameraHandler ?: return
+        if (!topOffAeMeteringUpdateScheduled.compareAndSet(false, true)) return
+        handler.postDelayed({
+            val handledGeneration = topOffAeMeteringUpdateGeneration.get()
+            try {
+                if (
+                    isTopOffZoomSoftwareCropActive(_state.value) &&
+                    previewRequestBuilder != null &&
+                    captureSession != null
+                ) {
+                    applyMeteringRegions()
+                    updatePreview()
+                }
+            } finally {
+                topOffAeMeteringUpdateScheduled.set(false)
+                if (topOffAeMeteringUpdateGeneration.get() != handledGeneration) {
+                    scheduleTopOffZoomAeMeteringUpdate()
+                }
+            }
+        }, 120L)
     }
 
     fun setSpatialVideoPreviewSurfaceTexture(surfaceTexture: SurfaceTexture?) {
