@@ -14,6 +14,64 @@ import com.hinnka.mycamera.camera.readMetadataOrNull
 import com.hinnka.mycamera.utils.PLog
 import kotlin.math.abs
 
+internal data class EnhancedStabilizationYuvCandidate(
+    val width: Int,
+    val height: Int,
+    val minimumFrameDurationNs: Long,
+)
+
+/**
+ * Chooses the lowest-bandwidth cadence-qualified YUV stream that can still produce the full
+ * encoded frame. If no stream has sufficient pixels, preserve as much source detail as possible.
+ */
+internal fun selectCadenceQualifiedEisInputCandidate(
+    candidates: List<EnhancedStabilizationYuvCandidate>,
+    outputWidth: Int,
+    outputHeight: Int,
+): EnhancedStabilizationYuvCandidate? {
+    if (candidates.isEmpty() || outputWidth <= 0 || outputHeight <= 0) return null
+
+    fun area(candidate: EnhancedStabilizationYuvCandidate): Long =
+        candidate.width.toLong() * candidate.height.toLong()
+
+    fun aspectDifference(candidate: EnhancedStabilizationYuvCandidate): Float {
+        val sourceAspect = minOf(candidate.width, candidate.height).toFloat() /
+            maxOf(candidate.width, candidate.height).coerceAtLeast(1)
+        val outputAspect = minOf(outputWidth, outputHeight).toFloat() /
+            maxOf(outputWidth, outputHeight).coerceAtLeast(1)
+        return kotlin.math.abs(sourceAspect - outputAspect)
+    }
+
+    fun canProduceWithoutUpscaling(candidate: EnhancedStabilizationYuvCandidate): Boolean {
+        if (candidate.width <= 0 || candidate.height <= 0) return false
+        val sourceShort = minOf(candidate.width, candidate.height).toFloat()
+        val sourceLong = maxOf(candidate.width, candidate.height).toFloat()
+        val outputShort = minOf(outputWidth, outputHeight)
+        val outputLong = maxOf(outputWidth, outputHeight)
+        val targetAspect = outputShort.toFloat() / outputLong
+        val sourceAspect = sourceShort / sourceLong
+        val croppedShort = if (sourceAspect >= targetAspect) sourceLong * targetAspect else sourceShort
+        val croppedLong = if (sourceAspect >= targetAspect) sourceLong else sourceShort / targetAspect
+        return croppedShort + 0.5f >= outputShort && croppedLong + 0.5f >= outputLong
+    }
+
+    val fullResolutionCandidates = candidates.filter(::canProduceWithoutUpscaling)
+    val selectionPool = fullResolutionCandidates.ifEmpty { candidates }
+    val comparator = compareBy<EnhancedStabilizationYuvCandidate> { area(it) }
+        .thenBy { aspectDifference(it) }
+        .thenBy { it.minimumFrameDurationNs }
+
+    return if (fullResolutionCandidates.isNotEmpty()) {
+        selectionPool.minWithOrNull(comparator)
+    } else {
+        selectionPool.minWithOrNull(
+            compareByDescending<EnhancedStabilizationYuvCandidate> { area(it) }
+                .thenBy { aspectDifference(it) }
+                .thenBy { it.minimumFrameDurationNs },
+        )
+    }
+}
+
 object VideoCapabilitiesResolver {
 
     private const val TAG = "VideoCapabilitiesResolver"
@@ -454,7 +512,11 @@ object VideoCapabilitiesResolver {
                 streamConfigMap.getOutputMinFrameDuration(ImageFormat.YUV_420_888, size)
             }.getOrDefault(0L)
             if (minimumDurationNs in 1L..maximumFrameDurationNs) {
-                size to minimumDurationNs
+                EnhancedStabilizationYuvCandidate(
+                    width = size.width,
+                    height = size.height,
+                    minimumFrameDurationNs = minimumDurationNs,
+                )
             } else {
                 null
             }
@@ -468,29 +530,27 @@ object VideoCapabilitiesResolver {
             )
             return null
         }
-        val selected = cadenceQualified.minWithOrNull(
-            compareByDescending<Pair<Size, Long>> {
-                it.first.width.toLong() * it.first.height.toLong()
-            }.thenBy {
-                abs(getPortraitAspectRatio(it.first) - targetAspect)
-            }.thenBy {
-                it.second
-            },
+        val selected = selectCadenceQualifiedEisInputCandidate(
+            candidates = cadenceQualified,
+            outputWidth = requiredOutputSize.width,
+            outputHeight = requiredOutputSize.height,
         ) ?: return null
         val cadenceSummary = cadenceQualified
-            .sortedByDescending { it.first.width.toLong() * it.first.height.toLong() }
-            .joinToString { (size, durationNs) ->
-                "${size.width}x${size.height}:${"%.2f".format(java.util.Locale.US, durationNs / 1_000_000.0)}ms"
+            .sortedByDescending { it.width.toLong() * it.height.toLong() }
+            .joinToString { candidate ->
+                "${candidate.width}x${candidate.height}:${"%.2f".format(java.util.Locale.US, candidate.minimumFrameDurationNs / 1_000_000.0)}ms"
             }
-        val needsUpscale = !canProduceOutputWithoutUpscaling(selected.first, requiredOutputSize)
+        val selectedSize = Size(selected.width, selected.height)
+        val needsUpscale = !canProduceOutputWithoutUpscaling(selectedSize, requiredOutputSize)
         PLog.i(
             TAG,
             "MGC EIS+ cadence-qualified YUV candidates for " +
                 "${requiredOutputSize.width}x${requiredOutputSize.height}@${targetFps}: " +
-                "$cadenceSummary; selected=${selected.first.width}x${selected.first.height}, " +
-                "upscaleToEncoder=$needsUpscale",
+                "$cadenceSummary; selected=${selected.width}x${selected.height}, " +
+                "upscaleToEncoder=$needsUpscale, selection=" +
+                if (needsUpscale) "highest-detail-compatible-fallback" else "smallest-full-resolution-source",
         )
-        return selected.first
+        return selectedSize
     }
 
     private fun findPreferred12MpInputSize(
