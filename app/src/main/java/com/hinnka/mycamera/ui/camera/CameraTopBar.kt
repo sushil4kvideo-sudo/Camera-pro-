@@ -61,6 +61,7 @@ fun CameraTopBar(
     onVideoResolutionClick: () -> Unit,
     onVideoFpsClick: () -> Unit,
     videoHdrEnabled: Boolean,
+    videoHdrAutoEnabled: Boolean = false,
     onVideoHdrToggle: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -75,6 +76,7 @@ fun CameraTopBar(
             onVideoResolutionClick = onVideoResolutionClick,
             onVideoFpsClick = onVideoFpsClick,
             videoHdrEnabled = videoHdrEnabled,
+            videoHdrAutoEnabled = videoHdrAutoEnabled,
             onVideoHdrToggle = onVideoHdrToggle,
             onSettingsClick = onSettingsClick,
             modifier = modifier
@@ -319,7 +321,7 @@ private fun VideoTopBar(
 
                     TopBarActionButton(
                         onClick = {
-                            if (!videoConfig.logProfile.isEnabled) onVideoHdrToggle()
+                            if (!videoConfig.logProfile.isEnabled && !videoHdrAutoEnabled) onVideoHdrToggle()
                         },
                         contentDescription = "HDR"
                     ) {
