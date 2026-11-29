@@ -500,7 +500,6 @@ object VideoCapabilitiesResolver {
     ): Size? {
         if (targetFps <= 0 || streamConfigMap == null) return null
         val maximumFrameDurationNs = 1_000_000_000L / targetFps
-        val targetAspect = getPortraitAspectRatio(requiredOutputSize)
         // Stream duration is reported per output format/size, but it is still the only
         // Camera2-advertised cadence signal available before creating the real session.
         // Among streams advertising the requested cadence, prefer the smallest source that
