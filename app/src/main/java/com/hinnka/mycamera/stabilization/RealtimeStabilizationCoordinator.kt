@@ -310,6 +310,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private var diagnosticFeederQueueDelayTotalNs = 0L
     private var diagnosticFeederQueueDelayMaxNs = 0L
     private var diagnosticCaptureResultFrames = 0L
+    private var diagnosticLogicalPhysicalTimestampMismatchFrames = 0L
+    private var diagnosticLogicalPhysicalTimestampDeltaMaxNs = 0L
+    private var diagnosticImagePairingTimestampSource = "unavailable"
     private var diagnosticBoundaryFrames = 0L
     private var diagnosticNativeProcessCount = 0L
     private var diagnosticImageTimestampGapEvents = 0L
@@ -581,9 +584,11 @@ class RealtimeStabilizationCoordinator(context: Context) {
         // must be paired with the logical TotalCaptureResult SENSOR_TIMESTAMP; the active physical
         // result is still preferred for sensor-specific exposure/crop metadata, but its timestamp
         // can belong to a different physical timeline during logical multi-camera switching.
+        val logicalSensorTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP)
+        val physicalSensorTimestampNs = physicalResult?.get(CaptureResult.SENSOR_TIMESTAMP)
         val timestampNs = resolveEisImageMatchingTimestampNs(
-            logicalTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP),
-            physicalTimestampNs = physicalResult?.get(CaptureResult.SENSOR_TIMESTAMP),
+            logicalTimestampNs = logicalSensorTimestampNs,
+            physicalTimestampNs = physicalSensorTimestampNs,
         ) ?: return
         val reportedAeTargetFpsRange =
             value(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE)?.toString() ?: "unavailable"
@@ -615,6 +620,28 @@ class RealtimeStabilizationCoordinator(context: Context) {
             if (submittedGeneration != cameraTimelineGeneration) return@synchronized
             captureResultCount += 1L
             diagnosticCaptureResultFrames += 1L
+            diagnosticImagePairingTimestampSource = if (logicalSensorTimestampNs != null &&
+                logicalSensorTimestampNs > 0L
+            ) {
+                "LOGICAL_TOTAL_CAPTURE_RESULT"
+            } else {
+                "PHYSICAL_RESULT_FALLBACK"
+            }
+            if (logicalSensorTimestampNs != null && logicalSensorTimestampNs > 0L &&
+                physicalSensorTimestampNs != null && physicalSensorTimestampNs > 0L
+            ) {
+                val timestampDeltaNs = absoluteTimestampDifference(
+                    logicalSensorTimestampNs,
+                    physicalSensorTimestampNs,
+                )
+                if (timestampDeltaNs > 0L) {
+                    diagnosticLogicalPhysicalTimestampMismatchFrames += 1L
+                    diagnosticLogicalPhysicalTimestampDeltaMaxNs = maxOf(
+                        diagnosticLogicalPhysicalTimestampDeltaMaxNs,
+                        timestampDeltaNs,
+                    )
+                }
+            }
             if (diagnosticFirstCaptureTimestampNs == 0L) {
                 diagnosticFirstCaptureTimestampNs = timestampNs
             }
@@ -1164,6 +1191,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
         diagnosticFeederQueueDelayTotalNs = 0L
         diagnosticFeederQueueDelayMaxNs = 0L
         diagnosticCaptureResultFrames = 0L
+        diagnosticLogicalPhysicalTimestampMismatchFrames = 0L
+        diagnosticLogicalPhysicalTimestampDeltaMaxNs = 0L
+        diagnosticImagePairingTimestampSource = "unavailable"
         diagnosticBoundaryFrames = 0L
         diagnosticNativeProcessCount = 0L
         diagnosticImageTimestampGapEvents = 0L
@@ -1701,6 +1731,11 @@ class RealtimeStabilizationCoordinator(context: Context) {
             "inputSize=" + nativeFrameWidth + "x" + nativeFrameHeight,
             "lookaheadFrames=" + nativeLookaheadFrames,
             "captureResults=" + diagnosticCaptureResultFrames,
+            "imagePairingTimestampSource=" + diagnosticImagePairingTimestampSource,
+            "logicalPhysicalTimestampMismatchFrames=" + diagnosticLogicalPhysicalTimestampMismatchFrames,
+            "logicalPhysicalTimestampDeltaMaxMs=" + String.format(
+                java.util.Locale.US, "%.3f", diagnosticLogicalPhysicalTimestampDeltaMaxNs / 1_000_000.0
+            ),
             "actualAeTargetFpsRange=" + diagnosticReportedAeTargetFpsRange,
             "captureTimestampMeasuredFps=" + String.format(java.util.Locale.US, "%.3f", captureMeasuredFps),
             "imageTimestampMeasuredFps=" + String.format(java.util.Locale.US, "%.3f", imageMeasuredFps),
