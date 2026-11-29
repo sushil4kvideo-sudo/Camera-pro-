@@ -4423,6 +4423,20 @@ class Camera2Controller(private val context: Context) {
 
                 // 应用所有相机参数（曝光、白平衡、闪光灯、变焦）
                 applyBaseCameraSettings(this, isCapture = false)
+                // Keep the EIS+ recording request on the same supported 30-fps floor as the
+                // dedicated encoder path. Previously this selector was only applied when
+                // attaching a normal video Surface, which EIS+ deliberately does not attach.
+                if (useMgcStabilization && videoRecordingRequest &&
+                    _state.value.videoConfig.fps.fps == 30
+                ) {
+                    val eisFpsRange = resolveEnhancedStabilization30FpsRange()
+                    if (eisFpsRange != null) {
+                        set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, eisFpsRange)
+                        PLog.i(TAG, "EIS+ recording AE frame-rate floor applied: $eisFpsRange")
+                    } else {
+                        PLog.w(TAG, "EIS+ recording cannot enforce a 30-fps AE floor: no supported range")
+                    }
+                }
                 applyPendingUltraWideAeHandoff(this)
                 if (highSpeedVideo) {
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, requireNotNull(highSpeedFpsRange))
