@@ -21,6 +21,7 @@ import com.hinnka.mycamera.utils.PLog
 import java.util.ArrayDeque
 import java.util.LinkedHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 const val STABILIZATION_ROW_COUNT = MgcEisNativeEngine.STRIP_COUNT
@@ -188,6 +189,16 @@ private fun magnifyDynamicLensIntrinsics(
     }
 }
 
+private data class QueuedGyroSample(
+    val timestampNs: Long,
+    val sensorType: Int,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val submittedGeneration: Long,
+    val queuedAtNs: Long,
+)
+
 private data class SequencedNativeResult(
     val sequence: Long,
     val result: MgcEisNativeEngine.FrameResult,
@@ -218,6 +229,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
         private const val MAX_RESULT_COUNT = 90
         private const val MAX_METADATA_COUNT = 90
         private const val MAX_PENDING_GYRO_COUNT = 4096
+        // Bound each feeder turn so CaptureResult and YUV image tasks are not starved by
+        // the high-rate gyroscope callback stream.
+        private const val MAX_GYRO_SAMPLES_PER_FEEDER_BATCH = 32
         private const val HAL_STABILIZATION_CONFLICT_CONFIRMATION_FRAME_COUNT = 3
         // Wait through the seven-frame native lookahead plus a small margin for delayed HAL OIS samples.
         private const val HAL_OPTICAL_CORRECTION_PROBE_FRAME_COUNT =
@@ -250,6 +264,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private val imageLock = Any()
     private val activeSessionIds = ConcurrentHashMap.newKeySet<Long>()
     private val pendingGyroSamples = ArrayDeque<GyroSample>()
+    // Collect high-rate SensorEvent callbacks without posting one Handler task per sample.
+    private val queuedGyroSamples = ConcurrentLinkedQueue<QueuedGyroSample>()
+    private val gyroDrainScheduled = AtomicBoolean(false)
     private val frameMetadata = LinkedHashMap<Long, FrameMetadata>()
     private val frameBoundaries = ArrayList<Long>()
     private val nativeResults = ArrayDeque<SequencedNativeResult>()
@@ -406,44 +423,89 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             if (event.values.size < 3) return
-            val timestampNs = event.timestamp
-            val sensorType = event.sensor.type
-            val x = event.values[0]
-            val y = event.values[1]
-            val z = event.values[2]
-            val submittedGeneration = cameraTimelineGeneration
-            val queuedAtNs = SystemClock.elapsedRealtimeNanos()
-            feederHandler.post {
-                synchronized(lock) {
-                    recordFeederQueueDelayLocked(queuedAtNs)
-                    if (submittedGeneration != cameraTimelineGeneration) return@synchronized
+            queuedGyroSamples.add(
+                QueuedGyroSample(
+                    timestampNs = event.timestamp,
+                    sensorType = event.sensor.type,
+                    x = event.values[0],
+                    y = event.values[1],
+                    z = event.values[2],
+                    submittedGeneration = cameraTimelineGeneration,
+                    queuedAtNs = SystemClock.elapsedRealtimeNanos(),
+                ),
+            )
+            scheduleGyroDrain()
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    /**
+     * SensorEventListener runs on its own thread. Keep that callback O(1) and serialize gyro
+     * ingestion with Camera2/ImageReader work in bounded batches on the shared feeder worker.
+     */
+    private fun scheduleGyroDrain() {
+        if (!gyroDrainScheduled.compareAndSet(false, true)) return
+        if (!feederHandler.post { drainQueuedGyroSamples() }) {
+            gyroDrainScheduled.set(false)
+            queuedGyroSamples.clear()
+            PLog.w(TAG, "MGC feeder rejected queued gyroscope batch after worker shutdown")
+        }
+    }
+
+    private fun drainQueuedGyroSamples() {
+        val batch = ArrayList<QueuedGyroSample>(MAX_GYRO_SAMPLES_PER_FEEDER_BATCH)
+        repeat(MAX_GYRO_SAMPLES_PER_FEEDER_BATCH) {
+            val sample = queuedGyroSamples.poll() ?: return@repeat
+            batch.add(sample)
+        }
+
+        if (batch.isNotEmpty()) {
+            synchronized(lock) {
+                batch.forEach { sample ->
+                    recordFeederQueueDelayLocked(sample.queuedAtNs)
+                    if (sample.submittedGeneration != cameraTimelineGeneration) {
+                        return@forEach
+                    }
                     rawGyroCallbackCount += 1L
                     if (rawGyroCallbackCount <= 3L || rawGyroCallbackCount % 500L == 0L) {
                         PLog.i(
                             TAG,
                             "MGC raw gyro callback #$rawGyroCallbackCount: " +
-                                "sensorType=$sensorType, values=3, ts=$timestampNs",
+                                "sensorType=${sample.sensorType}, values=3, ts=${sample.timestampNs}",
                         )
                     }
-                    if (activeSessionCount <= 0) return@synchronized
-                    val mapped = remapMgcGyro(x = x, y = y, z = z, calibration = calibration)
+                    if (activeSessionCount <= 0) return@forEach
+                    val mapped = remapMgcGyro(
+                        x = sample.x,
+                        y = sample.y,
+                        z = sample.z,
+                        calibration = calibration,
+                    )
                     val previousTimestampNs = pendingGyroSamples.lastOrNull()?.timestampNs
                         ?: lastProcessedGyroTimestampNs
-                    if (timestampNs <= previousTimestampNs) return@synchronized
+                    if (sample.timestampNs <= previousTimestampNs) return@forEach
                     pendingGyroSamples.addLast(
-                        GyroSample(timestampNs, mapped.first, mapped.second, mapped.third),
+                        GyroSample(sample.timestampNs, mapped.first, mapped.second, mapped.third),
                     )
                     gyroSourceReady = true
                     while (pendingGyroSamples.size > MAX_PENDING_GYRO_COUNT) {
                         pendingGyroSamples.removeFirst()
                     }
+                }
+                // All samples in this batch precede the next feeder task. Feed them together,
+                // preserving timestamp order while avoiding repeated native-boundary checks.
+                if (activeSessionCount > 0) {
                     feedGyroThroughBoundaryLocked()
                     drainFramesLocked(lastFrameBoundaryNs)
                 }
             }
         }
 
-        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        // Release the scheduling token before checking the queue. An event arriving on either
+        // side of this handoff will either post its own drain or be picked up here.
+        gyroDrainScheduled.set(false)
+        if (queuedGyroSamples.isNotEmpty()) scheduleGyroDrain()
     }
 
     fun configureCamera(
