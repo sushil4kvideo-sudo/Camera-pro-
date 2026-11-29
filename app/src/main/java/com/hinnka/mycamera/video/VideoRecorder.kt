@@ -1924,8 +1924,14 @@ class VideoRecorder(
 
     /**
      * Copies the codec-owned output buffer before it is released, then schedules the muxer write.
-     * Calls are made while holding muxerLock, so the single writer observes the same inter-track
-     * order as the encoder drain callbacks. The worker takes muxerLock only while writing.
+     * This method is called while muxerLock is held, so the single writer receives samples in the
+     * same inter-track order as the encoder drain callbacks.
+     *
+     * The writer must not acquire muxerLock while doing storage I/O. That lock protects muxer
+     * lifecycle and enqueue order; holding it across writeSampleData() lets a slow filesystem write
+     * block the next codec-drain callback from enqueueing. The resulting MediaCodec back-pressure
+     * propagates to eglSwapBuffers() and stalls the EIS+ render loop. Finalization already waits for
+     * a writer-queue barrier before stopping or releasing MediaMuxer.
      */
     private fun enqueueMuxerSampleLocked(
         isVideo: Boolean,
@@ -1934,13 +1940,11 @@ class VideoRecorder(
     ) {
         val sample = copyEncodedSample(buffer, info)
         muxerWriteExecutor.execute {
-            synchronized(muxerLock) {
-                writeEncodedSampleLocked(
-                    isVideo = isVideo,
-                    buffer = ByteBuffer.wrap(sample.data),
-                    info = sample.info,
-                )
-            }
+            writeEncodedSampleLocked(
+                isVideo = isVideo,
+                buffer = ByteBuffer.wrap(sample.data),
+                info = sample.info,
+            )
         }
     }
 
