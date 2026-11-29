@@ -259,6 +259,7 @@ data class UserPreferences(
         ExternalLensStabilizationConfig.Disabled,
     val photoPreviewStabilizationEnabled: Boolean = false,
     val videoTorchEnabled: Boolean = false,
+    val autoVideoHdrEnabled: Boolean = false,
     val videoLensLockEnabled: Boolean = false,
     val videoWhiteBalanceLockEnabled: Boolean = false,
     val keepUltraWideAeReady: Boolean = true,
@@ -550,6 +551,7 @@ class UserPreferencesRepository(private val context: Context) {
         private val PHOTO_PREVIEW_STABILIZATION_ENABLED =
             booleanPreferencesKey("photo_preview_stabilization_enabled")
         private val VIDEO_TORCH_ENABLED = booleanPreferencesKey("video_torch_enabled")
+        private val AUTO_VIDEO_HDR_ENABLED = booleanPreferencesKey("auto_video_hdr_enabled")
         private val VIDEO_LENS_LOCK_ENABLED = booleanPreferencesKey("video_lens_lock_enabled")
         private val VIDEO_WHITE_BALANCE_LOCK_ENABLED = booleanPreferencesKey("video_white_balance_lock_enabled")
         private val KEEP_ULTRA_WIDE_AE_READY = booleanPreferencesKey("keep_ultra_wide_ae_ready")
@@ -930,6 +932,7 @@ class UserPreferencesRepository(private val context: Context) {
                 photoPreviewStabilizationEnabled =
                     preferences[PHOTO_PREVIEW_STABILIZATION_ENABLED] ?: false,
                 videoTorchEnabled = preferences[VIDEO_TORCH_ENABLED] ?: false,
+                autoVideoHdrEnabled = preferences[AUTO_VIDEO_HDR_ENABLED] ?: false,
                 videoLensLockEnabled = preferences[VIDEO_LENS_LOCK_ENABLED] ?: false,
                 videoWhiteBalanceLockEnabled = preferences[VIDEO_WHITE_BALANCE_LOCK_ENABLED] ?: false,
                 keepUltraWideAeReady = preferences[KEEP_ULTRA_WIDE_AE_READY] ?: true,
@@ -2458,6 +2461,10 @@ class UserPreferencesRepository(private val context: Context) {
                 preferences.remove(VIDEO_RECORDING_TREE_URI)
             }
         }
+    }
+
+    suspend fun saveAutoVideoHdrEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences -> preferences[AUTO_VIDEO_HDR_ENABLED] = enabled }
     }
 
     suspend fun saveVideoTorchEnabled(enabled: Boolean) {
