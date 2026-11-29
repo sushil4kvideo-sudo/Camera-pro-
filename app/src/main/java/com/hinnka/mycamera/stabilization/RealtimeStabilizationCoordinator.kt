@@ -327,6 +327,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private var diagnosticFeederQueueDelayTotalNs = 0L
     private var diagnosticFeederQueueDelayMaxNs = 0L
     private var diagnosticCaptureResultFrames = 0L
+    private var diagnosticGyroDrainBatchCount = 0L
+    private var diagnosticGyroDrainMaxBatchSize = 0
     private var diagnosticLogicalPhysicalTimestampMismatchFrames = 0L
     private var diagnosticLogicalPhysicalTimestampDeltaMaxNs = 0L
     private var diagnosticImagePairingTimestampSource = "unavailable"
@@ -454,15 +456,18 @@ class RealtimeStabilizationCoordinator(context: Context) {
     }
 
     private fun drainQueuedGyroSamples() {
-        val batch = ArrayList<QueuedGyroSample>(MAX_GYRO_SAMPLES_PER_FEEDER_BATCH)
-        repeat(MAX_GYRO_SAMPLES_PER_FEEDER_BATCH) {
-            val sample = queuedGyroSamples.poll() ?: return@repeat
-            batch.add(sample)
-        }
+        try {
+            val batch = ArrayList<QueuedGyroSample>(MAX_GYRO_SAMPLES_PER_FEEDER_BATCH)
+            repeat(MAX_GYRO_SAMPLES_PER_FEEDER_BATCH) {
+                val sample = queuedGyroSamples.poll() ?: return@repeat
+                batch.add(sample)
+            }
 
-        if (batch.isNotEmpty()) {
-            synchronized(lock) {
-                batch.forEach { sample ->
+            if (batch.isNotEmpty()) {
+                synchronized(lock) {
+                    diagnosticGyroDrainBatchCount += 1L
+                    diagnosticGyroDrainMaxBatchSize = maxOf(diagnosticGyroDrainMaxBatchSize, batch.size)
+                    batch.forEach { sample ->
                     recordFeederQueueDelayLocked(sample.queuedAtNs)
                     if (sample.submittedGeneration != cameraTimelineGeneration) {
                         return@forEach
@@ -493,19 +498,22 @@ class RealtimeStabilizationCoordinator(context: Context) {
                         pendingGyroSamples.removeFirst()
                     }
                 }
-                // All samples in this batch precede the next feeder task. Feed them together,
-                // preserving timestamp order while avoiding repeated native-boundary checks.
-                if (activeSessionCount > 0) {
-                    feedGyroThroughBoundaryLocked()
-                    drainFramesLocked(lastFrameBoundaryNs)
+                    // All samples in this batch precede the next feeder task. Feed them together,
+                    // preserving timestamp order while avoiding repeated native-boundary checks.
+                    if (activeSessionCount > 0) {
+                        feedGyroThroughBoundaryLocked()
+                        drainFramesLocked(lastFrameBoundaryNs)
+                    }
                 }
             }
+        } catch (error: RuntimeException) {
+            PLog.e(TAG, "MGC gyro batch processing failed", error)
+        } finally {
+            // Release the scheduling token before checking the queue. An event arriving on either
+            // side of this handoff will either post its own drain or be picked up here.
+            gyroDrainScheduled.set(false)
+            if (queuedGyroSamples.isNotEmpty()) scheduleGyroDrain()
         }
-
-        // Release the scheduling token before checking the queue. An event arriving on either
-        // side of this handoff will either post its own drain or be picked up here.
-        gyroDrainScheduled.set(false)
-        if (queuedGyroSamples.isNotEmpty()) scheduleGyroDrain()
     }
 
     fun configureCamera(
@@ -1256,6 +1264,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
         diagnosticFeederQueueDelayTotalNs = 0L
         diagnosticFeederQueueDelayMaxNs = 0L
         diagnosticCaptureResultFrames = 0L
+        diagnosticGyroDrainBatchCount = 0L
+        diagnosticGyroDrainMaxBatchSize = 0
         diagnosticLogicalPhysicalTimestampMismatchFrames = 0L
         diagnosticLogicalPhysicalTimestampDeltaMaxNs = 0L
         diagnosticImagePairingTimestampSource = "unavailable"
@@ -1796,6 +1806,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
             "inputSize=" + nativeFrameWidth + "x" + nativeFrameHeight,
             "lookaheadFrames=" + nativeLookaheadFrames,
             "captureResults=" + diagnosticCaptureResultFrames,
+            "gyroDrainBatches=" + diagnosticGyroDrainBatchCount,
+            "gyroDrainMaxBatchSize=" + diagnosticGyroDrainMaxBatchSize,
+            "queuedGyroSamplesNow=" + queuedGyroSamples.size,
             "imagePairingTimestampSource=" + diagnosticImagePairingTimestampSource,
             "logicalPhysicalTimestampMismatchFrames=" + diagnosticLogicalPhysicalTimestampMismatchFrames,
             "logicalPhysicalTimestampDeltaMaxMs=" + String.format(
