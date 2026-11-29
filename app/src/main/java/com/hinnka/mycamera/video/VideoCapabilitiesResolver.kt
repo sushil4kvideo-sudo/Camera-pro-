@@ -503,9 +503,9 @@ object VideoCapabilitiesResolver {
         val targetAspect = getPortraitAspectRatio(requiredOutputSize)
         // Stream duration is reported per output format/size, but it is still the only
         // Camera2-advertised cadence signal available before creating the real session.
-        // Do not silently fall back to a large-but-slower YUV stream merely because it can
-        // be cropped to 4K. Prefer the highest-detail YUV stream that advertises the target
-        // frame cadence, even when the renderer must upscale it to the encoder canvas.
+        // Among streams advertising the requested cadence, prefer the smallest source that
+        // can still produce the complete encoder frame. A larger sensor readout adds ISP and
+        // memory bandwidth without improving saved 4K detail once the output is covered.
         val cadenceQualified = outputSizes.mapNotNull { size ->
             if (size.width <= 0 || size.height <= 0) return@mapNotNull null
             val minimumDurationNs = runCatching {
