@@ -263,6 +263,7 @@ private fun VideoTopBar(
     onVideoResolutionClick: () -> Unit,
     onVideoFpsClick: () -> Unit,
     videoHdrEnabled: Boolean,
+    videoHdrAutoEnabled: Boolean = false,
     onVideoHdrToggle: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
