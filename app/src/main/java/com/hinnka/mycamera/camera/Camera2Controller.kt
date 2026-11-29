@@ -1626,6 +1626,9 @@ class Camera2Controller(private val context: Context) {
             // Results from a retired session can arrive after a physical-output handoff; using
             // the new global physical-camera ID for those old frames mixes two sensors' metadata.
             if (session === captureSession) {
+                realtimeStabilizationCoordinator.recordCaptureResultCallback(
+                    result.get(CaptureResult.SENSOR_TIMESTAMP),
+                )
                 updateUltraWideAeMeteringResult(result)
                 finishUltraWideAeHandoff(session, request)
                 updateLogicalMultiCameraStabilizationCamera(result)
