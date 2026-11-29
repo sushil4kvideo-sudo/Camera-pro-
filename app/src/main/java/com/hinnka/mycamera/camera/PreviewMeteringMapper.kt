@@ -61,6 +61,8 @@ internal object PreviewMeteringMapper {
         sensorOrientationDegrees: Int,
         isFrontFacing: Boolean,
         previewCropZoom: Float = 1f,
+        previewCropPanX: Float = 0f,
+        previewCropPanY: Float = 0f,
     ): PreviewMeteringMapping? {
         if (activeArray.isEmpty) return null
 
@@ -70,14 +72,13 @@ internal object PreviewMeteringMapper {
                 scalerCropRegion?.intersect(activeArray) ?: activeArray
             }
         }
-        val cropAdjustedRegion = centerZoomCrop(
+        val visibleRegion = cropToPreviewRegion(
             region = zoomRegion,
-            zoomRatio = previewCropZoom,
-        )
-        val visibleRegion = centerCropToPreviewAspect(
-            region = cropAdjustedRegion,
             previewViewAspectRatio = previewViewAspectRatio,
             sensorOrientationDegrees = sensorOrientationDegrees,
+            zoomRatio = previewCropZoom,
+            panX = previewCropPanX,
+            panY = previewCropPanY,
         )
 
         val uiX = normalizedX.coerceIn(0f, 1f)
@@ -128,35 +129,19 @@ internal object PreviewMeteringMapper {
     }
 
     /**
-     * Position Lock crops the stabilized image around the locked virtual-camera centre.
-     * Apply that crop before the viewport aspect crop so touch/AE coordinates match the
-     * pixels the user can actually see, rather than the uncropped sensor frame.
+     * Calculate the exact software-visible crop used by Top-Off Zoom and Position Lock.
+     * Fit the preview aspect ratio first, then apply the requested magnification and pan,
+     * matching ZoomCropGeometry used by the preview/recording renderer.
      */
-    private fun centerZoomCrop(
-        region: CameraCoordinateRect,
-        zoomRatio: Float,
-    ): CameraCoordinateRect {
-        if (region.isEmpty) return region
-        val safeZoom = zoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: 1f
-        if (safeZoom <= 1.0001f) return region
-
-        val cropWidth = (region.width / safeZoom).roundToInt().coerceIn(1, region.width)
-        val cropHeight = (region.height / safeZoom).roundToInt().coerceIn(1, region.height)
-        val cropLeft = region.left + (region.width - cropWidth) / 2
-        val cropTop = region.top + (region.height - cropHeight) / 2
-        return CameraCoordinateRect(
-            left = cropLeft,
-            top = cropTop,
-            right = cropLeft + cropWidth,
-            bottom = cropTop + cropHeight,
-        )
-    }
-
-    private fun centerCropToPreviewAspect(
+    private fun cropToPreviewRegion(
         region: CameraCoordinateRect,
         previewViewAspectRatio: Float,
         sensorOrientationDegrees: Int,
+        zoomRatio: Float,
+        panX: Float,
+        panY: Float,
     ): CameraCoordinateRect {
+        if (region.isEmpty) return region
         if (!previewViewAspectRatio.isFinite() || previewViewAspectRatio <= 0f) return region
 
         val orientation = Math.floorMod(sensorOrientationDegrees, 360)
@@ -168,30 +153,27 @@ internal object PreviewMeteringMapper {
         }
         if (!targetSensorAspect.isFinite() || targetSensorAspect <= 0f) return region
 
-        val regionAspect = region.width.toFloat() / region.height
-        return if (regionAspect > targetSensorAspect) {
-            val croppedWidth = (region.height * targetSensorAspect)
-                .roundToInt()
-                .coerceIn(1, region.width)
-            val cropLeft = region.left + (region.width - croppedWidth) / 2
-            CameraCoordinateRect(
-                left = cropLeft,
-                top = region.top,
-                right = cropLeft + croppedWidth,
-                bottom = region.bottom,
-            )
-        } else {
-            val croppedHeight = (region.width / targetSensorAspect)
-                .roundToInt()
-                .coerceIn(1, region.height)
-            val cropTop = region.top + (region.height - croppedHeight) / 2
-            CameraCoordinateRect(
-                left = region.left,
-                top = cropTop,
-                right = region.right,
-                bottom = cropTop + croppedHeight,
-            )
-        }
+        val geometry = ZoomCropGeometry.calculate(
+            sourceWidth = region.width.toFloat(),
+            sourceHeight = region.height.toFloat(),
+            outputAspectRatio = targetSensorAspect,
+            zoomRatio = zoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 20f) ?: 1f,
+            panX = panX.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f,
+            panY = panY.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f,
+        )
+        val left = (region.left + geometry.left * region.width)
+            .roundToInt()
+            .coerceIn(region.left, region.right - 1)
+        val top = (region.top + geometry.top * region.height)
+            .roundToInt()
+            .coerceIn(region.top, region.bottom - 1)
+        val right = (region.left + geometry.right * region.width)
+            .roundToInt()
+            .coerceIn(left + 1, region.right)
+        val bottom = (region.top + geometry.bottom * region.height)
+            .roundToInt()
+            .coerceIn(top + 1, region.bottom)
+        return CameraCoordinateRect(left, top, right, bottom)
     }
 
     private fun mapNormalizedCoordinate(normalized: Float, start: Int, length: Int): Int {
