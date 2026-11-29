@@ -72,6 +72,50 @@ class PreviewMeteringMapperTest {
     }
 
     @Test
+    fun tapOffZoomPanMapsMeteringIntoThePannedSoftwareCrop() {
+        val activeArray = CameraCoordinateRect(0, 0, 4_000, 3_000)
+
+        val mapping = PreviewMeteringMapper.mapPoint(
+            normalizedX = 0.5f,
+            normalizedY = 0.5f,
+            activeArray = activeArray,
+            scalerCropRegion = null,
+            zoomMode = PreviewMeteringZoomMode.POST_ZOOM_ACTIVE_ARRAY,
+            previewViewAspectRatio = 4f / 3f,
+            sensorOrientationDegrees = 0,
+            isFrontFacing = false,
+            previewCropZoom = 2f,
+            previewCropPanX = 1f,
+            previewCropPanY = 0f,
+        )
+
+        assertNotNull(mapping)
+        assertEquals(CameraCoordinateRect(2_000, 750, 4_000, 2_250), mapping?.visibleRegion)
+        assertEquals(3_000, mapping?.centerX)
+        assertEquals(1_500, mapping?.centerY)
+    }
+
+    @Test
+    fun portraitPreviewCropUsesUnrotatedSensorAspectRatio() {
+        val activeArray = CameraCoordinateRect(0, 0, 4_000, 3_000)
+
+        val mapping = PreviewMeteringMapper.mapPoint(
+            normalizedX = 0.5f,
+            normalizedY = 0.5f,
+            activeArray = activeArray,
+            scalerCropRegion = null,
+            zoomMode = PreviewMeteringZoomMode.POST_ZOOM_ACTIVE_ARRAY,
+            previewViewAspectRatio = 3f / 4f,
+            sensorOrientationDegrees = 90,
+            isFrontFacing = false,
+            previewCropZoom = 2f,
+        )
+
+        assertNotNull(mapping)
+        assertEquals(CameraCoordinateRect(1_000, 750, 3_000, 2_250), mapping?.visibleRegion)
+    }
+
+    @Test
     fun defaultCropZoomPreservesExistingMeteringGeometry() {
         val activeArray = CameraCoordinateRect(0, 0, 4_000, 3_000)
 
