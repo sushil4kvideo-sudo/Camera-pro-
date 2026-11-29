@@ -102,6 +102,7 @@ internal class VideoFrameDiagnostics(
     @Volatile private var encoderHardware = false
     @Volatile private var encoderSize = requestedSize
     @Volatile private var encoderBitrate = 0
+    @Volatile private var encoderAdvertisedBitrateRange = "unavailable"
     @Volatile private var encoderProfile = "unavailable"
     @Volatile private var encoderColorPipeline = "unavailable"
 
@@ -111,6 +112,7 @@ internal class VideoFrameDiagnostics(
         isHardwareAccelerated: Boolean,
         size: Size,
         bitrate: Int,
+        bitrateRange: String = "unavailable",
         profile: String,
         colorPipeline: String,
     ) {
@@ -119,6 +121,7 @@ internal class VideoFrameDiagnostics(
         encoderHardware = isHardwareAccelerated
         encoderSize = size
         encoderBitrate = bitrate
+        encoderAdvertisedBitrateRange = bitrateRange
         encoderProfile = profile
         encoderColorPipeline = colorPipeline
     }
@@ -398,7 +401,10 @@ internal class VideoFrameDiagnostics(
             appendLine("requestedFps=" + requestedFps)
             appendLine("expectedFrameIntervalMs=" + String.format(Locale.US, "%.3f", budgetMs))
             appendLine("requestedBitrateMbps=" + requestedBitrateMbps)
-            appendLine("actualBitrateBps=" + encoderBitrate)
+            // KEY_BIT_RATE is the value accepted by MediaCodec configuration, not a measured
+            // average of the encoded payload. The advertised range explains any hardware clamp.
+            appendLine("encoderConfiguredBitrateBps=" + encoderBitrate)
+            appendLine("encoderAdvertisedBitrateRangeBps=" + encoderAdvertisedBitrateRange)
             appendLine("requestedMime=" + requestedMime)
             appendLine("actualMime=" + encoderMime)
             appendLine("encoder=" + encoderName)
