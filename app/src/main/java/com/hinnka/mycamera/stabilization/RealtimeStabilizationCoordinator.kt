@@ -20,6 +20,7 @@ import androidx.annotation.RequiresApi
 import com.hinnka.mycamera.utils.PLog
 import java.util.ArrayDeque
 import java.util.LinkedHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 const val STABILIZATION_ROW_COUNT = MgcEisNativeEngine.STRIP_COUNT
@@ -238,6 +239,16 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private val gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val nativeEngine = MgcEisNativeEngine(context.applicationContext.cacheDir)
     private val lock = Any()
+    // Keep Camera2 and sensor callbacks short; serialize all native EIS inputs here.
+    private val feederThread = HandlerThread(
+        "Photon-MGC-EIS-Feeder",
+        android.os.Process.THREAD_PRIORITY_DISPLAY,
+    ).apply { start() }
+    private val feederHandler = Handler(feederThread.looper)
+    // Renderer-side reads never wait behind native processFrame()/gyro work.
+    private val resultLock = Any()
+    private val imageLock = Any()
+    private val activeSessionIds = ConcurrentHashMap.newKeySet<Long>()
     private val pendingGyroSamples = ArrayDeque<GyroSample>()
     private val frameMetadata = LinkedHashMap<Long, FrameMetadata>()
     private val frameBoundaries = ArrayList<Long>()
@@ -247,6 +258,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
 
     @Volatile
     private var calibration: CameraCalibration? = null
+    @Volatile
+    private var cameraTimelineGeneration = 0L
 
     /** Last sensor profile configured, including temporarily unsupported physical lenses. */
     private var lastConfiguredCameraId: String? = null
@@ -281,6 +294,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private var captureResultCount = 0L
     // Cumulative EIS+ feeder diagnostics, reset with the camera timestamp timeline.
     private var diagnosticImageFrames = 0L
+    private var diagnosticFeederQueueSamples = 0L
+    private var diagnosticFeederQueueDelayTotalNs = 0L
+    private var diagnosticFeederQueueDelayMaxNs = 0L
     private var diagnosticCaptureResultFrames = 0L
     private var diagnosticBoundaryFrames = 0L
     private var diagnosticNativeProcessCount = 0L
@@ -374,36 +390,41 @@ class RealtimeStabilizationCoordinator(context: Context) {
 
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
-            rawGyroCallbackCount += 1L
-            if (rawGyroCallbackCount <= 3L || rawGyroCallbackCount % 500L == 0L) {
-                PLog.i(
-                    TAG,
-                    "MGC raw gyro callback #$rawGyroCallbackCount: " +
-                        "sensorType=${event.sensor.type}, values=${event.values.size}, " +
-                        "ts=${event.timestamp}",
-                )
-            }
             if (event.values.size < 3) return
-            val mapped = remapMgcGyro(
-                x = event.values[0],
-                y = event.values[1],
-                z = event.values[2],
-                calibration = calibration,
-            )
-            synchronized(lock) {
-                if (activeSessionCount <= 0) return
-                val previousTimestampNs = pendingGyroSamples.lastOrNull()?.timestampNs
-                    ?: lastProcessedGyroTimestampNs
-                if (event.timestamp <= previousTimestampNs) return
-                pendingGyroSamples.addLast(
-                    GyroSample(event.timestamp, mapped.first, mapped.second, mapped.third),
-                )
-                gyroSourceReady = true
-                while (pendingGyroSamples.size > MAX_PENDING_GYRO_COUNT) {
-                    pendingGyroSamples.removeFirst()
+            val timestampNs = event.timestamp
+            val sensorType = event.sensor.type
+            val x = event.values[0]
+            val y = event.values[1]
+            val z = event.values[2]
+            val submittedGeneration = cameraTimelineGeneration
+            val queuedAtNs = SystemClock.elapsedRealtimeNanos()
+            feederHandler.post {
+                synchronized(lock) {
+                    recordFeederQueueDelayLocked(queuedAtNs)
+                    if (submittedGeneration != cameraTimelineGeneration) return@synchronized
+                    rawGyroCallbackCount += 1L
+                    if (rawGyroCallbackCount <= 3L || rawGyroCallbackCount % 500L == 0L) {
+                        PLog.i(
+                            TAG,
+                            "MGC raw gyro callback #$rawGyroCallbackCount: " +
+                                "sensorType=$sensorType, values=3, ts=$timestampNs",
+                        )
+                    }
+                    if (activeSessionCount <= 0) return@synchronized
+                    val mapped = remapMgcGyro(x = x, y = y, z = z, calibration = calibration)
+                    val previousTimestampNs = pendingGyroSamples.lastOrNull()?.timestampNs
+                        ?: lastProcessedGyroTimestampNs
+                    if (timestampNs <= previousTimestampNs) return@synchronized
+                    pendingGyroSamples.addLast(
+                        GyroSample(timestampNs, mapped.first, mapped.second, mapped.third),
+                    )
+                    gyroSourceReady = true
+                    while (pendingGyroSamples.size > MAX_PENDING_GYRO_COUNT) {
+                        pendingGyroSamples.removeFirst()
+                    }
+                    feedGyroThroughBoundaryLocked()
+                    drainFramesLocked(lastFrameBoundaryNs)
                 }
-                feedGyroThroughBoundaryLocked()
-                drainFramesLocked(lastFrameBoundaryNs)
             }
         }
 
@@ -424,7 +445,10 @@ class RealtimeStabilizationCoordinator(context: Context) {
                 calibration = null
                 halStabilizationConflictDetected = false
                 consecutiveHalStabilizationConflictCount = 0
-                if (changed) resetFramePipelineForCameraSwitchLocked(null)
+                if (changed) {
+                    cameraTimelineGeneration += 1L
+                    resetFramePipelineForCameraSwitchLocked(null)
+                }
                 changed
             }
             return cameraChanged
@@ -481,7 +505,10 @@ class RealtimeStabilizationCoordinator(context: Context) {
             calibration = nextCalibration
             halStabilizationConflictDetected = false
             consecutiveHalStabilizationConflictCount = 0
-            if (changed) resetFramePipelineForCameraSwitchLocked(nextCalibration)
+            if (changed) {
+                cameraTimelineGeneration += 1L
+                resetFramePipelineForCameraSwitchLocked(nextCalibration)
+            }
             changed
         }
         PLog.i(
@@ -501,6 +528,30 @@ class RealtimeStabilizationCoordinator(context: Context) {
         request: CaptureRequest? = null,
         outputPhysicalCameraId: String? = null,
     ) {
+        val submittedGeneration = cameraTimelineGeneration
+        val queuedAtNs = SystemClock.elapsedRealtimeNanos()
+        if (!feederHandler.post {
+                processCaptureResultOnFeeder(
+                    result = result,
+                    request = request,
+                    outputPhysicalCameraId = outputPhysicalCameraId,
+                    submittedGeneration = submittedGeneration,
+                    queuedAtNs = queuedAtNs,
+                )
+            }
+        ) {
+            PLog.w(TAG, "MGC feeder rejected CaptureResult after worker shutdown")
+        }
+    }
+
+    private fun processCaptureResultOnFeeder(
+        result: CaptureResult,
+        request: CaptureRequest?,
+        outputPhysicalCameraId: String?,
+        submittedGeneration: Long,
+        queuedAtNs: Long,
+    ) {
+        if (submittedGeneration != cameraTimelineGeneration) return
         val totalResult = result as? TotalCaptureResult
         val resultPhysicalCameraId = outputPhysicalCameraId
             ?: totalResult?.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
@@ -541,6 +592,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
             emptyList()
         }
         synchronized(lock) {
+            recordFeederQueueDelayLocked(queuedAtNs)
+            if (submittedGeneration != cameraTimelineGeneration) return@synchronized
             captureResultCount += 1L
             diagnosticCaptureResultFrames += 1L
             diagnosticReportedAeTargetFpsRange = reportedAeTargetFpsRange
@@ -718,9 +771,30 @@ class RealtimeStabilizationCoordinator(context: Context) {
      * SurfaceTexture callbacks are presentation signals and must never advance the native feeder.
      */
     internal fun submitStabilizationImage(image: StabilizationImageReader.AcquiredImage) {
+        val submittedGeneration = cameraTimelineGeneration
+        val queuedAtNs = SystemClock.elapsedRealtimeNanos()
+        if (!feederHandler.post {
+                processStabilizationImageOnFeeder(
+                    image = image,
+                    submittedGeneration = submittedGeneration,
+                    queuedAtNs = queuedAtNs,
+                )
+            }
+        ) {
+            image.close()
+            PLog.w(TAG, "MGC feeder rejected YUV image after worker shutdown")
+        }
+    }
+
+    private fun processStabilizationImageOnFeeder(
+        image: StabilizationImageReader.AcquiredImage,
+        submittedGeneration: Long,
+        queuedAtNs: Long,
+    ) {
         val timestampNs = image.timestampNs
         synchronized(lock) {
-            if (image.owner.isClosed || activeSessionCount <= 0 || timestampNs <= 0L ||
+            recordFeederQueueDelayLocked(queuedAtNs)
+            if (submittedGeneration != cameraTimelineGeneration || image.owner.isClosed || activeSessionCount <= 0 || timestampNs <= 0L ||
                 image.width <= 0 || image.height <= 0
             ) {
                 image.close()
@@ -752,26 +826,30 @@ class RealtimeStabilizationCoordinator(context: Context) {
                 }
             }
             diagnosticLastImageTimestampNs = timestampNs
-            bufferedImages.remove(timestampNs)?.let(::retireBufferedImageLocked)
-            bufferedImages[timestampNs] = BufferedStabilizationImage(
-                image = image,
-                width = image.width,
-                height = image.height,
-                pendingSessionIds = activeSessions.keys.toMutableSet(),
-            )
-            trimBufferedImagesLocked()
+            synchronized(imageLock) {
+                bufferedImages.remove(timestampNs)?.let(::retireBufferedImageLocked)
+                bufferedImages[timestampNs] = BufferedStabilizationImage(
+                    image = image,
+                    width = image.width,
+                    height = image.height,
+                    pendingSessionIds = activeSessions.keys.toMutableSet(),
+                )
+                trimBufferedImagesLocked()
+            }
             onFrameBoundaryLocked(timestampNs)
         }
     }
 
     internal fun discardStabilizationImages(reader: StabilizationImageReader) {
         synchronized(lock) {
-            val iterator = bufferedImages.values.iterator()
-            while (iterator.hasNext()) {
-                val buffered = iterator.next()
-                if (buffered.image.owner === reader) {
-                    iterator.remove()
-                    retireBufferedImageLocked(buffered)
+            synchronized(imageLock) {
+                val iterator = bufferedImages.values.iterator()
+                while (iterator.hasNext()) {
+                    val buffered = iterator.next()
+                    if (buffered.image.owner === reader) {
+                        iterator.remove()
+                        retireBufferedImageLocked(buffered)
+                    }
                 }
             }
         }
@@ -809,8 +887,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
 
         if (sameConfig) {
             activeSessions[sessionId] = onFrameAvailable
+            activeSessionIds.add(sessionId)
             activeSessionCount = activeSessions.size
-            return resultSequence
+            return currentResultSequence()
         }
 
         // During a physical-camera switch, the first YUV frame—not stale per-camera metadata—
@@ -821,13 +900,14 @@ class RealtimeStabilizationCoordinator(context: Context) {
             kotlin.math.abs(nativeStrength - strength) <= 0.0001f
         ) {
             activeSessions[sessionId] = onFrameAvailable
+            activeSessionIds.add(sessionId)
             activeSessionCount = activeSessions.size
             PLog.i(
                 TAG,
                 "MGC EIS session joined during camera transition; waiting for actual YUV input " +
                     "size instead of resetting active sessions",
             )
-            return resultSequence
+            return currentResultSequence()
         }
 
         if (activeSessions.isNotEmpty()) {
@@ -895,17 +975,21 @@ class RealtimeStabilizationCoordinator(context: Context) {
             sensorThread = thread
         }
         activeSessions[sessionId] = onFrameAvailable
+        activeSessionIds.add(sessionId)
         activeSessionCount = activeSessions.size
         PLog.i(TAG, "MGC htd feeder started with gyro=${sensor.name}")
-        resultSequence
+        currentResultSequence()
     }
 
     private fun release(sessionId: Long) {
         synchronized(lock) {
             if (!activeSessions.containsKey(sessionId)) return
             activeSessions.remove(sessionId)
-            bufferedImages.values.forEach { it.pendingSessionIds.remove(sessionId) }
-            closeFullyConsumedImagesLocked()
+            activeSessionIds.remove(sessionId)
+            synchronized(imageLock) {
+                bufferedImages.values.forEach { it.pendingSessionIds.remove(sessionId) }
+                closeFullyConsumedImagesLocked()
+            }
             activeSessionCount = activeSessions.size
             if (activeSessionCount > 0) return
             sensorManager.unregisterListener(sensorListener)
@@ -931,15 +1015,19 @@ class RealtimeStabilizationCoordinator(context: Context) {
         pendingGyroSamples.clear()
         frameMetadata.clear()
         frameBoundaries.clear()
-        nativeResults.clear()
-        bufferedImages.values.forEach(::retireBufferedImageLocked)
-        bufferedImages.clear()
+        synchronized(resultLock) {
+            nativeResults.clear()
+            if (resetSequence) resultSequence = 0L
+        }
+        synchronized(imageLock) {
+            bufferedImages.values.forEach(::retireBufferedImageLocked)
+            bufferedImages.clear()
+        }
         gyroFeedBoundaryNs = 0L
         lastProcessedGyroTimestampNs = 0L
         lastOpticalCorrectionTimestampNs = 0L
         latestMetadataTimestampNs = 0L
         lastFrameBoundaryNs = 0L
-        if (resetSequence) resultSequence = 0L
         boundaryCount = 0L
         nativeFrameAttemptCount = 0L
         captureResultCount = 0L
@@ -1030,6 +1118,13 @@ class RealtimeStabilizationCoordinator(context: Context) {
         return restarted
     }
 
+    private fun recordFeederQueueDelayLocked(enqueuedAtNs: Long) {
+        val delayNs = (SystemClock.elapsedRealtimeNanos() - enqueuedAtNs).coerceAtLeast(0L)
+        diagnosticFeederQueueSamples += 1L
+        diagnosticFeederQueueDelayTotalNs += delayNs
+        diagnosticFeederQueueDelayMaxNs = maxOf(diagnosticFeederQueueDelayMaxNs, delayNs)
+    }
+
     fun beginVideoDiagnostics() {
         synchronized(lock) {
             resetVideoDiagnosticsLocked()
@@ -1038,6 +1133,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
 
     private fun resetVideoDiagnosticsLocked() {
         diagnosticImageFrames = 0L
+        diagnosticFeederQueueSamples = 0L
+        diagnosticFeederQueueDelayTotalNs = 0L
+        diagnosticFeederQueueDelayMaxNs = 0L
         diagnosticCaptureResultFrames = 0L
         diagnosticBoundaryFrames = 0L
         diagnosticNativeProcessCount = 0L
@@ -1068,6 +1166,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private fun resetFeederLocked() {
         clearFrameTimelineLocked(resetSequence = true)
         activeSessions.clear()
+        activeSessionIds.clear()
         cameraReconfigurationPending = false
     }
     private fun detectHalStabilizationConflictLocked(
@@ -1189,7 +1288,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
                     "(dead=$opticalCorrectionDead,dynamic=$dynamicLensIntrinsicsSourceActive), " +
                     "metadataLagMs=${timestampLagMs(currentBoundaryNs, latestMetadataTimestampNs)}" +
                     "(dead=$metadataDead), attempts=$nativeFrameAttemptCount, " +
-                    "results=$resultSequence",
+                    "results=${currentResultSequence()}",
             )
         }
         while (frameBoundaries.size > 1) {
@@ -1295,18 +1394,20 @@ class RealtimeStabilizationCoordinator(context: Context) {
             is MgcEisNativeEngine.FrameResult.Stabilized -> diagnosticNativeStabilized += 1L
             is MgcEisNativeEngine.FrameResult.Dropped -> diagnosticNativeDropped += 1L
         }
-        resultSequence += 1L
-        nativeResults.addLast(
-            SequencedNativeResult(
-                sequence = resultSequence,
-                result = result,
-                activeArray = activeArray?.let { Rect(it) },
-                cropRegion = cropRegion?.let { Rect(it) },
-            ),
-        )
-        while (nativeResults.size > MAX_RESULT_COUNT) {
-            nativeResults.removeFirst()
-            diagnosticResultQueueTrimmed += 1L
+        synchronized(resultLock) {
+            resultSequence += 1L
+            nativeResults.addLast(
+                SequencedNativeResult(
+                    sequence = resultSequence,
+                    result = result,
+                    activeArray = activeArray?.let { Rect(it) },
+                    cropRegion = cropRegion?.let { Rect(it) },
+                ),
+            )
+            while (nativeResults.size > MAX_RESULT_COUNT) {
+                nativeResults.removeFirst()
+                diagnosticResultQueueTrimmed += 1L
+            }
         }
         activeSessions.values.forEach { callback ->
             try {
@@ -1318,20 +1419,20 @@ class RealtimeStabilizationCoordinator(context: Context) {
     }
 
     private fun nextNativeResult(afterSequence: Long, throughSequence: Long): SequencedNativeResult? =
-        synchronized(lock) {
+        synchronized(resultLock) {
             nativeResults.firstOrNull { it.sequence > afterSequence && it.sequence <= throughSequence }
         }
 
-    private fun pendingNativeResultCount(afterSequence: Long): Int = synchronized(lock) {
+    private fun pendingNativeResultCount(afterSequence: Long): Int = synchronized(resultLock) {
         nativeResults.count { it.sequence > afterSequence }
     }
 
-    private fun currentResultSequence(): Long = synchronized(lock) { resultSequence }
+    private fun currentResultSequence(): Long = synchronized(resultLock) { resultSequence }
 
     private fun acquireImageForSession(
         sessionId: Long,
         timestampNs: Long,
-    ): StabilizationImage? = synchronized(lock) {
+    ): StabilizationImage? = synchronized(imageLock) {
         val buffered = bufferedImages[timestampNs] ?: return@synchronized null
         if (!buffered.pendingSessionIds.remove(sessionId)) return@synchronized null
         buffered.acquiredLeaseCount += 1
@@ -1345,7 +1446,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
     }
 
     private fun releaseImageLease(timestampNs: Long, buffered: BufferedStabilizationImage) {
-        synchronized(lock) {
+        synchronized(imageLock) {
             // Keep the actual buffer alive across resets and duplicate timestamps. A lease
             // from an old session must never release a new buffer with the same timestamp.
             check(buffered.acquiredLeaseCount > 0)
@@ -1532,12 +1633,20 @@ class RealtimeStabilizationCoordinator(context: Context) {
     }
 
     internal fun recordDiagnosticResultImageMissing() {
-        synchronized(lock) {
+        synchronized(imageLock) {
             diagnosticResultImageMissing += 1L
         }
     }
 
     fun videoDiagnosticsSnapshot(): String = synchronized(lock) {
+        val bufferedImageCount = synchronized(imageLock) { bufferedImages.size }
+        val imageQueueOverflowCount = synchronized(imageLock) { diagnosticImageQueueOverflow }
+        val resultImageMissingCount = synchronized(imageLock) { diagnosticResultImageMissing }
+        val nativeResultCount = synchronized(resultLock) { nativeResults.size }
+        val resultQueueTrimmedCount = synchronized(resultLock) { diagnosticResultQueueTrimmed }
+        val feederQueueAverageMs = if (diagnosticFeederQueueSamples <= 0L) 0.0 else
+            diagnosticFeederQueueDelayTotalNs.toDouble() / diagnosticFeederQueueSamples / 1_000_000.0
+        val feederQueueMaxMs = diagnosticFeederQueueDelayMaxNs / 1_000_000.0
         val nativeAverageMs = if (diagnosticNativeProcessCount <= 0L) 0.0 else
             diagnosticNativeProcessTotalNs.toDouble() / diagnosticNativeProcessCount / 1_000_000.0
         val sensorExposureAverageMs = if (diagnosticSensorExposureSamples <= 0L) 0.0 else
@@ -1550,6 +1659,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
             "gyroReady=" + gyroSourceReady,
             "halStabilizationConflict=" + halStabilizationConflictDetected,
             "activeSessions=" + activeSessionCount,
+            "feederQueueSamples=" + diagnosticFeederQueueSamples,
+            "feederQueueAverageMs=" + String.format(java.util.Locale.US, "%.3f", feederQueueAverageMs),
+            "feederQueueMaxMs=" + String.format(java.util.Locale.US, "%.3f", feederQueueMaxMs),
             "inputSize=" + nativeFrameWidth + "x" + nativeFrameHeight,
             "lookaheadFrames=" + nativeLookaheadFrames,
             "captureResults=" + diagnosticCaptureResultFrames,
@@ -1575,12 +1687,12 @@ class RealtimeStabilizationCoordinator(context: Context) {
             "nativeStabilized=" + diagnosticNativeStabilized,
             "eisDroppedResults=" + diagnosticNativeDropped,
             "missingMetadata=" + diagnosticMissingMetadata,
-            "imageQueueOverflow=" + diagnosticImageQueueOverflow,
-            "resultImageMissing=" + diagnosticResultImageMissing,
-            "resultQueueTrimmed=" + diagnosticResultQueueTrimmed,
-            "bufferedImagesNow=" + bufferedImages.size,
+            "imageQueueOverflow=" + imageQueueOverflowCount,
+            "resultImageMissing=" + resultImageMissingCount,
+            "resultQueueTrimmed=" + resultQueueTrimmedCount,
+            "bufferedImagesNow=" + bufferedImageCount,
             "metadataQueueNow=" + frameMetadata.size,
-            "nativeResultsQueuedNow=" + nativeResults.size,
+            "nativeResultsQueuedNow=" + nativeResultCount,
             "pendingGyroNow=" + pendingGyroSamples.size,
             "imageTimestampGapEvents=" + diagnosticImageTimestampGapEvents,
             "imageEstimatedMissing=" + diagnosticImageEstimatedMissing,
@@ -1596,9 +1708,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
         ).joinToString("\n")
     }
 
-    private fun isSessionActive(sessionId: Long): Boolean = synchronized(lock) {
-        !halStabilizationConflictDetected && activeSessions.containsKey(sessionId)
-    }
+    private fun isSessionActive(sessionId: Long): Boolean =
+        !halStabilizationConflictDetected && activeSessionIds.contains(sessionId)
 }
 
 private fun remapMgcGyro(

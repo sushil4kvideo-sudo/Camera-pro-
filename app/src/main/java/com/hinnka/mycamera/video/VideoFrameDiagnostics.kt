@@ -91,6 +91,11 @@ internal class VideoFrameDiagnostics(
     private val muxerWriteFailures = AtomicLong()
     private val muxerWriteTotalNs = AtomicLong()
     private val muxerWriteMaxNs = AtomicLong()
+    private val muxerEnqueueCalls = AtomicLong()
+    private val muxerEnqueueWaitTotalNs = AtomicLong()
+    private val muxerEnqueueWaitMaxNs = AtomicLong()
+    private val muxerEnqueueWaitEvents = AtomicLong()
+    private val muxerQueueDepthMax = AtomicLong()
 
     @Volatile private var encoderName = "unavailable"
     @Volatile private var encoderMime = requestedMime
@@ -185,6 +190,22 @@ internal class VideoFrameDiagnostics(
         }
     }
 
+    fun recordMuxerQueueState(queueDepth: Int, enqueueWaitNs: Long) {
+        updateMax(muxerQueueDepthMax, queueDepth.coerceAtLeast(0).toLong())
+        val safeWaitNs = enqueueWaitNs.coerceAtLeast(0L)
+        muxerEnqueueCalls.incrementAndGet()
+        muxerEnqueueWaitTotalNs.addAndGet(safeWaitNs)
+        updateMax(muxerEnqueueWaitMaxNs, safeWaitNs)
+        if (safeWaitNs > expectedIntervalNs / 4L) {
+            muxerEnqueueWaitEvents.incrementAndGet()
+            appendAnomaly(
+                "muxer_enqueue_wait_ms=" +
+                    String.format(Locale.US, "%.3f", safeWaitNs / 1_000_000.0) +
+                    ",queueDepth=$queueDepth"
+            )
+        }
+    }
+
     fun finish(eisSnapshot: String, rendererSnapshot: String): File? {
         if (!finished.compareAndSet(false, true)) return null
 
@@ -194,6 +215,11 @@ internal class VideoFrameDiagnostics(
         val maximumRenderMs = renderMaxNs.get() / 1_000_000.0
         val averageMuxerMs = averageMs(muxerWriteTotalNs.get(), muxerWrites.get())
         val maximumMuxerMs = muxerWriteMaxNs.get() / 1_000_000.0
+        val muxerEnqueueCallsCount = muxerEnqueueCalls.get()
+        val muxerEnqueueWaitAverageMs = if (muxerEnqueueCallsCount <= 0L) 0.0 else
+            muxerEnqueueWaitTotalNs.get().toDouble() / muxerEnqueueCallsCount / 1_000_000.0
+        val muxerEnqueueWaitMaxMs = muxerEnqueueWaitMaxNs.get() / 1_000_000.0
+        val feederQueueMaxMs = metricDouble(eisSnapshot, "feederQueueMaxMs")
         val encodedMissing = encodedPtsEstimatedMissing.get()
         val eisOverflow = metric(eisSnapshot, "imageQueueOverflow")
         val eisMissingMetadata = metric(eisSnapshot, "missingMetadata")
@@ -308,6 +334,16 @@ internal class VideoFrameDiagnostics(
                 String.format(Locale.US, "%.2f", maximumMuxerMs) +
                 "). Storage throughput or filesystem contention may be stalling the pipeline."
         }
+        if (muxerEnqueueWaitMaxMs > budgetMs) {
+            diagnosis += "Muxer writer queue admission stalled for " +
+                String.format(Locale.US, "%.2f", muxerEnqueueWaitMaxMs) +
+                " ms. Inspect storage throughput and writer queue depth."
+        }
+        if (feederQueueMaxMs > budgetMs) {
+            diagnosis += "EIS feeder worker queue wait reached " +
+                String.format(Locale.US, "%.2f", feederQueueMaxMs) +
+                " ms. Native feeder input is arriving faster than it can be processed."
+        }
         if (muxerWriteFailures.get() > 0L) {
             diagnosis += "Muxer write failures: " + muxerWriteFailures.get() + ". Inspect VideoRecorder errors."
         }
@@ -386,6 +422,10 @@ internal class VideoFrameDiagnostics(
             appendLine("writeFailures=" + muxerWriteFailures.get())
             appendLine("writeAverageMs=" + String.format(Locale.US, "%.3f", averageMuxerMs))
             appendLine("writeMaxMs=" + String.format(Locale.US, "%.3f", maximumMuxerMs))
+            appendLine("writerQueueDepthMax=" + muxerQueueDepthMax.get())
+            appendLine("enqueueWaitEvents=" + muxerEnqueueWaitEvents.get())
+            appendLine("enqueueWaitAverageMs=" + String.format(Locale.US, "%.3f", muxerEnqueueWaitAverageMs))
+            appendLine("enqueueWaitMaxMs=" + String.format(Locale.US, "%.3f", muxerEnqueueWaitMaxMs))
             appendLine()
             appendLine("[EIS_PLUS_FEEDER]")
             appendLine(eisSnapshot.ifBlank { "unavailable" })

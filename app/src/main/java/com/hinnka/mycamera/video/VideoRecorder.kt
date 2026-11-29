@@ -137,18 +137,31 @@ class VideoRecorder(
     private val videoCodecLock = Any()
     private val audioCodecLock = Any()
 
-    // MediaMuxer writes can take tens of milliseconds on removable or contended storage.
-    // Serialize them on a bounded worker so codec draining does not hold encoder output
-    // buffers while waiting for storage. CallerRunsPolicy is the bounded backpressure
-    // fallback: it engages only when the writer has already accumulated 48 samples.
+    // Storage writes must stay on the dedicated worker. CallerRunsPolicy is unsafe:
+    // it can run writeSampleData() on the MediaCodec drain thread and stall EGL/EIS+.
+    // A bounded queue absorbs brief filesystem stalls without unbounded memory use.
+    // If full, admission waits for capacity; the caller never performs muxer I/O.
     private val muxerWriteExecutor = ThreadPoolExecutor(
         1,
         1,
         0L,
         TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue<Runnable>(48),
+        ArrayBlockingQueue<Runnable>(96),
         { task -> Thread(task, "Photon-MuxerWriter") },
-        ThreadPoolExecutor.CallerRunsPolicy(),
+        { task, executor ->
+            if (executor.isShutdown) {
+                throw java.util.concurrent.RejectedExecutionException("Muxer writer is shut down")
+            }
+            try {
+                executor.queue.put(task)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw java.util.concurrent.RejectedExecutionException(
+                    "Interrupted while waiting for muxer writer capacity",
+                    interrupted,
+                )
+            }
+        },
     )
 
     @Volatile
@@ -1948,6 +1961,7 @@ class VideoRecorder(
         info: MediaCodec.BufferInfo,
     ) {
         val sample = copyEncodedSample(buffer, info)
+        val enqueueStartNs = SystemClock.elapsedRealtimeNanos()
         muxerWriteExecutor.execute {
             writeEncodedSampleLocked(
                 isVideo = isVideo,
@@ -1955,6 +1969,10 @@ class VideoRecorder(
                 info = sample.info,
             )
         }
+        frameDiagnostics?.recordMuxerQueueState(
+            queueDepth = muxerWriteExecutor.queue.size,
+            enqueueWaitNs = (SystemClock.elapsedRealtimeNanos() - enqueueStartNs).coerceAtLeast(0L),
+        )
     }
 
     private suspend fun awaitMuxerWrites() {
