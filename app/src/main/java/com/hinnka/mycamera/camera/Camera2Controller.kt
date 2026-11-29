@@ -4368,10 +4368,12 @@ class Camera2Controller(private val context: Context) {
         ultraWideAeHandoffActiveForSession = false
         val sessionGeneration = ++previewSessionGeneration
         pendingVendorSessionParameterRestart = false
-        val templateType = if (
+        val videoRecordingRequest =
             captureMode == CaptureMode.VIDEO &&
-            !useMgcStabilization
-        ) {
+                _state.value.videoRecordingState.shouldAttachCameraInput()
+        val useRecordTemplate = captureMode == CaptureMode.VIDEO &&
+            (!useMgcStabilization || videoRecordingRequest)
+        val templateType = if (useRecordTemplate) {
             CameraDevice.TEMPLATE_RECORD
         } else {
             CameraDevice.TEMPLATE_PREVIEW
@@ -4380,7 +4382,8 @@ class Camera2Controller(private val context: Context) {
             TAG,
             "Creating repeating request: " +
                 "template=${if (templateType == CameraDevice.TEMPLATE_PREVIEW) "PREVIEW" else "RECORD"}, " +
-                "captureMode=$captureMode, mgcStabilization=$useMgcStabilization"
+                "captureMode=$captureMode, mgcStabilization=$useMgcStabilization, " +
+                "videoRecordingRequest=$videoRecordingRequest"
         )
         var vendorSessionParametersApplied = false
 
