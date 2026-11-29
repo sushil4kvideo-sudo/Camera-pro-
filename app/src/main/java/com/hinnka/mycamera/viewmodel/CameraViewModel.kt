@@ -673,6 +673,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _videoHdrEnabled = MutableStateFlow(false)
     val videoHdrEnabled: StateFlow<Boolean> = _videoHdrEnabled.asStateFlow()
+    private var autoHdrOnFrames = 0
+    private var autoHdrOffFrames = 0
+    private var lastAutoHdrDecisionAtMs = 0L
+    val autoVideoHdrEnabled: StateFlow<Boolean> = userPreferencesRepository.userPreferences
+        .map { it.autoVideoHdrEnabled }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _currentEnginePreviewPlan = MutableStateFlow<RawEnginePreviewPlan?>(null)
     val currentEnginePreviewPlan = _currentEnginePreviewPlan.asStateFlow()
@@ -890,6 +897,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             rawBaselineLutId = rawBaselineLutId.value,
             isBuiltIn = isBuiltIn
         )
+    }
+
+    fun setAutoVideoHdrEnabled(enabled: Boolean) {
+        viewModelScope.launch { userPreferencesRepository.saveAutoVideoHdrEnabled(enabled) }
+        autoHdrOnFrames = 0
+        autoHdrOffFrames = 0
+        if (!enabled) setVideoHdrEnabled(false)
     }
 
     fun setVideoHdrEnabled(enabled: Boolean) {
@@ -5307,6 +5321,57 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun handleHistogramUpdate(histogram: IntArray) {
         cameraController.updateHistogram(histogram)
+        if (!autoVideoHdrEnabled.value) return
+        val cameraState = state.value
+        if (cameraState.captureMode != CaptureMode.VIDEO ||
+            !cameraState.videoRecordingState.isRecording ||
+            cameraState.videoConfig.logProfile.isEnabled ||
+            histogram.size < 256
+        ) {
+            autoHdrOnFrames = 0
+            autoHdrOffFrames = 0
+            return
+        }
+        val total = histogram.sumOf { it.coerceAtLeast(0).toLong() }
+        if (total <= 0L) return
+        fun percentile(target: Double): Float {
+            val threshold = (total * target).toLong().coerceAtLeast(1L)
+            var accumulated = 0L
+            for (index in histogram.indices) {
+                accumulated += histogram[index].coerceAtLeast(0).toLong()
+                if (accumulated >= threshold) return index / 255f
+            }
+            return 1f
+        }
+        val p1 = percentile(0.01)
+        val p5 = percentile(0.05)
+        val p18 = percentile(0.18)
+        val p95 = percentile(0.95)
+        val p99 = percentile(0.99)
+        val dynamicRange = p99 - p1
+        val difficultLight = (p95 >= 0.84f && p18 <= 0.30f) ||
+            (p99 >= 0.91f && p5 <= 0.22f) || dynamicRange >= 0.72f
+        val clearlyNormal = p99 < 0.84f && dynamicRange < 0.62f
+        if (difficultLight) {
+            autoHdrOnFrames++
+            autoHdrOffFrames = 0
+        } else if (clearlyNormal) {
+            autoHdrOffFrames++
+            autoHdrOnFrames = 0
+        } else {
+            autoHdrOnFrames = 0
+            autoHdrOffFrames = 0
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (!videoHdrEnabled.value && autoHdrOnFrames >= 2 && now - lastAutoHdrDecisionAtMs >= 250L) {
+            lastAutoHdrDecisionAtMs = now
+            autoHdrOnFrames = 0
+            setVideoHdrEnabled(true)
+        } else if (videoHdrEnabled.value && autoHdrOffFrames >= 4 && now - lastAutoHdrDecisionAtMs >= 500L) {
+            lastAutoHdrDecisionAtMs = now
+            autoHdrOffFrames = 0
+            setVideoHdrEnabled(false)
+        }
     }
 
     fun handleMeteringUpdate(totalWeight: Double, weightedSumLuminance: Double) {
