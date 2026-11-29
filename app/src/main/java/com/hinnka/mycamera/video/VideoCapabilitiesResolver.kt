@@ -242,13 +242,32 @@ object VideoCapabilitiesResolver {
                 requestedConfig.aspectRatio.getPortraitAspectRatio(openGateAspect)
             )
 
+        // A 4K EIS+ recording already drives a full-resolution YUV stream into MGC.
+        // Keep the independent viewfinder stream at 720p for this mode so the camera HAL
+        // does not also have to service a 1080p preview output at full bandwidth. The
+        // stabilization input and encoded canvas remain unchanged.
+        val useLowBandwidthEisPreview =
+            algorithmicStabilizationSupported &&
+                resolvedResolution == VideoResolutionPreset.UHD_2160P &&
+                requestedConfig.stabilizationMode == VideoStabilizationMode.ENHANCED
         val fallbackPreviewSize = findFixedPreviewOutputSize(
             outputSizes = previewOutputSizes,
             aspectRatio = requestedConfig.aspectRatio,
-            openGatePortraitAspectRatio = openGateAspect
+            openGatePortraitAspectRatio = openGateAspect,
+            maxShortEdge = if (useLowBandwidthEisPreview) 720 else VIDEO_PREVIEW_SHORT_EDGE
         ) ?: VideoResolutionPreset.FHD_1080P.resolveOutputSize(
             requestedConfig.aspectRatio.getPortraitAspectRatio(openGateAspect)
         )
+        if (useLowBandwidthEisPreview) {
+            PLog.i(
+                TAG,
+                "EIS+ UHD bandwidth optimization: viewfinder=" +
+                    "${fallbackPreviewSize.width}x${fallbackPreviewSize.height}, " +
+                    "MGC input=${enhancedStabilizationInputSizesByResolution[resolvedResolution]}, " +
+                    "encoder=${recordingSize.width}x${recordingSize.height}; " +
+                    "stabilization strength and output resolution unchanged",
+            )
+        }
         val cameraInputSize = fixedCameraInputSize ?: fallbackPreviewSize
         if (fixedCameraInputSize != null) {
             val fixed4kTarget = VideoResolutionPreset.UHD_2160P.resolveOutputSize(targetPortraitAspect)
@@ -646,7 +665,8 @@ object VideoCapabilitiesResolver {
     private fun findFixedPreviewOutputSize(
         outputSizes: List<Size>,
         aspectRatio: VideoAspectRatio,
-        openGatePortraitAspectRatio: Float
+        openGatePortraitAspectRatio: Float,
+        maxShortEdge: Int = VIDEO_PREVIEW_SHORT_EDGE,
     ): Size? {
         val validSizes = outputSizes
             .filter { it.width > 0 && it.height > 0 }
@@ -659,7 +679,7 @@ object VideoCapabilitiesResolver {
         }
         val candidates = aspectMatchedSizes.ifEmpty { validSizes }
         val sizesWithinLimit = candidates.filter {
-            minOf(it.width, it.height) <= VIDEO_PREVIEW_SHORT_EDGE
+            minOf(it.width, it.height) <= maxShortEdge
         }
 
         return if (sizesWithinLimit.isNotEmpty()) {
