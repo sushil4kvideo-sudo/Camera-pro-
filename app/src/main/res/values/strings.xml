@@ -202,6 +202,8 @@
     <string name="settings_focus_lens_group_camera2_extensions">Camera2 Extensions</string>
     <string name="settings_section_capture_storage">Capture &amp; Storage</string>
     <string name="settings_section_video">Video</string>
+    <string name="settings_auto_video_hdr">Auto HDR (Video)</string>
+    <string name="settings_auto_video_hdr_description">Automatically enable the video HDR look in strong backlight and high-dynamic-range scenes, then turn it off in normal lighting. The HDR icon shows the live state. Disabled while Log recording is active.</string>
     <string name="settings_separate_video_lut">Separate Photo and Video LUTs</string>
     <string name="settings_separate_video_lut_description">Use and remember an independent LUT selection in video mode.</string>
     <string name="settings_video_lut">Video LUT</string>
