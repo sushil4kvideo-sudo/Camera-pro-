@@ -262,6 +262,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
     // Renderer-side reads never wait behind native processFrame()/gyro work.
     private val resultLock = Any()
     private val imageLock = Any()
+    private val captureCallbackDiagnosticLock = Any()
     private val activeSessionIds = ConcurrentHashMap.newKeySet<Long>()
     private val pendingGyroSamples = ArrayDeque<GyroSample>()
     // Collect high-rate SensorEvent callbacks without posting one Handler task per sample.
@@ -327,6 +328,12 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private var diagnosticFeederQueueDelayTotalNs = 0L
     private var diagnosticFeederQueueDelayMaxNs = 0L
     private var diagnosticCaptureResultFrames = 0L
+    // Raw onCaptureCompleted cadence, measured before work is queued to the EIS feeder.
+    private var diagnosticRawCaptureCallbackFrames = 0L
+    private var diagnosticFirstCaptureCallbackTimestampNs = 0L
+    private var diagnosticLastCaptureCallbackTimestampNs = 0L
+    private var diagnosticCaptureCallbackGapEvents = 0L
+    private var diagnosticCaptureCallbackEstimatedMissing = 0L
     private var diagnosticGyroDrainBatchCount = 0L
     private var diagnosticGyroDrainMaxBatchSize = 0
     private var diagnosticLogicalPhysicalTimestampMismatchFrames = 0L
@@ -609,6 +616,35 @@ class RealtimeStabilizationCoordinator(context: Context) {
         )
         return cameraChanged
     }
+    /**
+     * Records Camera2 callback arrival before posting metadata work to the feeder thread. This
+     * separates actual HAL callback cadence from delays caused by our own serialized worker.
+     */
+    fun recordCaptureResultCallback(sensorTimestampNs: Long?) {
+        val timestampNs = sensorTimestampNs?.takeIf { it > 0L } ?: return
+        synchronized(captureCallbackDiagnosticLock) {
+            diagnosticRawCaptureCallbackFrames += 1L
+            if (diagnosticFirstCaptureCallbackTimestampNs == 0L) {
+                diagnosticFirstCaptureCallbackTimestampNs = timestampNs
+            }
+            val previousTimestampNs = diagnosticLastCaptureCallbackTimestampNs
+            if (previousTimestampNs > 0L && timestampNs > previousTimestampNs) {
+                val deltaNs = timestampNs - previousTimestampNs
+                if (deltaNs > DIAGNOSTIC_30FPS_INTERVAL_NS * 3L / 2L) {
+                    diagnosticCaptureCallbackGapEvents += 1L
+                    val estimatedMissing = (
+                        (deltaNs + DIAGNOSTIC_30FPS_INTERVAL_NS / 2L) /
+                            DIAGNOSTIC_30FPS_INTERVAL_NS - 1L
+                        ).coerceAtLeast(1L)
+                    diagnosticCaptureCallbackEstimatedMissing += estimatedMissing
+                }
+            }
+            if (timestampNs > previousTimestampNs) {
+                diagnosticLastCaptureCallbackTimestampNs = timestampNs
+            }
+        }
+    }
+
     fun submitCaptureResult(
         result: CaptureResult,
         request: CaptureRequest? = null,
@@ -1265,6 +1301,13 @@ class RealtimeStabilizationCoordinator(context: Context) {
         diagnosticFeederQueueDelayTotalNs = 0L
         diagnosticFeederQueueDelayMaxNs = 0L
         diagnosticCaptureResultFrames = 0L
+        synchronized(captureCallbackDiagnosticLock) {
+            diagnosticRawCaptureCallbackFrames = 0L
+            diagnosticFirstCaptureCallbackTimestampNs = 0L
+            diagnosticLastCaptureCallbackTimestampNs = 0L
+            diagnosticCaptureCallbackGapEvents = 0L
+            diagnosticCaptureCallbackEstimatedMissing = 0L
+        }
         diagnosticGyroDrainBatchCount = 0L
         diagnosticGyroDrainMaxBatchSize = 0
         diagnosticLogicalPhysicalTimestampMismatchFrames = 0L
@@ -1785,6 +1828,19 @@ class RealtimeStabilizationCoordinator(context: Context) {
         val captureMeasuredFps = if (diagnosticCaptureResultFrames > 1L && captureSpanNs > 0L) {
             (diagnosticCaptureResultFrames - 1L) * 1_000_000_000.0 / captureSpanNs
         } else 0.0
+        val rawCaptureSnapshot = synchronized(captureCallbackDiagnosticLock) {
+            listOf(
+                diagnosticRawCaptureCallbackFrames,
+                diagnosticFirstCaptureCallbackTimestampNs,
+                diagnosticLastCaptureCallbackTimestampNs,
+                diagnosticCaptureCallbackGapEvents,
+                diagnosticCaptureCallbackEstimatedMissing,
+            )
+        }
+        val rawCaptureSpanNs = rawCaptureSnapshot[2] - rawCaptureSnapshot[1]
+        val rawCaptureCallbackFps = if (rawCaptureSnapshot[0] > 1L && rawCaptureSpanNs > 0L) {
+            (rawCaptureSnapshot[0] - 1L) * 1_000_000_000.0 / rawCaptureSpanNs
+        } else 0.0
         val imageMeasuredFps = if (diagnosticImageFrames > 1L && imageSpanNs > 0L) {
             (diagnosticImageFrames - 1L) * 1_000_000_000.0 / imageSpanNs
         } else 0.0
@@ -1806,7 +1862,16 @@ class RealtimeStabilizationCoordinator(context: Context) {
             "feederQueueMaxMs=" + String.format(java.util.Locale.US, "%.3f", feederQueueMaxMs),
             "inputSize=" + nativeFrameWidth + "x" + nativeFrameHeight,
             "lookaheadFrames=" + nativeLookaheadFrames,
-            "captureResults=" + diagnosticCaptureResultFrames,
+            "camera2CaptureCallbackFrames=" + rawCaptureSnapshot[0],
+            "camera2CaptureCallbackMeasuredFps=" + String.format(
+                java.util.Locale.US, "%.3f", rawCaptureCallbackFps
+            ),
+            "camera2CaptureCallbackTimestampGapEvents=" + rawCaptureSnapshot[3],
+            "camera2CaptureCallbackEstimatedMissing=" + rawCaptureSnapshot[4],
+            "feederProcessedCaptureResults=" + diagnosticCaptureResultFrames,
+            "feederProcessedCaptureTimestampMeasuredFps=" + String.format(
+                java.util.Locale.US, "%.3f", captureMeasuredFps
+            ),
             "gyroDrainBatches=" + diagnosticGyroDrainBatchCount,
             "gyroDrainMaxBatchSize=" + diagnosticGyroDrainMaxBatchSize,
             "queuedGyroSamplesNow=" + queuedGyroSamples.size,
