@@ -577,7 +577,14 @@ class RealtimeStabilizationCoordinator(context: Context) {
         val stabilizationCameraId = resultPhysicalCameraId ?: currentCalibration.cameraId
         val externalMagnification = externalLensStabilizationConfig
             .magnificationFor(stabilizationCameraId)
-        val timestampNs = value(CaptureResult.SENSOR_TIMESTAMP) ?: return
+        // The EIS ImageReader surface is attached as a logical-camera output. Its Image.timestamp
+        // must be paired with the logical TotalCaptureResult SENSOR_TIMESTAMP; the active physical
+        // result is still preferred for sensor-specific exposure/crop metadata, but its timestamp
+        // can belong to a different physical timeline during logical multi-camera switching.
+        val timestampNs = resolveEisImageMatchingTimestampNs(
+            logicalTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP),
+            physicalTimestampNs = physicalResult?.get(CaptureResult.SENSOR_TIMESTAMP),
+        ) ?: return
         val reportedAeTargetFpsRange =
             value(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE)?.toString() ?: "unavailable"
         val reportedFocalLengthMm = value(CaptureResult.LENS_FOCAL_LENGTH)
@@ -1787,6 +1794,12 @@ internal fun remapMgcGyroForTest(
         Triple(it.first.toDouble(), it.second.toDouble(), it.third.toDouble())
     }
 }
+
+internal fun resolveEisImageMatchingTimestampNs(
+    logicalTimestampNs: Long?,
+    physicalTimestampNs: Long?,
+): Long? = logicalTimestampNs?.takeIf { it > 0L }
+    ?: physicalTimestampNs?.takeIf { it > 0L }
 
 private fun timestampLagMs(currentTimestampNs: Long, sourceTimestampNs: Long): String =
     if (sourceTimestampNs <= 0L) {
