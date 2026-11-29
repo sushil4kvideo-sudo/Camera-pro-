@@ -73,6 +73,30 @@ object VideoCapabilitiesResolver {
         // YUV but no 4K YUV output.
         val preferredEnhancedStabilizationInputSize =
             findPreferred12MpInputSize(yuvOutputSizes, activeArray)
+        // UHD is rendered by the app's SurfaceTexture -> GL -> MediaCodec path.
+        // MediaRecorder output sizes alone are not authoritative for this pipeline:
+        // a camera may expose a genuine 12 MP PRIVATE/SurfaceTexture source while
+        // omitting the corresponding 4K MediaRecorder size.
+        val uhdOutputSize = if (requestedConfig.aspectRatio == VideoAspectRatio.OPEN_GATE) {
+            null
+        } else {
+            VideoResolutionPreset.UHD_2160P.resolveOutputSize(targetPortraitAspect)
+        }
+        val nativeUhdSources = uhdOutputSize?.let { targetSize ->
+            previewOutputSizes.filter { canProduceOutputWithoutUpscaling(it, targetSize) }
+        }.orEmpty()
+        // Match VideoRecorder's encoder-selection behavior: non-APV recordings can
+        // fall back between supported legacy codecs, while explicit APV stays APV.
+        val uhdEncoderMimeTypes = if (resolvedCodec == VideoCodec.APV) {
+            listOf(resolvedCodec.mimeType)
+        } else {
+            availableCodecs.filterNot { it == VideoCodec.APV }.map { it.mimeType }
+                .ifEmpty { listOf(resolvedCodec.mimeType) }
+        }
+        val supportsUhdEncoder = uhdOutputSize?.let { targetSize ->
+            uhdEncoderMimeTypes.any { mime -> supportsEncoderOutputSize(mime, targetSize) }
+        } ?: false
+
         val threeKOutputSize = if (requestedConfig.aspectRatio == VideoAspectRatio.OPEN_GATE) {
             null
         } else {
@@ -134,15 +158,16 @@ object VideoCapabilitiesResolver {
         val recordingOutputSizes = when {
             requestedConfig.aspectRatio == VideoAspectRatio.OPEN_GATE -> openGateEncoderOutputSizes
             !hasNativeUhdRecorderSize && hasEightMpFourThreeSource -> previewOutputSizes
-            nativeThreeKSources.isNotEmpty() || nativeQhdSources.isNotEmpty() ->
-                (advertisedRecordingSizes + nativeThreeKSources + nativeQhdSources).distinct()
+            nativeUhdSources.isNotEmpty() || nativeThreeKSources.isNotEmpty() || nativeQhdSources.isNotEmpty() ->
+                (advertisedRecordingSizes + nativeUhdSources + nativeThreeKSources + nativeQhdSources).distinct()
             else -> advertisedRecordingSizes
         }
 
         val availableResolutions = VideoResolutionPreset.entries
             .filter { it != VideoResolutionPreset.QHD_1440P }
             .filter { preset ->
-                (preset != VideoResolutionPreset.THREE_K || supportsThreeKEncoder) &&
+                (preset != VideoResolutionPreset.UHD_2160P || supportsUhdEncoder) &&
+                    (preset != VideoResolutionPreset.THREE_K || supportsThreeKEncoder) &&
                     (preset != VideoResolutionPreset.QHD_1440P || supportsQhdEncoder) &&
                     findBestOutputSize(recordingOutputSizes, preset, requestedConfig.aspectRatio, openGateAspect) != null &&
                     fixedCameraInputSize?.let { inputSize ->
