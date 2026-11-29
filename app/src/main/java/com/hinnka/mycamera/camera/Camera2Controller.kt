@@ -3013,6 +3013,30 @@ class Camera2Controller(private val context: Context) {
         return snapshot.previewSize
     }
 
+    /** Recreate an idle video session after its selected preview/YUV stream geometry changes. */
+    private fun reconfigureVideoPreviewSessionIfIdle(reason: String) {
+        val handler = cameraHandler
+        if (handler != null && Looper.myLooper() != handler.looper) {
+            handler.post { reconfigureVideoPreviewSessionIfIdle(reason) }
+            return
+        }
+        val state = _state.value
+        if (state.captureMode != CaptureMode.VIDEO ||
+            state.videoRecordingState.isRecording || state.videoRecordingState.isProcessing
+        ) return
+        if (cameraDevice == null || previewSurface == null) return
+        val texture = previewSurfaceTexture ?: return
+        val size = state.currentPreviewSize
+        if (size.width <= 0 || size.height <= 0) return
+        try {
+            texture.setDefaultBufferSize(size.width, size.height)
+            PLog.i(TAG, "Reconfiguring idle video session: reason=$reason, preview=${size.width}x${size.height}")
+            createPreviewSession(openGeneration = cameraOpenGeneration)
+        } catch (error: RuntimeException) {
+            PLog.e(TAG, "Could not apply updated video preview stream size: $reason", error)
+        }
+    }
+
     private fun startVideoRecordingTicker() {
         stopVideoRecordingTicker()
         videoRecordingStartElapsedMs = SystemClock.elapsedRealtime()
@@ -9757,6 +9781,7 @@ class Camera2Controller(private val context: Context) {
             )
         )
         refreshVideoCapabilities()
+        reconfigureVideoPreviewSessionIfIdle("resolution changed")
     }
 
     fun setVideoFps(fps: VideoFpsPreset) {
@@ -9771,6 +9796,7 @@ class Camera2Controller(private val context: Context) {
             applyBaseCameraSettings(this, isCapture = false)
             updatePreview()
         }
+        reconfigureVideoPreviewSessionIfIdle("frame rate changed")
     }
 
     fun setVideoAspectRatio(aspectRatio: VideoAspectRatio) {
@@ -9782,6 +9808,7 @@ class Camera2Controller(private val context: Context) {
             videoConfig = config.copy(aspectRatio = aspectRatio, dualAspectRatio = resolvedSecondary)
         )
         refreshVideoCapabilities()
+        reconfigureVideoPreviewSessionIfIdle("aspect ratio changed")
     }
 
     fun setDualVideoAspectRatio(aspectRatio: DualVideoAspectRatio?) {
@@ -9871,14 +9898,10 @@ class Camera2Controller(private val context: Context) {
                     "${resolvedConfig.fps.fps}: camera does not expose a matching YUV input"
             )
         }
-        val outputGeometryChanged = previousConfig.resolution != resolvedConfig.resolution ||
-            previousConfig.fps != resolvedConfig.fps
         if (_state.value.captureMode == CaptureMode.VIDEO &&
-            !_state.value.videoRecordingState.isRecording &&
-            previousConfig.stabilizationMode != resolvedConfig.stabilizationMode &&
-            !outputGeometryChanged
+            previousConfig.stabilizationMode != resolvedConfig.stabilizationMode
         ) {
-            createPreviewSession()
+            reconfigureVideoPreviewSessionIfIdle("stabilization mode changed")
             return
         }
         previewRequestBuilder?.apply {
