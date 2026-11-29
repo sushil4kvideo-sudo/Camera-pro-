@@ -119,7 +119,16 @@ class VideoRecorder(
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private val renderDispatcher: ExecutorCoroutineDispatcher =
-        Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread({
+                // The dedicated GL encoder thread is deadline-sensitive: running it at the
+                // default background priority lets Camera2/GC work delay a frame past 33 ms.
+                runCatching {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+                }
+                runnable.run()
+            }, "Photon-VideoRender")
+        }.asCoroutineDispatcher()
     private val pendingCameraInputCrop = AtomicReference<CameraInputCropUpdate?>(null)
     private val cameraInputCropDispatchScheduled = AtomicBoolean(false)
     private val muxerLock = Any()

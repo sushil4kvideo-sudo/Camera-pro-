@@ -193,7 +193,19 @@ object VideoCapabilitiesResolver {
         }.toMap()
         val enhancedStabilizationInputSizesByResolution = availableResolutions.mapNotNull { preset ->
             val presetOutputSize = preset.resolveOutputSize(targetPortraitAspect)
-            val inputSize = preferredEnhancedStabilizationInputSize
+            // EIS+ consumes YUV, not the PRIVATE/SurfaceTexture stream used by the normal
+            // recorder. A 12 MP YUV size can be advertised but still have a slower minimum
+            // frame duration than the requested video cadence. Prefer the highest-detail
+            // YUV stream that Camera2 advertises for the selected FPS; keep the previous
+            // 12 MP choice only when the HAL does not publish usable duration metadata.
+            val fpsQualifiedInputSize = findFrameRateCapableEnhancedStabilizationInputSize(
+                outputSizes = yuvOutputSizes,
+                activeArray = activeArray,
+                streamConfigMap = streamConfigMap,
+                targetFps = requestedConfig.fps.fps,
+                requiredOutputSize = presetOutputSize,
+            )
+            val fallbackInputSize = preferredEnhancedStabilizationInputSize
                 ?: findBestOutputSize(
                     yuvOutputSizes,
                     preset,
@@ -202,12 +214,12 @@ object VideoCapabilitiesResolver {
                 )?.takeIf { source ->
                     canProduceOutputWithoutUpscaling(source, presetOutputSize)
                 }
-            inputSize?.let { preset to it }
+            (fpsQualifiedInputSize ?: fallbackInputSize)?.let { preset to it }
         }.toMap()
         PLog.i(
             TAG,
-            "MGC YUV inputs by resolution: candidates=$yuvOutputSizes, " +
-                "preferred12MP=$preferredEnhancedStabilizationInputSize, " +
+            "MGC YUV inputs by resolution: targetFps=${requestedConfig.fps.fps}, " +
+                "candidates=$yuvOutputSizes, preferred12MP=$preferredEnhancedStabilizationInputSize, " +
                 "selected=$enhancedStabilizationInputSizesByResolution",
         )
 
@@ -386,6 +398,46 @@ object VideoCapabilitiesResolver {
             availableVideoStabilizationModes.contains(
                 CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
             )
+    }
+
+    /**
+     * Selects a YUV input whose advertised minimum frame duration can sustain the requested
+     * cadence, while retaining enough source pixels for the encoder canvas. Some camera HALs
+     * expose a large YUV stream but can only deliver it below the requested video FPS.
+     * A zero duration means the HAL did not publish a usable constraint, so the caller keeps
+     * the existing high-detail fallback rather than treating unknown as unsupported.
+     */
+    private fun findFrameRateCapableEnhancedStabilizationInputSize(
+        outputSizes: List<Size>,
+        activeArray: android.graphics.Rect?,
+        streamConfigMap: android.hardware.camera2.params.StreamConfigurationMap?,
+        targetFps: Int,
+        requiredOutputSize: Size,
+    ): Size? {
+        if (targetFps <= 0 || streamConfigMap == null) return null
+        val maximumFrameDurationNs = 1_000_000_000L / targetFps
+        val cadenceQualified = outputSizes.mapNotNull { size ->
+            if (size.width <= 0 || size.height <= 0 ||
+                !canProduceOutputWithoutUpscaling(size, requiredOutputSize)
+            ) {
+                return@mapNotNull null
+            }
+            val minimumDurationNs = runCatching {
+                streamConfigMap.getOutputMinFrameDuration(ImageFormat.YUV_420_888, size)
+            }.getOrDefault(0L)
+            if (minimumDurationNs in 1L..maximumFrameDurationNs) {
+                size to minimumDurationNs
+            } else {
+                null
+            }
+        }
+        if (cadenceQualified.isEmpty()) return null
+
+        val candidates = cadenceQualified.map { it.first }
+        return findPreferred12MpInputSize(candidates, activeArray)
+            ?: cadenceQualified.maxByOrNull { (size, _) ->
+                size.width.toLong() * size.height.toLong()
+            }?.first
     }
 
     private fun findPreferred12MpInputSize(

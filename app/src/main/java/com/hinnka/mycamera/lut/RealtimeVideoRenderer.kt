@@ -1410,6 +1410,15 @@ class RealtimeVideoRenderer(
                 0,
             )
             if (encoderEglSurface != EGL14.EGL_NO_SURFACE && makeCurrent()) {
+                // This is a MediaCodec input surface, not a display surface. Do not
+                // throttle encoder submission to the display vsync interval.
+                if (!EGL14.eglSwapInterval(eglDisplay, 0)) {
+                    PLog.w(
+                        TAG,
+                        "Unable to disable EGL swap interval for encoder surface: " +
+                            "0x${Integer.toHexString(EGL14.eglGetError())}",
+                    )
+                }
                 if (encoderColorConfig.prefer10BitInputSurface && label != "RGB10_A2") {
                     PLog.w(
                         TAG,
