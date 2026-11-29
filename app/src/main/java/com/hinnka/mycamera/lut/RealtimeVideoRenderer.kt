@@ -1662,7 +1662,7 @@ class RealtimeVideoRenderer(
         diagnosticSkipReasons[reason] = (diagnosticSkipReasons[reason] ?: 0L) + 1L
     }
 
-    fun videoDiagnosticsSnapshot(): String {
+    fun videoDiagnosticsSnapshot(stabilizationStateOverride: String? = null): String {
         val eisAverageMs = if (diagnosticHardwareBufferFrames + diagnosticYuvFallbackFrames == 0L) {
             0.0
         } else {
@@ -1688,7 +1688,7 @@ class RealtimeVideoRenderer(
             "skipReasonCounts=" + diagnosticSkipReasons.entries.joinToString(",") {
                 it.key + ":" + it.value
             },
-            "stabilization=" + stabilizationDiagnostics(),
+            "stabilization=" + (stabilizationStateOverride ?: stabilizationDiagnostics()),
         ).joinToString("\n") + "\n" + mgcEisHardwareBufferRenderer.diagnosticsSnapshot()
     }
 
