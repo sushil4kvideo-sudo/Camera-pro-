@@ -1023,8 +1023,7 @@ class RealtimeVideoRenderer(
             val hardwareRendered = mgcEisHardwareBufferRenderer.render(frame)
             if (hardwareRendered != null) {
                 diagnosticHardwareBufferFrames += 1L
-                // MgcEisHardwareBufferRenderer owns the Image until its asynchronous EGL fence
-                // signals; closing it here would recycle the Camera2 buffer while the GPU reads it.
+                frame.image.close()
                 return hardwareRendered
             }
             val yuvRendered = mgcEisYuvRenderer.render(frame)
@@ -1410,15 +1409,6 @@ class RealtimeVideoRenderer(
                 0,
             )
             if (encoderEglSurface != EGL14.EGL_NO_SURFACE && makeCurrent()) {
-                // This is a MediaCodec input surface, not a display surface. Do not
-                // throttle encoder submission to the display vsync interval.
-                if (!EGL14.eglSwapInterval(eglDisplay, 0)) {
-                    PLog.w(
-                        TAG,
-                        "Unable to disable EGL swap interval for encoder surface: " +
-                            "0x${Integer.toHexString(EGL14.eglGetError())}",
-                    )
-                }
                 if (encoderColorConfig.prefer10BitInputSurface && label != "RGB10_A2") {
                     PLog.w(
                         TAG,
@@ -1662,7 +1652,7 @@ class RealtimeVideoRenderer(
         diagnosticSkipReasons[reason] = (diagnosticSkipReasons[reason] ?: 0L) + 1L
     }
 
-    fun videoDiagnosticsSnapshot(stabilizationStateOverride: String? = null): String {
+    fun videoDiagnosticsSnapshot(): String {
         val eisAverageMs = if (diagnosticHardwareBufferFrames + diagnosticYuvFallbackFrames == 0L) {
             0.0
         } else {
@@ -1688,8 +1678,8 @@ class RealtimeVideoRenderer(
             "skipReasonCounts=" + diagnosticSkipReasons.entries.joinToString(",") {
                 it.key + ":" + it.value
             },
-            "stabilization=" + (stabilizationStateOverride ?: stabilizationDiagnostics()),
-        ).joinToString("\n") + "\n" + mgcEisHardwareBufferRenderer.diagnosticsSnapshot()
+            "stabilization=" + stabilizationDiagnostics(),
+        ).joinToString("\n")
     }
 
     @Synchronized

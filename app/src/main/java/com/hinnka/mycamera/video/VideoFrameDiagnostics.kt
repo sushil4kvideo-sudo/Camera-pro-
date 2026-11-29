@@ -91,18 +91,12 @@ internal class VideoFrameDiagnostics(
     private val muxerWriteFailures = AtomicLong()
     private val muxerWriteTotalNs = AtomicLong()
     private val muxerWriteMaxNs = AtomicLong()
-    private val muxerEnqueueCalls = AtomicLong()
-    private val muxerEnqueueWaitTotalNs = AtomicLong()
-    private val muxerEnqueueWaitMaxNs = AtomicLong()
-    private val muxerEnqueueWaitEvents = AtomicLong()
-    private val muxerQueueDepthMax = AtomicLong()
 
     @Volatile private var encoderName = "unavailable"
     @Volatile private var encoderMime = requestedMime
     @Volatile private var encoderHardware = false
     @Volatile private var encoderSize = requestedSize
     @Volatile private var encoderBitrate = 0
-    @Volatile private var encoderAdvertisedBitrateRange = "unavailable"
     @Volatile private var encoderProfile = "unavailable"
     @Volatile private var encoderColorPipeline = "unavailable"
 
@@ -114,14 +108,12 @@ internal class VideoFrameDiagnostics(
         bitrate: Int,
         profile: String,
         colorPipeline: String,
-        bitrateRange: String = "unavailable",
     ) {
         encoderName = name
         encoderMime = mime
         encoderHardware = isHardwareAccelerated
         encoderSize = size
         encoderBitrate = bitrate
-        encoderAdvertisedBitrateRange = bitrateRange
         encoderProfile = profile
         encoderColorPipeline = colorPipeline
     }
@@ -193,22 +185,6 @@ internal class VideoFrameDiagnostics(
         }
     }
 
-    fun recordMuxerQueueState(queueDepth: Int, enqueueWaitNs: Long) {
-        updateMax(muxerQueueDepthMax, queueDepth.coerceAtLeast(0).toLong())
-        val safeWaitNs = enqueueWaitNs.coerceAtLeast(0L)
-        muxerEnqueueCalls.incrementAndGet()
-        muxerEnqueueWaitTotalNs.addAndGet(safeWaitNs)
-        updateMax(muxerEnqueueWaitMaxNs, safeWaitNs)
-        if (safeWaitNs > expectedIntervalNs / 4L) {
-            muxerEnqueueWaitEvents.incrementAndGet()
-            appendAnomaly(
-                "muxer_enqueue_wait_ms=" +
-                    String.format(Locale.US, "%.3f", safeWaitNs / 1_000_000.0) +
-                    ",queueDepth=$queueDepth"
-            )
-        }
-    }
-
     fun finish(eisSnapshot: String, rendererSnapshot: String): File? {
         if (!finished.compareAndSet(false, true)) return null
 
@@ -218,11 +194,6 @@ internal class VideoFrameDiagnostics(
         val maximumRenderMs = renderMaxNs.get() / 1_000_000.0
         val averageMuxerMs = averageMs(muxerWriteTotalNs.get(), muxerWrites.get())
         val maximumMuxerMs = muxerWriteMaxNs.get() / 1_000_000.0
-        val muxerEnqueueCallsCount = muxerEnqueueCalls.get()
-        val muxerEnqueueWaitAverageMs = if (muxerEnqueueCallsCount <= 0L) 0.0 else
-            muxerEnqueueWaitTotalNs.get().toDouble() / muxerEnqueueCallsCount / 1_000_000.0
-        val muxerEnqueueWaitMaxMs = muxerEnqueueWaitMaxNs.get() / 1_000_000.0
-        val feederQueueMaxMs = metricDouble(eisSnapshot, "feederQueueMaxMs")
         val encodedMissing = encodedPtsEstimatedMissing.get()
         val eisOverflow = metric(eisSnapshot, "imageQueueOverflow")
         val eisMissingMetadata = metric(eisSnapshot, "missingMetadata")
@@ -235,11 +206,6 @@ internal class VideoFrameDiagnostics(
         val yuvFallbackFrames = metric(rendererSnapshot, "eisYuvFallbackFrames")
         val cameraCaptureMissing = metric(eisSnapshot, "captureEstimatedMissing")
         val imageReaderMissing = metric(eisSnapshot, "imageEstimatedMissing")
-        val cameraCaptureMeasuredFps = metricDouble(eisSnapshot, "captureTimestampMeasuredFps")
-        val imageReaderMeasuredFps = metricDouble(eisSnapshot, "imageTimestampMeasuredFps")
-        val sensorExposureAverageMs = metricDouble(eisSnapshot, "sensorExposureAverageMs")
-        val sensorFrameDurationAverageMs = metricDouble(eisSnapshot, "sensorFrameDurationAverageMs")
-        val sensorFrameDurationMaxMs = metricDouble(eisSnapshot, "sensorFrameDurationMaxMs")
         val nativeAverageMs = metricDouble(eisSnapshot, "nativeProcessAverageMs")
         val eisImageAverageMs = metricDouble(rendererSnapshot, "eisImageRenderAverageMs")
         val eisImageMaxMs = metricDouble(rendererSnapshot, "eisImageRenderMaxMs")
@@ -254,33 +220,9 @@ internal class VideoFrameDiagnostics(
                 ", missingMetadata=" + eisMissingMetadata + ", resultImageMissing=" + eisMissingImages +
                 ". Inspect look-ahead depth, ImageReader pressure and timestamp matching."
         }
-        if (sensorFrameDurationAverageMs > budgetMs * 1.05) {
-            diagnosis += "Camera2 SENSOR_FRAME_DURATION averages " +
-                String.format(Locale.US, "%.2f", sensorFrameDurationAverageMs) +
-                " ms (max " + String.format(Locale.US, "%.2f", sensorFrameDurationMaxMs) +
-                " ms), above the " + String.format(Locale.US, "%.2f", budgetMs) +
-                " ms frame budget. The source sensor/HAL is already delivering below-target cadence; " +
-                "inspect the active AE FPS range, exposure priority and selected YUV stream duration."
-        }
-        if (sensorExposureAverageMs > budgetMs * 1.05) {
-            diagnosis += "Average sensor exposure is " +
-                String.format(Locale.US, "%.2f", sensorExposureAverageMs) +
-                " ms, longer than the " + String.format(Locale.US, "%.2f", budgetMs) +
-                " ms frame budget. Auto-exposure or a manual shutter setting can prevent true 30-fps capture."
-        }
         if (cameraCaptureMissing > 0L) {
             diagnosis += "Camera2 CaptureResult SENSOR_TIMESTAMP cadence has about " + cameraCaptureMissing +
                 " missing 30-fps intervals. This points upstream (sensor/HAL cadence, exposure limits or thermal throttling)."
-        }
-        if (cameraCaptureMeasuredFps > 0.0 && cameraCaptureMeasuredFps < requestedFps * 0.98) {
-            diagnosis += "Measured CaptureResult timestamp cadence is " +
-                String.format(Locale.US, "%.2f", cameraCaptureMeasuredFps) +
-                " fps, below the requested " + requestedFps + " fps. This is upstream of EGL and MediaCodec."
-        }
-        if (imageReaderMeasuredFps > 0.0 && imageReaderMeasuredFps < requestedFps * 0.98) {
-            diagnosis += "Measured EIS YUV ImageReader timestamp cadence is " +
-                String.format(Locale.US, "%.2f", imageReaderMeasuredFps) +
-                " fps, below the requested " + requestedFps + " fps. Check the selected YUV stream size and Camera2 multi-stream bandwidth."
         }
         if (imageReaderMissing > cameraCaptureMissing) {
             diagnosis += "EIS ImageReader timestamps have about " + imageReaderMissing +
@@ -349,16 +291,6 @@ internal class VideoFrameDiagnostics(
                 String.format(Locale.US, "%.2f", maximumMuxerMs) +
                 "). Storage throughput or filesystem contention may be stalling the pipeline."
         }
-        if (muxerEnqueueWaitMaxMs > budgetMs) {
-            diagnosis += "Muxer writer queue admission stalled for " +
-                String.format(Locale.US, "%.2f", muxerEnqueueWaitMaxMs) +
-                " ms. Inspect storage throughput and writer queue depth."
-        }
-        if (feederQueueMaxMs > budgetMs) {
-            diagnosis += "EIS feeder worker queue wait reached " +
-                String.format(Locale.US, "%.2f", feederQueueMaxMs) +
-                " ms. Native feeder input is arriving faster than it can be processed."
-        }
         if (muxerWriteFailures.get() > 0L) {
             diagnosis += "Muxer write failures: " + muxerWriteFailures.get() + ". Inspect VideoRecorder errors."
         }
@@ -401,10 +333,7 @@ internal class VideoFrameDiagnostics(
             appendLine("requestedFps=" + requestedFps)
             appendLine("expectedFrameIntervalMs=" + String.format(Locale.US, "%.3f", budgetMs))
             appendLine("requestedBitrateMbps=" + requestedBitrateMbps)
-            // KEY_BIT_RATE is the value accepted by MediaCodec configuration, not a measured
-            // average of the encoded payload. The advertised range explains any hardware clamp.
-            appendLine("encoderConfiguredBitrateBps=" + encoderBitrate)
-            appendLine("encoderAdvertisedBitrateRangeBps=" + encoderAdvertisedBitrateRange)
+            appendLine("actualBitrateBps=" + encoderBitrate)
             appendLine("requestedMime=" + requestedMime)
             appendLine("actualMime=" + encoderMime)
             appendLine("encoder=" + encoderName)
@@ -440,10 +369,6 @@ internal class VideoFrameDiagnostics(
             appendLine("writeFailures=" + muxerWriteFailures.get())
             appendLine("writeAverageMs=" + String.format(Locale.US, "%.3f", averageMuxerMs))
             appendLine("writeMaxMs=" + String.format(Locale.US, "%.3f", maximumMuxerMs))
-            appendLine("writerQueueDepthMax=" + muxerQueueDepthMax.get())
-            appendLine("enqueueWaitEvents=" + muxerEnqueueWaitEvents.get())
-            appendLine("enqueueWaitAverageMs=" + String.format(Locale.US, "%.3f", muxerEnqueueWaitAverageMs))
-            appendLine("enqueueWaitMaxMs=" + String.format(Locale.US, "%.3f", muxerEnqueueWaitMaxMs))
             appendLine()
             appendLine("[EIS_PLUS_FEEDER]")
             appendLine(eisSnapshot.ifBlank { "unavailable" })

@@ -14,64 +14,6 @@ import com.hinnka.mycamera.camera.readMetadataOrNull
 import com.hinnka.mycamera.utils.PLog
 import kotlin.math.abs
 
-internal data class EnhancedStabilizationYuvCandidate(
-    val width: Int,
-    val height: Int,
-    val minimumFrameDurationNs: Long,
-)
-
-/**
- * Chooses the lowest-bandwidth cadence-qualified YUV stream that can still produce the full
- * encoded frame. If no stream has sufficient pixels, preserve as much source detail as possible.
- */
-internal fun selectCadenceQualifiedEisInputCandidate(
-    candidates: List<EnhancedStabilizationYuvCandidate>,
-    outputWidth: Int,
-    outputHeight: Int,
-): EnhancedStabilizationYuvCandidate? {
-    if (candidates.isEmpty() || outputWidth <= 0 || outputHeight <= 0) return null
-
-    fun area(candidate: EnhancedStabilizationYuvCandidate): Long =
-        candidate.width.toLong() * candidate.height.toLong()
-
-    fun aspectDifference(candidate: EnhancedStabilizationYuvCandidate): Float {
-        val sourceAspect = minOf(candidate.width, candidate.height).toFloat() /
-            maxOf(candidate.width, candidate.height).coerceAtLeast(1)
-        val outputAspect = minOf(outputWidth, outputHeight).toFloat() /
-            maxOf(outputWidth, outputHeight).coerceAtLeast(1)
-        return kotlin.math.abs(sourceAspect - outputAspect)
-    }
-
-    fun canProduceWithoutUpscaling(candidate: EnhancedStabilizationYuvCandidate): Boolean {
-        if (candidate.width <= 0 || candidate.height <= 0) return false
-        val sourceShort = minOf(candidate.width, candidate.height).toFloat()
-        val sourceLong = maxOf(candidate.width, candidate.height).toFloat()
-        val outputShort = minOf(outputWidth, outputHeight)
-        val outputLong = maxOf(outputWidth, outputHeight)
-        val targetAspect = outputShort.toFloat() / outputLong
-        val sourceAspect = sourceShort / sourceLong
-        val croppedShort = if (sourceAspect >= targetAspect) sourceLong * targetAspect else sourceShort
-        val croppedLong = if (sourceAspect >= targetAspect) sourceLong else sourceShort / targetAspect
-        return croppedShort + 0.5f >= outputShort && croppedLong + 0.5f >= outputLong
-    }
-
-    val fullResolutionCandidates = candidates.filter(::canProduceWithoutUpscaling)
-    val selectionPool = fullResolutionCandidates.ifEmpty { candidates }
-    val comparator = compareBy<EnhancedStabilizationYuvCandidate> { area(it) }
-        .thenBy { aspectDifference(it) }
-        .thenBy { it.minimumFrameDurationNs }
-
-    return if (fullResolutionCandidates.isNotEmpty()) {
-        selectionPool.minWithOrNull(comparator)
-    } else {
-        selectionPool.minWithOrNull(
-            compareByDescending<EnhancedStabilizationYuvCandidate> { area(it) }
-                .thenBy { aspectDifference(it) }
-                .thenBy { it.minimumFrameDurationNs },
-        )
-    }
-}
-
 object VideoCapabilitiesResolver {
 
     private const val TAG = "VideoCapabilitiesResolver"
@@ -131,30 +73,6 @@ object VideoCapabilitiesResolver {
         // YUV but no 4K YUV output.
         val preferredEnhancedStabilizationInputSize =
             findPreferred12MpInputSize(yuvOutputSizes, activeArray)
-        // UHD is rendered by the app's SurfaceTexture -> GL -> MediaCodec path.
-        // MediaRecorder output sizes alone are not authoritative for this pipeline:
-        // a camera may expose a genuine 12 MP PRIVATE/SurfaceTexture source while
-        // omitting the corresponding 4K MediaRecorder size.
-        val uhdOutputSize = if (requestedConfig.aspectRatio == VideoAspectRatio.OPEN_GATE) {
-            null
-        } else {
-            VideoResolutionPreset.UHD_2160P.resolveOutputSize(targetPortraitAspect)
-        }
-        val nativeUhdSources = uhdOutputSize?.let { targetSize ->
-            previewOutputSizes.filter { canProduceOutputWithoutUpscaling(it, targetSize) }
-        }.orEmpty()
-        // Match VideoRecorder's encoder-selection behavior: non-APV recordings can
-        // fall back between supported legacy codecs, while explicit APV stays APV.
-        val uhdEncoderMimeTypes = if (resolvedCodec == VideoCodec.APV) {
-            listOf(resolvedCodec.mimeType)
-        } else {
-            availableCodecs.filterNot { it == VideoCodec.APV }.map { it.mimeType }
-                .ifEmpty { listOf(resolvedCodec.mimeType) }
-        }
-        val supportsUhdEncoder = uhdOutputSize?.let { targetSize ->
-            uhdEncoderMimeTypes.any { mime -> supportsEncoderOutputSize(mime, targetSize) }
-        } ?: false
-
         val threeKOutputSize = if (requestedConfig.aspectRatio == VideoAspectRatio.OPEN_GATE) {
             null
         } else {
@@ -216,16 +134,15 @@ object VideoCapabilitiesResolver {
         val recordingOutputSizes = when {
             requestedConfig.aspectRatio == VideoAspectRatio.OPEN_GATE -> openGateEncoderOutputSizes
             !hasNativeUhdRecorderSize && hasEightMpFourThreeSource -> previewOutputSizes
-            nativeUhdSources.isNotEmpty() || nativeThreeKSources.isNotEmpty() || nativeQhdSources.isNotEmpty() ->
-                (advertisedRecordingSizes + nativeUhdSources + nativeThreeKSources + nativeQhdSources).distinct()
+            nativeThreeKSources.isNotEmpty() || nativeQhdSources.isNotEmpty() ->
+                (advertisedRecordingSizes + nativeThreeKSources + nativeQhdSources).distinct()
             else -> advertisedRecordingSizes
         }
 
         val availableResolutions = VideoResolutionPreset.entries
             .filter { it != VideoResolutionPreset.QHD_1440P }
             .filter { preset ->
-                (preset != VideoResolutionPreset.UHD_2160P || supportsUhdEncoder) &&
-                    (preset != VideoResolutionPreset.THREE_K || supportsThreeKEncoder) &&
+                (preset != VideoResolutionPreset.THREE_K || supportsThreeKEncoder) &&
                     (preset != VideoResolutionPreset.QHD_1440P || supportsQhdEncoder) &&
                     findBestOutputSize(recordingOutputSizes, preset, requestedConfig.aspectRatio, openGateAspect) != null &&
                     fixedCameraInputSize?.let { inputSize ->
@@ -251,42 +168,21 @@ object VideoCapabilitiesResolver {
         }.toMap()
         val enhancedStabilizationInputSizesByResolution = availableResolutions.mapNotNull { preset ->
             val presetOutputSize = preset.resolveOutputSize(targetPortraitAspect)
-            // EIS+ consumes YUV alongside preview. Prefer the smallest stream that can feed
-            // the selected encoder canvas. A 12 MP 4:3 stream adds substantial bandwidth over
-            // a matching 8.3 MP 16:9 4K stream without adding detail to the saved 4K frame.
-            val fpsQualifiedInputSize = findFrameRateCapableEnhancedStabilizationInputSize(
-                outputSizes = yuvOutputSizes,
-                streamConfigMap = streamConfigMap,
-                targetFps = requestedConfig.fps.fps,
-                requiredOutputSize = presetOutputSize,
-            )
-            val minimumSourceAreaInput = yuvOutputSizes
-                .filter { canProduceOutputWithoutUpscaling(it, presetOutputSize) }
-                .minWithOrNull(
-                    compareBy<Size> { it.width.toLong() * it.height.toLong() }
-                        .thenBy { abs(getPortraitAspectRatio(it) - getPortraitAspectRatio(presetOutputSize)) }
-                )
-            val eightMpUhdFallback = if (preset == VideoResolutionPreset.UHD_2160P) {
-                yuvOutputSizes.filter(::isEightMpFourThreeSource)
-                    .minByOrNull { it.width.toLong() * it.height.toLong() }
-            } else {
-                null
-            }
-            val fallbackInputSize = minimumSourceAreaInput
-                ?: eightMpUhdFallback
-                ?: preferredEnhancedStabilizationInputSize
+            val inputSize = preferredEnhancedStabilizationInputSize
                 ?: findBestOutputSize(
                     yuvOutputSizes,
                     preset,
                     requestedConfig.aspectRatio,
                     openGateAspect,
-                )
-            (fpsQualifiedInputSize ?: fallbackInputSize)?.let { preset to it }
+                )?.takeIf { source ->
+                    canProduceOutputWithoutUpscaling(source, presetOutputSize)
+                }
+            inputSize?.let { preset to it }
         }.toMap()
         PLog.i(
             TAG,
-            "MGC YUV inputs by resolution: targetFps=${requestedConfig.fps.fps}, " +
-                "candidates=$yuvOutputSizes, preferred12MP=$preferredEnhancedStabilizationInputSize, " +
+            "MGC YUV inputs by resolution: candidates=$yuvOutputSizes, " +
+                "preferred12MP=$preferredEnhancedStabilizationInputSize, " +
                 "selected=$enhancedStabilizationInputSizesByResolution",
         )
 
@@ -300,32 +196,13 @@ object VideoCapabilitiesResolver {
                 requestedConfig.aspectRatio.getPortraitAspectRatio(openGateAspect)
             )
 
-        // A 4K EIS+ recording already drives a full-resolution YUV stream into MGC.
-        // Keep the independent viewfinder stream at 720p for this mode so the camera HAL
-        // does not also have to service a 1080p preview output at full bandwidth. The
-        // stabilization input and encoded canvas remain unchanged.
-        val useLowBandwidthEisPreview =
-            algorithmicStabilizationSupported &&
-                resolvedResolution == VideoResolutionPreset.UHD_2160P &&
-                requestedConfig.stabilizationMode == VideoStabilizationMode.ENHANCED
         val fallbackPreviewSize = findFixedPreviewOutputSize(
             outputSizes = previewOutputSizes,
             aspectRatio = requestedConfig.aspectRatio,
-            openGatePortraitAspectRatio = openGateAspect,
-            maxShortEdge = if (useLowBandwidthEisPreview) 720 else VIDEO_PREVIEW_SHORT_EDGE
+            openGatePortraitAspectRatio = openGateAspect
         ) ?: VideoResolutionPreset.FHD_1080P.resolveOutputSize(
             requestedConfig.aspectRatio.getPortraitAspectRatio(openGateAspect)
         )
-        if (useLowBandwidthEisPreview) {
-            PLog.i(
-                TAG,
-                "EIS+ UHD bandwidth optimization: viewfinder=" +
-                    "${fallbackPreviewSize.width}x${fallbackPreviewSize.height}, " +
-                    "MGC input=${enhancedStabilizationInputSizesByResolution[resolvedResolution]}, " +
-                    "encoder=${recordingSize.width}x${recordingSize.height}; " +
-                    "stabilization strength and output resolution unchanged",
-            )
-        }
         val cameraInputSize = fixedCameraInputSize ?: fallbackPreviewSize
         if (fixedCameraInputSize != null) {
             val fixed4kTarget = VideoResolutionPreset.UHD_2160P.resolveOutputSize(targetPortraitAspect)
@@ -484,72 +361,6 @@ object VideoCapabilitiesResolver {
             availableVideoStabilizationModes.contains(
                 CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
             )
-    }
-
-    /**
-     * Selects a YUV input whose advertised minimum frame duration can sustain the requested
-     * cadence. Choose the smallest sufficient source rather than the largest sensor readout.
-     * UHD also admits the existing ~8 MP 4:3 compatibility source when it is slightly smaller
-     * than the encoder canvas; its upscale is preferable to forcing a 12 MP stream at 30 FPS.
-     */
-    private fun findFrameRateCapableEnhancedStabilizationInputSize(
-        outputSizes: List<Size>,
-        streamConfigMap: android.hardware.camera2.params.StreamConfigurationMap?,
-        targetFps: Int,
-        requiredOutputSize: Size,
-    ): Size? {
-        if (targetFps <= 0 || streamConfigMap == null) return null
-        val maximumFrameDurationNs = 1_000_000_000L / targetFps
-        // Stream duration is reported per output format/size, but it is still the only
-        // Camera2-advertised cadence signal available before creating the real session.
-        // Among streams advertising the requested cadence, prefer the smallest source that
-        // can still produce the complete encoder frame. A larger sensor readout adds ISP and
-        // memory bandwidth without improving saved 4K detail once the output is covered.
-        val cadenceQualified = outputSizes.mapNotNull { size ->
-            if (size.width <= 0 || size.height <= 0) return@mapNotNull null
-            val minimumDurationNs = runCatching {
-                streamConfigMap.getOutputMinFrameDuration(ImageFormat.YUV_420_888, size)
-            }.getOrDefault(0L)
-            if (minimumDurationNs in 1L..maximumFrameDurationNs) {
-                EnhancedStabilizationYuvCandidate(
-                    width = size.width,
-                    height = size.height,
-                    minimumFrameDurationNs = minimumDurationNs,
-                )
-            } else {
-                null
-            }
-        }
-        if (cadenceQualified.isEmpty()) {
-            PLog.w(
-                TAG,
-                "No YUV input advertises ${targetFps}fps for " +
-                    "${requiredOutputSize.width}x${requiredOutputSize.height}; " +
-                    "all YUV sizes and their individual minimum frame durations must be inspected",
-            )
-            return null
-        }
-        val selected = selectCadenceQualifiedEisInputCandidate(
-            candidates = cadenceQualified,
-            outputWidth = requiredOutputSize.width,
-            outputHeight = requiredOutputSize.height,
-        ) ?: return null
-        val cadenceSummary = cadenceQualified
-            .sortedByDescending { it.width.toLong() * it.height.toLong() }
-            .joinToString { candidate ->
-                "${candidate.width}x${candidate.height}:${"%.2f".format(java.util.Locale.US, candidate.minimumFrameDurationNs / 1_000_000.0)}ms"
-            }
-        val selectedSize = Size(selected.width, selected.height)
-        val needsUpscale = !canProduceOutputWithoutUpscaling(selectedSize, requiredOutputSize)
-        PLog.i(
-            TAG,
-            "MGC EIS+ cadence-qualified YUV candidates for " +
-                "${requiredOutputSize.width}x${requiredOutputSize.height}@${targetFps}: " +
-                "$cadenceSummary; selected=${selected.width}x${selected.height}, " +
-                "upscaleToEncoder=$needsUpscale, selection=" +
-                if (needsUpscale) "highest-detail-compatible-fallback" else "smallest-full-resolution-source",
-        )
-        return selectedSize
     }
 
     private fun findPreferred12MpInputSize(
@@ -724,8 +535,7 @@ object VideoCapabilitiesResolver {
     private fun findFixedPreviewOutputSize(
         outputSizes: List<Size>,
         aspectRatio: VideoAspectRatio,
-        openGatePortraitAspectRatio: Float,
-        maxShortEdge: Int = VIDEO_PREVIEW_SHORT_EDGE,
+        openGatePortraitAspectRatio: Float
     ): Size? {
         val validSizes = outputSizes
             .filter { it.width > 0 && it.height > 0 }
@@ -738,7 +548,7 @@ object VideoCapabilitiesResolver {
         }
         val candidates = aspectMatchedSizes.ifEmpty { validSizes }
         val sizesWithinLimit = candidates.filter {
-            minOf(it.width, it.height) <= maxShortEdge
+            minOf(it.width, it.height) <= VIDEO_PREVIEW_SHORT_EDGE
         }
 
         return if (sizesWithinLimit.isNotEmpty()) {

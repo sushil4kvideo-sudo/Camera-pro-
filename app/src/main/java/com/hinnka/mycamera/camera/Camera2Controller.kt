@@ -1626,9 +1626,6 @@ class Camera2Controller(private val context: Context) {
             // Results from a retired session can arrive after a physical-output handoff; using
             // the new global physical-camera ID for those old frames mixes two sensors' metadata.
             if (session === captureSession) {
-                realtimeStabilizationCoordinator.recordCaptureResultCallback(
-                    result.get(CaptureResult.SENSOR_TIMESTAMP),
-                )
                 updateUltraWideAeMeteringResult(result)
                 finishUltraWideAeHandoff(session, request)
                 updateLogicalMultiCameraStabilizationCamera(result)
@@ -3016,30 +3013,6 @@ class Camera2Controller(private val context: Context) {
         return snapshot.previewSize
     }
 
-    /** Recreate an idle video session after its selected preview/YUV stream geometry changes. */
-    private fun reconfigureVideoPreviewSessionIfIdle(reason: String) {
-        val handler = cameraHandler
-        if (handler != null && Looper.myLooper() != handler.looper) {
-            handler.post { reconfigureVideoPreviewSessionIfIdle(reason) }
-            return
-        }
-        val state = _state.value
-        if (state.captureMode != CaptureMode.VIDEO ||
-            state.videoRecordingState.isRecording || state.videoRecordingState.isProcessing
-        ) return
-        if (cameraDevice == null || previewSurface == null) return
-        val texture = previewSurfaceTexture ?: return
-        val size = state.currentPreviewSize
-        if (size.width <= 0 || size.height <= 0) return
-        try {
-            texture.setDefaultBufferSize(size.width, size.height)
-            PLog.i(TAG, "Reconfiguring idle video session: reason=$reason, preview=${size.width}x${size.height}")
-            createPreviewSession(openGeneration = cameraOpenGeneration)
-        } catch (error: RuntimeException) {
-            PLog.e(TAG, "Could not apply updated video preview stream size: $reason", error)
-        }
-    }
-
     private fun startVideoRecordingTicker() {
         stopVideoRecordingTicker()
         videoRecordingStartElapsedMs = SystemClock.elapsedRealtime()
@@ -4313,28 +4286,12 @@ class Camera2Controller(private val context: Context) {
             }
         }
         val captureMode = _state.value.captureMode
-        val videoRecordingRequest =
-            captureMode == CaptureMode.VIDEO &&
-                _state.value.videoRecordingState.shouldAttachCameraInput()
         val reader = imageReader
         val highSpeedVideo = captureMode == CaptureMode.VIDEO &&
             _state.value.videoConfig.fps == VideoFpsPreset.FPS_120 &&
-            videoRecordingRequest
-        val useMgcStabilization = shouldUseVideoMgcStabilization()
-        // The optional physical ultra-wide AE meter is a third YUV output on the logical
-        // camera. It is useful for lens handoff while previewing, but should not compete
-        // with the main EIS+ YUV stream and 4K encoder during an active stabilized recording.
-        val skipUltraWideAeForEisRecording = useMgcStabilization && videoRecordingRequest
-        if (skipUltraWideAeForEisRecording) {
-            closeUltraWideAeMeteringReader()
-            activeUltraWideAeMeteringPhysicalCameraId = null
-            ultraWideAeMeteringSessionAttached = false
-            latestUltraWideAeReading = null
-            pendingUltraWideAeHandoff = null
-            ultraWideAeHandoffActiveForSession = false
-            PLog.i(TAG, "EIS+ recording priority: temporarily removing optional ultra-wide AE YUV output")
-        }
+            _state.value.videoRecordingState.shouldAttachCameraInput()
         val stabilizationReader = if (highSpeedVideo || dualAspectRecordingActive) null else ensureStabilizationImageReader()
+        val useMgcStabilization = shouldUseVideoMgcStabilization()
         val videoSurface = if (
             captureMode == CaptureMode.VIDEO &&
             _state.value.videoRecordingState.shouldAttachCameraInput() &&
@@ -4392,9 +4349,7 @@ class Camera2Controller(private val context: Context) {
         val ultraWideRecordSurface = if (usesUltraWideDualCapture) dualCaptureRecordSurface else null
         val ultraWidePhysicalCameraId = dualCapturePhysicalCameraId
         val ultraWideAeMeteringPhysicalCameraId = if (
-            dualAspectRecordingActive ||
-            _topOffPositionLockActive.value ||
-            skipUltraWideAeForEisRecording
+            dualAspectRecordingActive || _topOffPositionLockActive.value
         ) {
             null
         } else {
@@ -4413,9 +4368,10 @@ class Camera2Controller(private val context: Context) {
         ultraWideAeHandoffActiveForSession = false
         val sessionGeneration = ++previewSessionGeneration
         pendingVendorSessionParameterRestart = false
-        val useRecordTemplate = captureMode == CaptureMode.VIDEO &&
-            (!useMgcStabilization || videoRecordingRequest)
-        val templateType = if (useRecordTemplate) {
+        val templateType = if (
+            captureMode == CaptureMode.VIDEO &&
+            !useMgcStabilization
+        ) {
             CameraDevice.TEMPLATE_RECORD
         } else {
             CameraDevice.TEMPLATE_PREVIEW
@@ -4424,8 +4380,7 @@ class Camera2Controller(private val context: Context) {
             TAG,
             "Creating repeating request: " +
                 "template=${if (templateType == CameraDevice.TEMPLATE_PREVIEW) "PREVIEW" else "RECORD"}, " +
-                "captureMode=$captureMode, mgcStabilization=$useMgcStabilization, " +
-                "videoRecordingRequest=$videoRecordingRequest"
+                "captureMode=$captureMode, mgcStabilization=$useMgcStabilization"
         )
         var vendorSessionParametersApplied = false
 
@@ -4450,20 +4405,6 @@ class Camera2Controller(private val context: Context) {
 
                 // 应用所有相机参数（曝光、白平衡、闪光灯、变焦）
                 applyBaseCameraSettings(this, isCapture = false)
-                // Keep the EIS+ recording request on the same supported 30-fps floor as the
-                // dedicated encoder path. Previously this selector was only applied when
-                // attaching a normal video Surface, which EIS+ deliberately does not attach.
-                if (useMgcStabilization && videoRecordingRequest &&
-                    _state.value.videoConfig.fps.fps == 30
-                ) {
-                    val eisFpsRange = resolveEnhancedStabilization30FpsRange()
-                    if (eisFpsRange != null) {
-                        set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, eisFpsRange)
-                        PLog.i(TAG, "EIS+ recording AE frame-rate floor applied: $eisFpsRange")
-                    } else {
-                        PLog.w(TAG, "EIS+ recording cannot enforce a 30-fps AE floor: no supported range")
-                    }
-                }
                 applyPendingUltraWideAeHandoff(this)
                 if (highSpeedVideo) {
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, requireNotNull(highSpeedFpsRange))
@@ -4485,23 +4426,6 @@ class Camera2Controller(private val context: Context) {
             if (captureMode == CaptureMode.PHOTO) {
                 val captureReader = reader ?: return
                 surfaces += captureReader.surface
-            }
-
-            if (captureMode == CaptureMode.VIDEO && useMgcStabilization) {
-                val previewSize = _state.value.currentPreviewSize
-                val yuvSize = stabilizationReader?.let { "${it.width}x${it.height}" } ?: "none"
-                val aeRange = previewRequestBuilder
-                    ?.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)
-                    ?.toString() ?: "unset"
-                val sessionSummary = "template=${if (templateType == CameraDevice.TEMPLATE_RECORD) "RECORD" else "PREVIEW"};" +
-                    "aeRange=$aeRange;targets=${surfaces.size};" +
-                    "preview=${previewSize.width}x${previewSize.height};eisYuv=$yuvSize;" +
-                    "recordSurface=${videoSurface != null};" +
-                    "ultraWideAe=${ultraWideAeMeteringSurface != null};" +
-                    "ultraWideAePhysical=${ultraWideAeMeteringPhysicalCameraId ?: "none"};" +
-                    "spatial=${spatialSurface != null};telephoto=${spatialTelephotoSurface != null}"
-                realtimeStabilizationCoordinator.updateVideoSessionDiagnostics(sessionSummary)
-                PLog.i(TAG, "EIS+ active Camera2 session outputs: $sessionSummary")
             }
 
             if (captureMode == CaptureMode.VIDEO) {
@@ -5642,11 +5566,7 @@ class Camera2Controller(private val context: Context) {
         }
 
         // 10. 统计信息设置
-        // Lens-shading-map statistics are not consumed by the video pipeline. Requesting
-        // this additional per-frame metadata during recording only adds work to the camera HAL.
-        if (currentState.captureMode != CaptureMode.VIDEO &&
-            availableLensShadingMapModes.contains(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON)
-        ) {
+        if (availableLensShadingMapModes.contains(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON)) {
             builder.set(
                 CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE,
                 CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE_ON
@@ -9784,7 +9704,6 @@ class Camera2Controller(private val context: Context) {
             )
         )
         refreshVideoCapabilities()
-        reconfigureVideoPreviewSessionIfIdle("resolution changed")
     }
 
     fun setVideoFps(fps: VideoFpsPreset) {
@@ -9799,7 +9718,6 @@ class Camera2Controller(private val context: Context) {
             applyBaseCameraSettings(this, isCapture = false)
             updatePreview()
         }
-        reconfigureVideoPreviewSessionIfIdle("frame rate changed")
     }
 
     fun setVideoAspectRatio(aspectRatio: VideoAspectRatio) {
@@ -9811,7 +9729,6 @@ class Camera2Controller(private val context: Context) {
             videoConfig = config.copy(aspectRatio = aspectRatio, dualAspectRatio = resolvedSecondary)
         )
         refreshVideoCapabilities()
-        reconfigureVideoPreviewSessionIfIdle("aspect ratio changed")
     }
 
     fun setDualVideoAspectRatio(aspectRatio: DualVideoAspectRatio?) {
@@ -9901,10 +9818,14 @@ class Camera2Controller(private val context: Context) {
                     "${resolvedConfig.fps.fps}: camera does not expose a matching YUV input"
             )
         }
+        val outputGeometryChanged = previousConfig.resolution != resolvedConfig.resolution ||
+            previousConfig.fps != resolvedConfig.fps
         if (_state.value.captureMode == CaptureMode.VIDEO &&
-            previousConfig.stabilizationMode != resolvedConfig.stabilizationMode
+            !_state.value.videoRecordingState.isRecording &&
+            previousConfig.stabilizationMode != resolvedConfig.stabilizationMode &&
+            !outputGeometryChanged
         ) {
-            reconfigureVideoPreviewSessionIfIdle("stabilization mode changed")
+            createPreviewSession()
             return
         }
         previewRequestBuilder?.apply {
@@ -13970,23 +13891,6 @@ class Camera2Controller(private val context: Context) {
                     ?.let(::addTarget)
                 applyBaseCameraSettings(this, isCapture = false)
             }
-            if (useMgcStabilization && _state.value.videoConfig.fps.fps == 30) {
-                val min30FpsRange = resolveEnhancedStabilization30FpsRange()
-                if (min30FpsRange != null) {
-                    builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, min30FpsRange)
-                    PLog.i(
-                        TAG,
-                        "EIS+ 30fps frame-rate floor requested: aeRange=$min30FpsRange " +
-                            "(prefers a supported 31-fps floor when the camera advertises one)"
-                    )
-                } else {
-                    PLog.w(
-                        TAG,
-                        "EIS+ 30fps: camera advertises no AE FPS range with a 30-fps minimum; " +
-                            "30-fps sensor cadence cannot be guaranteed by Camera2"
-                    )
-                }
-            }
             if (_state.value.videoConfig.fps == VideoFpsPreset.FPS_120) {
                 builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, requireNotNull(highSpeedFpsRange))
                 builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
@@ -14115,24 +14019,6 @@ class Camera2Controller(private val context: Context) {
 
     fun setFastShutterTargetFps(fps: Int) {
         fastShutterTargetFps = fps.coerceIn(5, 20)
-    }
-
-    /**
-     * Select only a camera-advertised AE FPS range. Prefer a supported 31-fps floor as headroom;
-     * otherwise require a 30-fps floor. Never invent an unsupported Range or silently select a
-     * range whose lower bound allows the sensor cadence to fall below 30 fps.
-     */
-    private fun resolveEnhancedStabilization30FpsRange(): Range<Int>? {
-        val ranges = getActiveOpenCameraCharacteristics()
-            ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-            ?.toList()
-            .orEmpty()
-        return ranges
-            .filter { it.lower == 31 }
-            .minByOrNull { it.upper - it.lower }
-            ?: ranges
-                .filter { it.lower == 30 }
-                .minByOrNull { it.upper - it.lower }
     }
 
     private fun applyFastShutterTargetFps(builder: CaptureRequest.Builder) {

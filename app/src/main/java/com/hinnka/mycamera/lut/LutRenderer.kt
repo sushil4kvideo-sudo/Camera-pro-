@@ -1198,11 +1198,9 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                     stabilizationSessionStarted = session.start()
                 }
                 if (stabilizationSessionStarted) {
-                    // The GL preview is not an encoder: always consume the newest
-                    // stabilized pose so a briefly delayed preview cannot pin old Camera2
-                    // images or hold the shared native-result queue behind the recording session.
-                    // Live Photo remains sequential because its frame window is time-sensitive.
-                    val completedFrame = if (livePhotoRecorder == null) {
+                    val completedFrame = if (previewStabilizationUseCase == StabilizationUseCase.PHOTO_PREVIEW &&
+                        livePhotoRecorder == null
+                    ) {
                         session.dequeueLatestFrame()
                     } else {
                         session.dequeueFrame()
