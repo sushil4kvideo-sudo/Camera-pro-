@@ -589,6 +589,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
         val timestampNs = resolveEisImageMatchingTimestampNs(
             logicalTimestampNs = logicalSensorTimestampNs,
             physicalTimestampNs = physicalSensorTimestampNs,
+            preferPhysicalTimestamp = outputPhysicalCameraId != null,
         ) ?: return
         val reportedAeTargetFpsRange =
             value(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE)?.toString() ?: "unavailable"
@@ -620,12 +621,14 @@ class RealtimeStabilizationCoordinator(context: Context) {
             if (submittedGeneration != cameraTimelineGeneration) return@synchronized
             captureResultCount += 1L
             diagnosticCaptureResultFrames += 1L
-            diagnosticImagePairingTimestampSource = if (logicalSensorTimestampNs != null &&
-                logicalSensorTimestampNs > 0L
-            ) {
-                "LOGICAL_TOTAL_CAPTURE_RESULT"
-            } else {
-                "PHYSICAL_RESULT_FALLBACK"
+            diagnosticImagePairingTimestampSource = when {
+                outputPhysicalCameraId != null && physicalSensorTimestampNs != null &&
+                    physicalSensorTimestampNs > 0L -> "PHYSICAL_OUTPUT_CAPTURE_RESULT"
+                logicalSensorTimestampNs != null && logicalSensorTimestampNs > 0L ->
+                    "LOGICAL_TOTAL_CAPTURE_RESULT"
+                physicalSensorTimestampNs != null && physicalSensorTimestampNs > 0L ->
+                    "PHYSICAL_RESULT_FALLBACK"
+                else -> "unavailable"
             }
             if (logicalSensorTimestampNs != null && logicalSensorTimestampNs > 0L &&
                 physicalSensorTimestampNs != null && physicalSensorTimestampNs > 0L
@@ -1833,8 +1836,13 @@ internal fun remapMgcGyroForTest(
 internal fun resolveEisImageMatchingTimestampNs(
     logicalTimestampNs: Long?,
     physicalTimestampNs: Long?,
-): Long? = logicalTimestampNs?.takeIf { it > 0L }
-    ?: physicalTimestampNs?.takeIf { it > 0L }
+    preferPhysicalTimestamp: Boolean,
+): Long? {
+    val preferredTimestamp = if (preferPhysicalTimestamp) physicalTimestamp else logicalTimestamp
+    val fallbackTimestamp = if (preferPhysicalTimestamp) logicalTimestamp else physicalTimestamp
+    return preferredTimestamp?.takeIf { it > 0L }
+        ?: fallbackTimestamp?.takeIf { it > 0L }
+}
 
 private fun timestampLagMs(currentTimestampNs: Long, sourceTimestampNs: Long): String =
     if (sourceTimestampNs <= 0L) {
