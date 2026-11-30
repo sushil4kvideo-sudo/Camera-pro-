@@ -396,6 +396,40 @@ object VideoCapabilitiesResolver {
     }
 
 
+    /**
+     * Position Lock's enhanced-stabilization path uses a dedicated high-detail YUV
+     * source. Keep its 12 MP selection independent from the normal-video 8.3 MP
+     * SurfaceTexture input so the recording bandwidth reduction does not lower EIS detail.
+     */
+    private fun findPreferred12MpInputSize(
+        outputSizes: List<Size>,
+        activeArray: android.graphics.Rect?,
+    ): Size? {
+        val targetAspect = activeArray
+            ?.takeIf { it.width() > 0 && it.height() > 0 }
+            ?.let { minOf(it.width(), it.height()).toFloat() / maxOf(it.width(), it.height()) }
+
+        return outputSizes
+            .filter { size ->
+                if (size.width <= 0 || size.height <= 0) return@filter false
+                val pixels = size.width.toLong() * size.height.toLong()
+                pixels in MIN_12_MP_INPUT_PIXELS..MAX_12_MP_INPUT_PIXELS &&
+                    maxOf(size.width, size.height) >= VideoResolutionPreset.UHD_2160P.longEdge
+            }
+            .minWithOrNull(
+                compareBy<Size> {
+                    abs(
+                        (it.width.toLong() * it.height.toLong()).toFloat() -
+                            TARGET_12_MP_INPUT_PIXELS.toFloat()
+                    )
+                }.thenBy { size ->
+                    targetAspect?.let { aspect ->
+                        abs(getPortraitAspectRatio(size) - aspect)
+                    } ?: 0f
+                }
+            )
+    }
+
     private fun findBestOutputSize(
         outputSizes: List<Size>,
         preset: VideoResolutionPreset,
