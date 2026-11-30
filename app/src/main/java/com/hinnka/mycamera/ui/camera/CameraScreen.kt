@@ -268,6 +268,9 @@ fun CameraScreen(
     var aiSubjectTarget by remember {
         mutableStateOf<PreviewSubjectTrackingProcessor.Target?>(null)
     }
+    var aiDetectedObjects by remember {
+        mutableStateOf<List<PreviewSubjectTrackingProcessor.Target>>(emptyList())
+    }
     // Keep detection lazy: no model creation or warm-up is done during camera startup.
     val subjectTrackingProcessor = remember(context, aiSubjectTrackingEnabled) {
         if (aiSubjectTrackingEnabled) PreviewSubjectTrackingProcessor(context.applicationContext)
@@ -1416,6 +1419,7 @@ fun CameraScreen(
         LaunchedEffect(subjectTrackingProcessor, aiSubjectTrackingActive) {
             if (!aiSubjectTrackingActive) {
                 aiSubjectTarget = null
+                aiDetectedObjects = emptyList()
                 subjectTrackingProcessor?.resetTracking()
                 aiSubjectPanController.reset()
                 aiTrackingLastPanAtMs = 0L
@@ -1449,6 +1453,9 @@ fun CameraScreen(
                         }
                     }
                 }
+            }
+            subjectTrackingProcessor?.onDetectionsChanged = { detections ->
+                if (aiSubjectTrackingActive) aiDetectedObjects = detections
             }
         }
 
@@ -2098,6 +2105,7 @@ fun CameraScreen(
                                 null
                             },
                             subjectTrackingTarget = if (aiSubjectTrackingActive) aiSubjectTarget else null,
+                            subjectTrackingDetections = if (aiSubjectTrackingActive) aiDetectedObjects else emptyList(),
                             onFirstPreviewFrame = viewModel::onFirstPreviewFrame,
                             onGLSurfaceViewReady = {
                                 viewModel.attachCameraGLSurfaceView(it)
@@ -2942,6 +2950,7 @@ fun CameraScreen(
                         aiSubjectTrackingEnabled = false
                     }
                     aiSubjectTarget = null
+                    aiDetectedObjects = emptyList()
                     aiTrackingLastPanAtMs = 0L
                     subjectTrackingProcessor?.resetTracking()
                     aiSubjectPanController.reset()
