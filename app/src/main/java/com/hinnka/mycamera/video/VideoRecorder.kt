@@ -244,6 +244,7 @@ class VideoRecorder(
     private var statsRenderTimeTotalMs: Long = 0L
     private var statsRenderTimeMaxMs: Long = 0L
     private var frameDiagnostics: VideoFrameDiagnostics? = null
+    private var pendingVideoDiagnosticsSnapshots: Pair<String, String>? = null
 
     private var videoDrainJob: Job? = null
     private var audioDrainJob: Job? = null
@@ -418,6 +419,7 @@ class VideoRecorder(
         // Collect the same low-overhead counters for every recording path/resolution.
         // Normal OES recording previously had no saved report, making it impossible to
         // separate Camera2 cadence from GL rendering, encoder output and muxer pressure.
+        pendingVideoDiagnosticsSnapshots = null
         frameDiagnostics = if (
             VideoFrameDiagnostics.isEnabled(context) &&
             requestedFps >= 24
@@ -652,14 +654,16 @@ class VideoRecorder(
                 acceptStopDrainFrames = false
                 withContext(renderDispatcher) {
                     drainRealtimeFrames(allowWhenStopping = true)
-                    // Snapshot EIS queue state before pausing the last session resets its counters.
-                    finishVideoDiagnostics()
+                    // Snapshot camera/EIS and renderer counters before pause tears down
+                    // their live queues. Encoder and muxer counters are finalized only after EOS.
+                    snapshotVideoDiagnostics()
                     renderer?.pauseStabilization()
                     signalVideoEndOfInputStream()
                 }
                 queueAudioEndOfStream()
                 videoDrainJob?.join()
                 audioDrainJob?.join()
+                finishVideoDiagnostics()
 
                 if (sharedTimelineVideoEndReporter != null) {
                     val videoEndPtsUs = normalizedSpecialVideoEndPtsUs()
@@ -2365,13 +2369,26 @@ class VideoRecorder(
         }
     }
 
+    /**
+     * Must run on the render dispatcher before stabilization is paused. The camera/EIS
+     * feeder and renderer counters are live-session metrics; codec and muxer counters
+     * continue updating until EOS has been drained.
+     */
+    private fun snapshotVideoDiagnostics() {
+        if (frameDiagnostics == null) return
+        pendingVideoDiagnosticsSnapshots =
+            stabilizationCoordinator?.videoDiagnosticsSnapshot().orEmpty() to
+                renderer?.videoDiagnosticsSnapshot().orEmpty()
+    }
+
     private suspend fun finishVideoDiagnostics() {
         val diagnostics = frameDiagnostics ?: return
         frameDiagnostics = null
-        val snapshots = withContext(renderDispatcher) {
+        val snapshots = pendingVideoDiagnosticsSnapshots ?: withContext(renderDispatcher) {
             stabilizationCoordinator?.videoDiagnosticsSnapshot().orEmpty() to
                 renderer?.videoDiagnosticsSnapshot().orEmpty()
         }
+        pendingVideoDiagnosticsSnapshots = null
         withContext(kotlinx.coroutines.Dispatchers.IO) {
             diagnostics.finish(
                 eisSnapshot = snapshots.first,
