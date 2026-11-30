@@ -256,9 +256,8 @@ object VideoCapabilitiesResolver {
             )
         }
         // Keep the viewfinder on a bounded preview stream instead of attaching a second
-        // high-resolution output to Camera2. The dedicated recorder SurfaceTexture above
-        // uses the preferred ~8.3 MP cameraInputSize for normal-video detail and zoom/pan while
-        // the UI preview avoids duplicate high-resolution ISP/GPU traffic.
+        // high-resolution output to Camera2. The recorder SurfaceTexture is resolution-aware;
+        // the UI preview avoids duplicating the high-resolution sensor/ISP workload.
         val previewSize = fallbackPreviewSize
         PLog.i(
             TAG,
@@ -275,6 +274,11 @@ object VideoCapabilitiesResolver {
                 previewSize = previewSize
             )
         }
+        PLog.i(
+            TAG,
+            "Per-resolution video inputs/FPS: inputs=$cameraInputSizesByResolution, " +
+                "fps=${availableFpsByResolution.mapValues { (_, presets) -> presets.map { it.fps } }}",
+        )
         val availableFps = availableFpsByResolution[resolvedResolution]
             .orEmpty()
             .ifEmpty {
@@ -717,7 +721,6 @@ object VideoCapabilitiesResolver {
         // 120 fps is exposed only through Camera2 constrained-high-speed sessions.
         // The regular AE range and regular stream-duration checks are not sufficient.
         val highSpeed120Supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-            cameraInputSize == previewSize &&
             maxOf(cameraInputSize.width, cameraInputSize.height) == VideoResolutionPreset.FHD_1080P.longEdge &&
             minOf(cameraInputSize.width, cameraInputSize.height) == VideoResolutionPreset.FHD_1080P.shortEdge &&
             runCatching {
