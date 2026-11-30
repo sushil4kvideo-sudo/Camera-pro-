@@ -12915,9 +12915,9 @@ class Camera2Controller(private val context: Context) {
         } else {
             null
         }
-        // This source remains fixed at the preferred 12 MP-class size resolved for the camera,
-        // regardless of which recording resolution is selected in the UI (with a compatible
-        // fallback on cameras that do not expose a 12 MP stream).
+        // Normal-video recording uses the preferred 8.3 MP-class SurfaceTexture input
+        // resolved for the camera, regardless of the selected output resolution (with a
+        // compatible fallback when the camera does not expose an 8.3 MP-class stream).
         // Top-Off zoom/pan is applied by the GL renderer, not by changing the input size.
         val fixedCameraInputSize = if (useMgcStabilization) {
             _state.value.videoCapabilities.enhancedStabilizationInputSizesByResolution[
