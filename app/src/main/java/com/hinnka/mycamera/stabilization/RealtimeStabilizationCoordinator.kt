@@ -287,6 +287,15 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private var diagnosticCaptureTimestampGapEvents = 0L
     private var diagnosticCaptureEstimatedMissing = 0L
     private var diagnosticLastCaptureTimestampNs = 0L
+    private var diagnosticCaptureFrameDurationCount = 0L
+    private var diagnosticCaptureFrameDurationTotalNs = 0L
+    private var diagnosticCaptureFrameDurationMinNs = Long.MAX_VALUE
+    private var diagnosticCaptureFrameDurationMaxNs = 0L
+    private var diagnosticCaptureExposureCount = 0L
+    private var diagnosticCaptureExposureTotalNs = 0L
+    private var diagnosticCaptureExposureMaxNs = 0L
+    private var diagnosticRequestedAeFpsRange = "unavailable"
+    private var diagnosticActualAeFpsRange = "unavailable"
     private var diagnosticMissingMetadata = 0L
     private var diagnosticNativePending = 0L
     private var diagnosticNativeStabilized = 0L
@@ -507,6 +516,11 @@ class RealtimeStabilizationCoordinator(context: Context) {
         val timestampNs = value(CaptureResult.SENSOR_TIMESTAMP) ?: return
         val reportedFocalLengthMm = value(CaptureResult.LENS_FOCAL_LENGTH)
             ?.coerceAtLeast(0f) ?: 0f
+        val requestedAeFpsRange = request
+            ?.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)
+            ?.toString() ?: "unavailable"
+        val actualAeFpsRange = value(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE)
+            ?.toString() ?: "unavailable"
         val metadata = FrameMetadata(
             timestampNs = timestampNs,
             exposureTimeNs = value(CaptureResult.SENSOR_EXPOSURE_TIME)?.coerceAtLeast(0L) ?: 0L,
@@ -531,6 +545,28 @@ class RealtimeStabilizationCoordinator(context: Context) {
         synchronized(lock) {
             captureResultCount += 1L
             diagnosticCaptureResultFrames += 1L
+            diagnosticRequestedAeFpsRange = requestedAeFpsRange
+            diagnosticActualAeFpsRange = actualAeFpsRange
+            if (metadata.frameDurationNs > 0L) {
+                diagnosticCaptureFrameDurationCount += 1L
+                diagnosticCaptureFrameDurationTotalNs += metadata.frameDurationNs
+                diagnosticCaptureFrameDurationMinNs = minOf(
+                    diagnosticCaptureFrameDurationMinNs,
+                    metadata.frameDurationNs,
+                )
+                diagnosticCaptureFrameDurationMaxNs = maxOf(
+                    diagnosticCaptureFrameDurationMaxNs,
+                    metadata.frameDurationNs,
+                )
+            }
+            if (metadata.exposureTimeNs > 0L) {
+                diagnosticCaptureExposureCount += 1L
+                diagnosticCaptureExposureTotalNs += metadata.exposureTimeNs
+                diagnosticCaptureExposureMaxNs = maxOf(
+                    diagnosticCaptureExposureMaxNs,
+                    metadata.exposureTimeNs,
+                )
+            }
             val requestedVideoStabilization = request?.get(
                 CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
             )
@@ -1018,6 +1054,15 @@ class RealtimeStabilizationCoordinator(context: Context) {
         diagnosticCaptureTimestampGapEvents = 0L
         diagnosticCaptureEstimatedMissing = 0L
         diagnosticLastCaptureTimestampNs = 0L
+        diagnosticCaptureFrameDurationCount = 0L
+        diagnosticCaptureFrameDurationTotalNs = 0L
+        diagnosticCaptureFrameDurationMinNs = Long.MAX_VALUE
+        diagnosticCaptureFrameDurationMaxNs = 0L
+        diagnosticCaptureExposureCount = 0L
+        diagnosticCaptureExposureTotalNs = 0L
+        diagnosticCaptureExposureMaxNs = 0L
+        diagnosticRequestedAeFpsRange = "unavailable"
+        diagnosticActualAeFpsRange = "unavailable"
         diagnosticMissingMetadata = 0L
         diagnosticNativePending = 0L
         diagnosticNativeStabilized = 0L
@@ -1504,6 +1549,14 @@ class RealtimeStabilizationCoordinator(context: Context) {
     fun videoDiagnosticsSnapshot(): String = synchronized(lock) {
         val nativeAverageMs = if (diagnosticNativeProcessCount <= 0L) 0.0 else
             diagnosticNativeProcessTotalNs.toDouble() / diagnosticNativeProcessCount / 1_000_000.0
+        val captureFrameDurationAverageMs = if (diagnosticCaptureFrameDurationCount <= 0L) 0.0 else
+            diagnosticCaptureFrameDurationTotalNs.toDouble() /
+                diagnosticCaptureFrameDurationCount / 1_000_000.0
+        val captureExposureAverageMs = if (diagnosticCaptureExposureCount <= 0L) 0.0 else
+            diagnosticCaptureExposureTotalNs.toDouble() /
+                diagnosticCaptureExposureCount / 1_000_000.0
+        val captureFrameDurationMinMs = if (diagnosticCaptureFrameDurationCount <= 0L) 0.0 else
+            diagnosticCaptureFrameDurationMinNs / 1_000_000.0
         listOf(
             "cameraSupported=" + isCurrentCameraSupported,
             "gyroReady=" + gyroSourceReady,
@@ -1512,6 +1565,25 @@ class RealtimeStabilizationCoordinator(context: Context) {
             "inputSize=" + nativeFrameWidth + "x" + nativeFrameHeight,
             "lookaheadFrames=" + nativeLookaheadFrames,
             "captureResults=" + diagnosticCaptureResultFrames,
+            "requestedAeFpsRange=" + diagnosticRequestedAeFpsRange,
+            "actualAeFpsRange=" + diagnosticActualAeFpsRange,
+            "captureFrameDurationSamples=" + diagnosticCaptureFrameDurationCount,
+            "captureFrameDurationAverageMs=" + String.format(
+                java.util.Locale.US, "%.3f", captureFrameDurationAverageMs
+            ),
+            "captureFrameDurationMinMs=" + String.format(
+                java.util.Locale.US, "%.3f", captureFrameDurationMinMs
+            ),
+            "captureFrameDurationMaxMs=" + String.format(
+                java.util.Locale.US, "%.3f", diagnosticCaptureFrameDurationMaxNs / 1_000_000.0
+            ),
+            "captureExposureSamples=" + diagnosticCaptureExposureCount,
+            "captureExposureAverageMs=" + String.format(
+                java.util.Locale.US, "%.3f", captureExposureAverageMs
+            ),
+            "captureExposureMaxMs=" + String.format(
+                java.util.Locale.US, "%.3f", diagnosticCaptureExposureMaxNs / 1_000_000.0
+            ),
             "imageFrames=" + diagnosticImageFrames,
             "boundaries=" + diagnosticBoundaryFrames,
             "nativeFrameAttempts=" + diagnosticNativeProcessCount,

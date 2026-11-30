@@ -64,6 +64,13 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     private var height = 0
     private var loggedImportFailure = false
     private var loggedZeroCopy = false
+    private var sourceLeaseFenceWaitCount = 0L
+    private var sourceLeaseFenceWaitTimeoutCount = 0L
+    private var sourceLeaseFenceWaitFailureCount = 0L
+    private var sourceLeaseFenceWaitTotalNs = 0L
+    private var sourceLeaseFenceWaitMaxNs = 0L
+    private var sourceLeaseCapacityFallbackCount = 0L
+    private var maxPendingSourceLeaseCount = 0
 
     /**
      * Attempts the zero-copy path. The source Image is transferred to a deferred lease only when
@@ -72,7 +79,12 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     fun render(frame: StabilizationFrame): Frame? {
         reapCompletedSourceLeases()
         while (pendingSourceLeases.size >= MAX_PENDING_SOURCE_LEASES) {
-            awaitAndReleaseOldestSourceLease()
+            if (!awaitAndReleaseOldestSourceLease()) {
+                // Do not stall the serial recording render loop on a GPU fence. The caller
+                // uploads this exact frame through the existing synchronous YUV fallback.
+                sourceLeaseCapacityFallbackCount += 1L
+                return null
+            }
         }
 
         val width = frame.image.width
@@ -156,6 +168,10 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
                     ),
                 )
                 sourceLeaseTransferred = true
+                maxPendingSourceLeaseCount = maxOf(
+                    maxPendingSourceLeaseCount,
+                    pendingSourceLeases.size,
+                )
                 Frame(
                     frame.timestampNs,
                     outputTextureId,
@@ -204,22 +220,68 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
         }
     }
 
-    /** Bound outstanding ImageReader leases; wait only when the GPU is four frames behind. */
-    private fun awaitAndReleaseOldestSourceLease() {
-        val lease = pendingSourceLeases.peekFirst() ?: return
-        val result = EGL15.eglClientWaitSync(
-            lease.display,
-            lease.fence,
-            EGL15.EGL_SYNC_FLUSH_COMMANDS_BIT,
-            EGL15.EGL_FOREVER,
-        )
-        if (result != EGL15.EGL_CONDITION_SATISFIED) {
-            PLog.w(tag, "MGC EGL fence wait failed result=$result; forcing GL completion")
+    /**
+     * Wait at most one millisecond for the oldest source lease. A still-busy GPU must not
+     * block the encoder render loop indefinitely; return false so this frame uses the YUV path.
+     */
+    private fun awaitAndReleaseOldestSourceLease(): Boolean {
+        val lease = pendingSourceLeases.peekFirst() ?: return true
+        sourceLeaseFenceWaitCount += 1L
+        val waitStartedNs = System.nanoTime()
+        val result = try {
+            EGL15.eglClientWaitSync(
+                lease.display,
+                lease.fence,
+                EGL15.EGL_SYNC_FLUSH_COMMANDS_BIT,
+                MAX_SOURCE_LEASE_WAIT_NS,
+            )
+        } catch (error: RuntimeException) {
+            sourceLeaseFenceWaitFailureCount += 1L
+            val waitNs = (System.nanoTime() - waitStartedNs).coerceAtLeast(0L)
+            sourceLeaseFenceWaitTotalNs += waitNs
+            sourceLeaseFenceWaitMaxNs = maxOf(sourceLeaseFenceWaitMaxNs, waitNs)
+            PLog.w(tag, "MGC EGL fence wait threw; forcing GL completion: ${error.message}")
             runCatching { GLES30.glFinish() }
             releaseAllSourceLeases()
-        } else {
-            releaseSourceLease(pendingSourceLeases.removeFirst())
+            return false
         }
+        val waitNs = (System.nanoTime() - waitStartedNs).coerceAtLeast(0L)
+        sourceLeaseFenceWaitTotalNs += waitNs
+        sourceLeaseFenceWaitMaxNs = maxOf(sourceLeaseFenceWaitMaxNs, waitNs)
+        return when (result) {
+            EGL15.EGL_CONDITION_SATISFIED -> {
+                releaseSourceLease(pendingSourceLeases.removeFirst())
+                true
+            }
+            EGL15.EGL_TIMEOUT_EXPIRED -> {
+                sourceLeaseFenceWaitTimeoutCount += 1L
+                false
+            }
+            else -> {
+                sourceLeaseFenceWaitFailureCount += 1L
+                PLog.w(tag, "MGC EGL fence poll failed result=$result; forcing GL completion")
+                runCatching { GLES30.glFinish() }
+                releaseAllSourceLeases()
+                false
+            }
+        }
+    }
+
+    fun diagnosticsSnapshot(): String {
+        val averageWaitMs = if (sourceLeaseFenceWaitCount == 0L) 0.0 else
+            sourceLeaseFenceWaitTotalNs.toDouble() / sourceLeaseFenceWaitCount / 1_000_000.0
+        return listOf(
+            "eisGpuFenceWaitCount=" + sourceLeaseFenceWaitCount,
+            "eisGpuFenceWaitTimeoutCount=" + sourceLeaseFenceWaitTimeoutCount,
+            "eisGpuFenceWaitFailureCount=" + sourceLeaseFenceWaitFailureCount,
+            "eisGpuFenceWaitAverageMs=" + String.format(java.util.Locale.US, "%.3f", averageWaitMs),
+            "eisGpuFenceWaitMaxMs=" + String.format(
+                java.util.Locale.US, "%.3f", sourceLeaseFenceWaitMaxNs / 1_000_000.0
+            ),
+            "eisGpuLeaseCapacityFallbackFrames=" + sourceLeaseCapacityFallbackCount,
+            "eisGpuPendingSourceLeasesNow=" + pendingSourceLeases.size,
+            "eisGpuPendingSourceLeasesMax=" + maxPendingSourceLeaseCount,
+        ).joinToString("\n")
     }
 
     private fun releaseSourceLease(lease: PendingSourceLease) {
@@ -345,6 +407,7 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
 
     private companion object {
         const val MAX_PENDING_SOURCE_LEASES = 4
+        const val MAX_SOURCE_LEASE_WAIT_NS = 1_000_000L
 
         val VERTEX_SHADER = """
             #version 300 es
