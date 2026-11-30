@@ -258,11 +258,10 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     }
 
     private fun drainPendingSourceFrames(display: android.opengl.EGLDisplay) {
+        // Callers first complete the GL queue with glFinish(), so each remaining fence is now
+        // signaled and can use the same accounting/release path as a normally reaped frame.
         while (pendingSourceReleases.isNotEmpty()) {
-            val pending = pendingSourceReleases.removeFirst()
-            runCatching { EGL15.eglDestroySync(display, pending.fence) }
-            runCatching { GlesHardwareBufferImage.destroy(pending.imageHandle) }
-            pending.image.close()
+            releasePendingSourceFrame(display, pendingSourceReleases.peekFirst())
         }
     }
 
