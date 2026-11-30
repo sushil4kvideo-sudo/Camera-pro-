@@ -1198,12 +1198,17 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                     stabilizationSessionStarted = session.start()
                 }
                 if (stabilizationSessionStarted) {
-                    val completedFrame = if (previewStabilizationUseCase == StabilizationUseCase.PHOTO_PREVIEW &&
-                        livePhotoRecorder == null
-                    ) {
-                        session.dequeueLatestFrame()
-                    } else {
+                    // The viewfinder is a presentation consumer, not the recording timeline.
+                    // Coalesce its backlog to the freshest timestamp so a slow preview GL pass
+                    // never renders stale frames or retains a queue of old Camera2 buffers.
+                    // Live Photo capture is the only preview path that must consume every frame.
+                    val preservePreviewFrameSequence =
+                        previewStabilizationUseCase == StabilizationUseCase.PHOTO_PREVIEW &&
+                            livePhotoRecorder != null
+                    val completedFrame = if (preservePreviewFrameSequence) {
                         session.dequeueFrame()
+                    } else {
+                        session.dequeueLatestFrame()
                     }
                     if (completedFrame != null) {
                         val isCurrentGeneration = cameraGeneration == cameraFrameGeneration &&
@@ -3205,7 +3210,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     ): MgcEisHardwareBufferRenderer.Frame? {
         val hardwareRendered = mgcEisHardwareBufferRenderer.render(frame)
         if (hardwareRendered != null) {
-            frame.image.close()
+            // HardwareBuffer renderer retains this preview lease until its EGL sampling fence
+            // signals; releasing it here would race Camera2 buffer reuse.
             return hardwareRendered
         }
         return mgcEisYuvRenderer.render(frame)?.let { rendered ->
