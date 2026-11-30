@@ -267,6 +267,15 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     }
 
     fun diagnosticsSnapshot(): String {
+        // Stop-time only: finish any final source reads so the report includes every fence and
+        // every retained Image lease. The per-frame path remains non-blocking.
+        if (pendingSourceReleases.isNotEmpty()) {
+            runCatching { GLES30.glFinish() }
+            val display = EGL14.eglGetCurrentDisplay()
+            if (display != EGL14.EGL_NO_DISPLAY) {
+                drainPendingSourceFrames(display)
+            }
+        }
         val completionAverageMs = if (diagnosticFenceCompletedFrames == 0L) 0.0 else
             diagnosticFenceCompletionTotalNs.toDouble() /
                 diagnosticFenceCompletedFrames / 1_000_000.0
