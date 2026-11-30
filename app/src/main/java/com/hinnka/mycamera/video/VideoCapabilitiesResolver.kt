@@ -495,15 +495,32 @@ object VideoCapabilitiesResolver {
         return null
     }
 
-    private fun canProduceOutputWithoutUpscaling(sourceSize: Size, outputSize: Size): Boolean {
-        if (sourceSize.width <= 0 || sourceSize.height <= 0 ||
-            outputSize.width <= 0 || outputSize.height <= 0
+    private fun canProduceOutputWithoutUpscaling(sourceSize: Size, outputSize: Size): Boolean =
+        canProduceOutputWithoutUpscaling(
+            sourceWidth = sourceSize.width,
+            sourceHeight = sourceSize.height,
+            outputWidth = outputSize.width,
+            outputHeight = outputSize.height,
+        )
+
+    /**
+     * Pure dimension-only variant so JVM unit tests can exercise crop eligibility
+     * without constructing android.util.Size framework objects.
+     */
+    private fun canProduceOutputWithoutUpscaling(
+        sourceWidth: Int,
+        sourceHeight: Int,
+        outputWidth: Int,
+        outputHeight: Int,
+    ): Boolean {
+        if (sourceWidth <= 0 || sourceHeight <= 0 ||
+            outputWidth <= 0 || outputHeight <= 0
         ) return false
 
-        val sourceShort = minOf(sourceSize.width, sourceSize.height).toFloat()
-        val sourceLong = maxOf(sourceSize.width, sourceSize.height).toFloat()
-        val outputShort = minOf(outputSize.width, outputSize.height)
-        val outputLong = maxOf(outputSize.width, outputSize.height)
+        val sourceShort = minOf(sourceWidth, sourceHeight).toFloat()
+        val sourceLong = maxOf(sourceWidth, sourceHeight).toFloat()
+        val outputShort = minOf(outputWidth, outputHeight)
+        val outputLong = maxOf(outputWidth, outputHeight)
         val targetAspect = outputShort.toFloat() / outputLong
         val sourceAspect = sourceShort / sourceLong
 
@@ -598,8 +615,10 @@ object VideoCapabilitiesResolver {
             supportsUhdOutputFromCameraInput(sourceWidth, sourceHeight)
         } else {
             canProduceOutputWithoutUpscaling(
-                Size(sourceWidth, sourceHeight),
-                Size(outputWidth, outputHeight),
+                sourceWidth = sourceWidth,
+                sourceHeight = sourceHeight,
+                outputWidth = outputWidth,
+                outputHeight = outputHeight,
             )
         }
     }
