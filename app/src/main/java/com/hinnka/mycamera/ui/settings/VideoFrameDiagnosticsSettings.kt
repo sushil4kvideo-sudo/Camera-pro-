@@ -129,12 +129,12 @@ internal fun VideoFrameDiagnosticsSettings() {
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = ::refreshLatestReport) {
+                TextButton(onClick = { refreshLatestReport() }) {
                     Text(stringResource(R.string.settings_video_diagnostics_refresh))
                 }
                 TextButton(
                     enabled = report != null,
-                    onClick = ::openLatestReport,
+                    onClick = { openLatestReport() },
                 ) {
                     Text(stringResource(R.string.settings_video_diagnostics_view))
                 }
