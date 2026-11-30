@@ -19,6 +19,9 @@ object VideoCapabilitiesResolver {
     private const val TAG = "VideoCapabilitiesResolver"
     private const val VIDEO_PREVIEW_SHORT_EDGE = 1080
     private const val VIDEO_PREVIEW_ASPECT_TOLERANCE = 0.01f
+    private const val TARGET_8_3_MP_INPUT_PIXELS = 8_300_000L
+    private const val MIN_8_3_MP_INPUT_PIXELS = 7_500_000L
+    private const val MAX_8_3_MP_INPUT_PIXELS = 9_000_000L
     private const val TARGET_12_MP_INPUT_PIXELS = 12_000_000L
     private const val MIN_12_MP_INPUT_PIXELS = 9_000_000L
     private const val MAX_12_MP_INPUT_PIXELS = 13_000_000L
@@ -55,10 +58,10 @@ object VideoCapabilitiesResolver {
         val activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         val openGateAspect = resolveOpenGatePortraitAspectRatio(activeArray, sensorOrientation)
         val targetPortraitAspect = requestedConfig.aspectRatio.getPortraitAspectRatio(openGateAspect)
-        // Keep a high-detail source for digital zoom/pan presets without paying the
-        // continuous bandwidth cost of a 4K input. Prefer a native ~12 MP stream,
-        // shared across output presets; fall back to the previous compatible 4K source.
-        val fixedCameraInputSize = findPreferred12MpInputSize(previewOutputSizes, activeArray)
+        // Normal video uses an approximately 8.3 MP SurfaceTexture source to reduce
+        // per-frame ISP/GPU bandwidth while retaining a native 4K-class input when
+        // the camera exposes one. This same source is shared across normal-video presets.
+        val fixedCameraInputSize = findPreferred8MpInputSize(previewOutputSizes, activeArray)
             ?: findBestOutputSize(
                 previewOutputSizes,
                 VideoResolutionPreset.UHD_2160P,
@@ -207,22 +210,21 @@ object VideoCapabilitiesResolver {
         )
         val cameraInputSize = fixedCameraInputSize ?: fallbackPreviewSize
         if (fixedCameraInputSize != null) {
-            val fixed4kTarget = VideoResolutionPreset.UHD_2160P.resolveOutputSize(targetPortraitAspect)
-            val inputIs4kCapable = maxOf(fixedCameraInputSize.width, fixedCameraInputSize.height) >=
-                VideoResolutionPreset.UHD_2160P.longEdge &&
-                minOf(fixedCameraInputSize.width, fixedCameraInputSize.height) + 16 >=
-                minOf(fixed4kTarget.width, fixed4kTarget.height)
+            val inputIs4kCapable = supportsUhdOutputFromCameraInput(
+                fixedCameraInputSize.width,
+                fixedCameraInputSize.height,
+            )
             val inputMegapixels = fixedCameraInputSize.width.toLong() *
                 fixedCameraInputSize.height.toLong() / 1_000_000f
             PLog.i(
                 TAG,
                 "Camera video input=${fixedCameraInputSize.width}x${fixedCameraInputSize.height} " +
                     "(${"%.2f".format(java.util.Locale.US, inputMegapixels)} MP), " +
-                    "near12MP=${isNear12MpInputSize(fixedCameraInputSize)}, " +
+                    "near8.3MP=${isNear8MpInputSize(fixedCameraInputSize.width, fixedCameraInputSize.height)}, " +
                     "4KCapable=$inputIs4kCapable; output resolution=${requestedConfig.resolution.displayName}",
             )
-            if (!isNear12MpInputSize(fixedCameraInputSize)) {
-                PLog.w(TAG, "Camera does not expose a suitable 12 MP-class SurfaceTexture source; using compatible fallback")
+            if (!isNear8MpInputSize(fixedCameraInputSize.width, fixedCameraInputSize.height)) {
+                PLog.w(TAG, "Camera does not expose a suitable 8.3 MP-class SurfaceTexture source; using compatible fallback")
             }
         }
         if (requestedConfig.aspectRatio == VideoAspectRatio.OPEN_GATE) {
@@ -242,7 +244,7 @@ object VideoCapabilitiesResolver {
         }
         // Keep the viewfinder on a bounded preview stream instead of attaching a second
         // high-resolution output to Camera2. The dedicated recorder SurfaceTexture above
-        // uses the preferred ~12 MP cameraInputSize for detailed digital zoom/pan while
+        // uses the preferred ~8.3 MP cameraInputSize for normal-video detail and zoom/pan while
         // the UI preview avoids duplicate high-resolution ISP/GPU traffic.
         val previewSize = fallbackPreviewSize
         PLog.i(
@@ -365,7 +367,7 @@ object VideoCapabilitiesResolver {
             )
     }
 
-    private fun findPreferred12MpInputSize(
+    private fun findPreferred8MpInputSize(
         outputSizes: List<Size>,
         activeArray: android.graphics.Rect?,
     ): Size? {
@@ -377,13 +379,13 @@ object VideoCapabilitiesResolver {
             .filter { size ->
                 if (size.width <= 0 || size.height <= 0) return@filter false
                 val pixels = size.width.toLong() * size.height.toLong()
-                pixels in MIN_12_MP_INPUT_PIXELS..MAX_12_MP_INPUT_PIXELS &&
-                    maxOf(size.width, size.height) >= VideoResolutionPreset.UHD_2160P.longEdge
+                pixels in MIN_8_3_MP_INPUT_PIXELS..MAX_8_3_MP_INPUT_PIXELS &&
+                    supportsUhdOutputFromCameraInput(size.width, size.height)
             }
             .minWithOrNull(
                 compareBy<Size> {
                     kotlin.math.abs(
-                        (it.width.toLong() * it.height.toLong()).toFloat() - TARGET_12_MP_INPUT_PIXELS.toFloat()
+                        (it.width.toLong() * it.height.toLong()).toFloat() - TARGET_8_3_MP_INPUT_PIXELS.toFloat()
                     )
                 }.thenBy { size ->
                     targetAspect?.let { aspect ->
@@ -393,11 +395,6 @@ object VideoCapabilitiesResolver {
             )
     }
 
-    private fun isNear12MpInputSize(size: Size): Boolean {
-        val pixels = size.width.toLong() * size.height.toLong()
-        return pixels in MIN_12_MP_INPUT_PIXELS..MAX_12_MP_INPUT_PIXELS &&
-            maxOf(size.width, size.height) >= VideoResolutionPreset.UHD_2160P.longEdge
-    }
 
     private fun findBestOutputSize(
         outputSizes: List<Size>,
@@ -523,6 +520,13 @@ object VideoCapabilitiesResolver {
                     capabilities.videoCapabilities.isSizeSupported(size.width, size.height)
             }.getOrDefault(false)
         }
+    }
+
+    internal fun isNear8MpInputSize(width: Int, height: Int): Boolean {
+        if (width <= 0 || height <= 0) return false
+        val pixels = width.toLong() * height.toLong()
+        return pixels in MIN_8_3_MP_INPUT_PIXELS..MAX_8_3_MP_INPUT_PIXELS &&
+            supportsUhdOutputFromCameraInput(width, height)
     }
 
     /**
