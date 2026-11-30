@@ -143,7 +143,6 @@ object VideoCapabilitiesResolver {
         }
 
         val availableResolutions = VideoResolutionPreset.entries
-            .filter { it != VideoResolutionPreset.QHD_1440P }
             .filter { preset ->
                 (preset != VideoResolutionPreset.THREE_K || supportsThreeKEncoder) &&
                     (preset != VideoResolutionPreset.QHD_1440P || supportsQhdEncoder) &&
@@ -167,7 +166,7 @@ object VideoCapabilitiesResolver {
                 ?.let { preset to it }
         }.toMap()
         // Every output preset receives the same source stream; only the encoder
-        // canvas changes when the user selects 720p / 1080p / 3K / 4K.
+        // canvas changes when the user selects 720p / 1080p / 2K / 3K / 4K.
         val cameraInputSizesByResolution = availableResolutions.mapNotNull { preset ->
             fixedCameraInputSize?.let { preset to it }
         }.toMap()
