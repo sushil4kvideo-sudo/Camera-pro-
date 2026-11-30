@@ -1,0 +1,34 @@
+package com.hinnka.mycamera.video
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VideoResolutionInputSupportTest {
+    @Test
+    fun acceptsNativeUhdCameraInput() {
+        assertTrue(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(4000, 3000))
+    }
+
+    @Test
+    fun acceptsEightMpFourThreeFallbackForUhdOutput() {
+        // 3264x2448 is a genuine ~8 MP 4:3 stream but its longest edge is below 3840.
+        assertTrue(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(3264, 2448))
+    }
+
+    @Test
+    fun rejectsCameraInputBelowEightMpWhenItCannotProvideNativeUhd() {
+        assertFalse(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(1920, 1080))
+    }
+
+    @Test
+    fun rejectsEightMpSourcesWithAnIncompatibleAspectRatio() {
+        assertFalse(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(3552, 2400))
+    }
+
+    @Test
+    fun rejectsInvalidCameraInputDimensions() {
+        assertFalse(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(0, 2448))
+        assertFalse(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(3264, 0))
+    }
+}
