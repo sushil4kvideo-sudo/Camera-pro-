@@ -1022,8 +1022,9 @@ class RealtimeVideoRenderer(
         try {
             val hardwareRendered = mgcEisHardwareBufferRenderer.render(frame)
             if (hardwareRendered != null) {
+                // HardwareBuffer renderer owns the source Image lease until its EGL sampling
+                // fence signals; closing it here would let Camera2 recycle the buffer too early.
                 diagnosticHardwareBufferFrames += 1L
-                frame.image.close()
                 return hardwareRendered
             }
             val yuvRendered = mgcEisYuvRenderer.render(frame)
@@ -1669,8 +1670,9 @@ class RealtimeVideoRenderer(
             "eisHardwareBufferFrames=" + diagnosticHardwareBufferFrames,
             "eisYuvFallbackFrames=" + diagnosticYuvFallbackFrames,
             "eisRenderFailures=" + diagnosticEisRenderFailures,
-            "eisImageRenderAverageMs=" + String.format(java.util.Locale.US, "%.3f", eisAverageMs),
-            "eisImageRenderMaxMs=" + String.format(java.util.Locale.US, "%.3f", diagnosticEisRenderMaxNs / 1_000_000.0),
+            "eisImageSubmitAverageMs=" + String.format(java.util.Locale.US, "%.3f", eisAverageMs),
+            "eisImageSubmitMaxMs=" + String.format(java.util.Locale.US, "%.3f", diagnosticEisRenderMaxNs / 1_000_000.0),
+            "sourceFence=" + mgcEisHardwareBufferRenderer.diagnosticsSnapshot(),
             "eglSwapFrames=" + diagnosticEglSwapFrames,
             "eglSwapAverageMs=" + String.format(java.util.Locale.US, "%.3f", swapAverageMs),
             "eglSwapMaxMs=" + String.format(java.util.Locale.US, "%.3f", diagnosticEglSwapMaxNs / 1_000_000.0),
