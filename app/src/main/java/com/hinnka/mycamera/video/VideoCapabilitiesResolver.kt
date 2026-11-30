@@ -152,6 +152,8 @@ object VideoCapabilitiesResolver {
                                     inputSize,
                                     preset.resolveOutputSize(targetPortraitAspect),
                                 )
+                            VideoResolutionPreset.UHD_2160P ->
+                                supportsUhdOutputFromCameraInput(inputSize.width, inputSize.height)
                             else -> maxOf(inputSize.width, inputSize.height) >= preset.longEdge
                         }
                     } == true
@@ -523,10 +525,23 @@ object VideoCapabilitiesResolver {
         }
     }
 
-    private fun isEightMpFourThreeSource(size: Size): Boolean {
-        if (size.width <= 0 || size.height <= 0) return false
-        val pixels = size.width.toLong() * size.height.toLong()
-        val aspect = getPortraitAspectRatio(size)
+    /**
+     * Keep the menu's UHD input gate aligned with findBestOutputSize(): 4K output may
+     * use a genuine 8 MP 4:3 source even when its longest sensor-stream edge is < 3840.
+     */
+    internal fun supportsUhdOutputFromCameraInput(width: Int, height: Int): Boolean {
+        if (width <= 0 || height <= 0) return false
+        return maxOf(width, height) >= VideoResolutionPreset.UHD_2160P.longEdge ||
+            isEightMpFourThreeDimensions(width, height)
+    }
+
+    private fun isEightMpFourThreeSource(size: Size): Boolean =
+        isEightMpFourThreeDimensions(size.width, size.height)
+
+    private fun isEightMpFourThreeDimensions(width: Int, height: Int): Boolean {
+        if (width <= 0 || height <= 0) return false
+        val pixels = width.toLong() * height.toLong()
+        val aspect = minOf(width, height).toFloat() / maxOf(width, height).toFloat()
         return pixels >= 7_500_000L &&
             pixels < 12_000_000L &&
             abs(aspect - (3f / 4f)) <= 0.04f
