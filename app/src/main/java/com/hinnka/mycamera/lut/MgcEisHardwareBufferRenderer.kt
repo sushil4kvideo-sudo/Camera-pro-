@@ -11,19 +11,44 @@ import com.hinnka.mycamera.processor.GlesHardwareBufferImage
 import com.hinnka.mycamera.stabilization.POSITION_LOCK_CROP_ZOOM
 import com.hinnka.mycamera.stabilization.STABILIZATION_ROW_COUNT
 import com.hinnka.mycamera.stabilization.StabilizationFrame
+import com.hinnka.mycamera.stabilization.StabilizationImage
+import java.util.ArrayDeque
 import com.hinnka.mycamera.utils.PLog
 
 /**
  * MGC's production image path: Camera2 HardwareBuffer -> EGLImage -> external texture -> mesh.
  *
- * This mirrors the original jxg renderer. The caller retains ownership of [StabilizationFrame]'s
- * Image and closes it after a successful draw; a null result leaves it available for the explicit
- * CPU YUV fallback on devices that cannot import the buffer into EGL.
+ * The source Image remains leased until an EGL fence confirms that the GPU has finished sampling
+ * its HardwareBuffer. Fence polling is non-blocking during normal operation; only a bounded
+ * in-flight queue applies back-pressure when the GPU falls behind. A null result leaves the image
+ * available for the explicit CPU YUV fallback.
  */
 internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     data class Frame(val timestampNs: Long, val textureId: Int, val width: Int, val height: Int)
 
     private val mesh = MgcEisMesh()
+
+    private data class PendingSourceRelease(
+        val fence: EGLSync,
+        val imageHandle: Long,
+        val image: StabilizationImage,
+        val submittedAtNs: Long,
+    )
+
+    private companion object {
+        // Keep the Camera2 ImageReader leases bounded while allowing CPU submission to overlap
+        // GPU sampling across several frames.
+        const val MAX_PENDING_SOURCE_FRAMES = 4
+    }
+
+    private val pendingSourceReleases = ArrayDeque<PendingSourceRelease>()
+    private var diagnosticFenceCompletedFrames = 0L
+    private var diagnosticFenceCompletionTotalNs = 0L
+    private var diagnosticFenceCompletionMaxNs = 0L
+    private var diagnosticFenceCapacityWaits = 0L
+    private var diagnosticFenceCapacityWaitTotalNs = 0L
+    private var diagnosticFenceCapacityWaitMaxNs = 0L
+    private var diagnosticPendingSourceFramesMax = 0
     // Preserve the active mode's crop even if an individual timestamp loses pose coverage.
     private fun droppedFrameHomographies(positionLock: Boolean): FloatArray =
         FloatArray(STABILIZATION_ROW_COUNT * 9).also { values ->
@@ -49,10 +74,16 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     private var loggedZeroCopy = false
 
     /**
-     * Attempts the zero-copy path without closing the source image. The image must remain open
-     * until this function returns because the EGLImage is created from its HardwareBuffer.
+     * Imports and warps one timestamp-matched HardwareBuffer. The EGLImage and Image lease are
+     * retained after the draw is queued; a later non-blocking fence poll releases them only after
+     * the GPU has completed source sampling.
      */
     fun render(frame: StabilizationFrame): Frame? {
+        reapCompletedSourceFrames()
+        if (pendingSourceReleases.size >= MAX_PENDING_SOURCE_FRAMES) {
+            waitForOldestSourceFrame()
+        }
+
         val width = frame.image.width
         val height = frame.image.height
         if (width <= 0 || height <= 0) return null
@@ -74,7 +105,9 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
             return null
         }
 
-        return try {
+        var ownershipTransferred = false
+        var drawSubmitted = false
+        try {
             if (!GlesHardwareBufferImage.bind(imageHandle, sourceTextureId)) {
                 PLog.w(tag, "MGC EGLImage bind failed ts=${frame.timestampNs}")
                 return null
@@ -92,66 +125,164 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
                 textureCoordinateLocation = textureCoordinateLocation,
                 rowHomographies = frame.transform?.rowHomographies ?: droppedFrameHomographies(frame.positionLock),
             )
-            // The camera owns this HardwareBuffer and may recycle it as soon as Image.close()
-            // returns.  A GL draw only enqueues sampling work, so a memory barrier alone cannot
-            // protect that lifetime.  MGC's jwn/jxg renderers insert and wait on an EGL fence at
-            // this exact hand-off before releasing their input EGLImage/HardwareBuffer.
-            awaitSourceSampling()
+            drawSubmitted = true
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES31.glMemoryBarrier(
                 GLES31.GL_FRAMEBUFFER_BARRIER_BIT or GLES31.GL_TEXTURE_FETCH_BARRIER_BIT,
             )
             GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+
+            val display = EGL14.eglGetCurrentDisplay()
+            val fence = if (display != EGL14.EGL_NO_DISPLAY) {
+                EGL15.eglCreateSync(
+                    display,
+                    EGL15.EGL_SYNC_FENCE,
+                    longArrayOf(EGL14.EGL_NONE.toLong()),
+                    0,
+                )
+            } else {
+                EGL15.EGL_NO_SYNC
+            }
+
+            if (fence == EGL15.EGL_NO_SYNC) {
+                // Rare driver fallback: finish sampling before releasing the camera-owned buffer.
+                GLES30.glFinish()
+                GlesHardwareBufferImage.destroy(imageHandle)
+                frame.image.close()
+                ownershipTransferred = true
+            } else {
+                GLES30.glFlush()
+                pendingSourceReleases.addLast(
+                    PendingSourceRelease(
+                        fence = fence,
+                        imageHandle = imageHandle,
+                        image = frame.image,
+                        submittedAtNs = System.nanoTime(),
+                    )
+                )
+                diagnosticPendingSourceFramesMax = maxOf(
+                    diagnosticPendingSourceFramesMax,
+                    pendingSourceReleases.size,
+                )
+                ownershipTransferred = true
+            }
+
             if (!loggedZeroCopy) {
                 loggedZeroCopy = true
-                PLog.i(tag, "MGC HardwareBuffer EGLImage renderer active")
+                PLog.i(tag, "MGC HardwareBuffer EGLImage renderer active (async fence handoff)")
             }
-            Frame(frame.timestampNs, outputTextureId, width, height)
+            return Frame(frame.timestampNs, outputTextureId, width, height)
         } catch (error: RuntimeException) {
             PLog.w(tag, "MGC EGLImage draw failed ts=${frame.timestampNs}: ${error.message}")
-            null
+            return null
         } finally {
-            GlesHardwareBufferImage.destroy(imageHandle)
+            if (!ownershipTransferred) {
+                // If any GL work was submitted before an error, complete it before the caller
+                // attempts the CPU YUV fallback using the same Camera2 Image.
+                if (drawSubmitted) runCatching { GLES30.glFinish() }
+                GlesHardwareBufferImage.destroy(imageHandle)
+            }
+        }
+    }
+
+    /** Poll completed source fences without stalling the normal render path. */
+    private fun reapCompletedSourceFrames() {
+        val display = EGL14.eglGetCurrentDisplay()
+        if (display == EGL14.EGL_NO_DISPLAY) return
+        while (pendingSourceReleases.isNotEmpty()) {
+            val pending = pendingSourceReleases.peekFirst()
+            val result = EGL15.eglClientWaitSync(display, pending.fence, 0, 0L)
+            if (result == EGL15.EGL_ALREADY_SIGNALED ||
+                result == EGL15.EGL_CONDITION_SATISFIED
+            ) {
+                releasePendingSourceFrame(display, pending)
+                continue
+            }
+            if (result == EGL15.EGL_TIMEOUT_EXPIRED) return
+
+            PLog.w(tag, "MGC source fence poll failed result=$result; forcing GL completion")
+            runCatching { GLES30.glFinish() }
+            drainPendingSourceFrames(display)
+            return
         }
     }
 
     /**
-     * Completes the submitted external-texture sampling before its Camera2 buffer is returned to
-     * ImageReader.  The normal path is the same EGL fence hand-off used by MGC.  If this context
-     * cannot create a fence, glFinish is the only safe fallback: returning the buffer early would
-     * let a later camera frame overwrite pixels while this draw still reads them.
+     * Apply back-pressure only when the bounded lease queue is full. This is the exceptional
+     * slow-GPU path; normal frames are submitted without waiting for source sampling to finish.
      */
-    private fun awaitSourceSampling() {
+    private fun waitForOldestSourceFrame() {
         val display = EGL14.eglGetCurrentDisplay()
-        if (display == EGL14.EGL_NO_DISPLAY) {
-            GLES30.glFinish()
-            return
-        }
-        val fence: EGLSync = EGL15.eglCreateSync(
+        if (display == EGL14.EGL_NO_DISPLAY || pendingSourceReleases.isEmpty()) return
+        val pending = pendingSourceReleases.peekFirst()
+        val waitStartNs = System.nanoTime()
+        val result = EGL15.eglClientWaitSync(
             display,
-            EGL15.EGL_SYNC_FENCE,
-            longArrayOf(EGL14.EGL_NONE.toLong()),
-            0,
+            pending.fence,
+            EGL15.EGL_SYNC_FLUSH_COMMANDS_BIT,
+            EGL15.EGL_FOREVER,
         )
-        if (fence == EGL15.EGL_NO_SYNC) {
-            GLES30.glFinish()
-            return
+        val waitNs = (System.nanoTime() - waitStartNs).coerceAtLeast(0L)
+        diagnosticFenceCapacityWaits += 1L
+        diagnosticFenceCapacityWaitTotalNs += waitNs
+        diagnosticFenceCapacityWaitMaxNs = maxOf(diagnosticFenceCapacityWaitMaxNs, waitNs)
+        if (result == EGL15.EGL_ALREADY_SIGNALED ||
+            result == EGL15.EGL_CONDITION_SATISFIED
+        ) {
+            releasePendingSourceFrame(display, pending)
+            reapCompletedSourceFrames()
+        } else {
+            PLog.w(tag, "MGC source fence wait failed result=$result; forcing GL completion")
+            runCatching { GLES30.glFinish() }
+            drainPendingSourceFrames(display)
         }
-        try {
-            val waitResult = EGL15.eglClientWaitSync(
-                display,
-                fence,
-                EGL15.EGL_SYNC_FLUSH_COMMANDS_BIT,
-                EGL15.EGL_FOREVER,
-            )
-            if (waitResult != EGL15.EGL_CONDITION_SATISFIED) {
-                PLog.w(tag, "MGC EGL fence wait failed result=$waitResult; forcing GL completion")
-                GLES30.glFinish()
-            }
-        } finally {
-            EGL15.eglDestroySync(display, fence)
+    }
+
+    private fun releasePendingSourceFrame(
+        display: android.opengl.EGLDisplay,
+        pending: PendingSourceRelease,
+    ) {
+        if (pendingSourceReleases.peekFirst() === pending) {
+            pendingSourceReleases.removeFirst()
+        } else {
+            pendingSourceReleases.remove(pending)
         }
+        runCatching { EGL15.eglDestroySync(display, pending.fence) }
+        runCatching { GlesHardwareBufferImage.destroy(pending.imageHandle) }
+        pending.image.close()
+        val completionNs = (System.nanoTime() - pending.submittedAtNs).coerceAtLeast(0L)
+        diagnosticFenceCompletedFrames += 1L
+        diagnosticFenceCompletionTotalNs += completionNs
+        diagnosticFenceCompletionMaxNs = maxOf(diagnosticFenceCompletionMaxNs, completionNs)
+    }
+
+    private fun drainPendingSourceFrames(display: android.opengl.EGLDisplay) {
+        while (pendingSourceReleases.isNotEmpty()) {
+            val pending = pendingSourceReleases.removeFirst()
+            runCatching { EGL15.eglDestroySync(display, pending.fence) }
+            runCatching { GlesHardwareBufferImage.destroy(pending.imageHandle) }
+            pending.image.close()
+        }
+    }
+
+    fun diagnosticsSnapshot(): String {
+        val completionAverageMs = if (diagnosticFenceCompletedFrames == 0L) 0.0 else
+            diagnosticFenceCompletionTotalNs.toDouble() /
+                diagnosticFenceCompletedFrames / 1_000_000.0
+        val waitAverageMs = if (diagnosticFenceCapacityWaits == 0L) 0.0 else
+            diagnosticFenceCapacityWaitTotalNs.toDouble() /
+                diagnosticFenceCapacityWaits / 1_000_000.0
+        return listOf(
+            "sourceFenceCompletedFrames=$diagnosticFenceCompletedFrames",
+            "sourceFenceCompletionAverageMs=${String.format(java.util.Locale.US, "%.3f", completionAverageMs)}",
+            "sourceFenceCompletionMaxMs=${String.format(java.util.Locale.US, "%.3f", diagnosticFenceCompletionMaxNs / 1_000_000.0)}",
+            "sourceFenceCapacityWaits=$diagnosticFenceCapacityWaits",
+            "sourceFenceCapacityWaitAverageMs=${String.format(java.util.Locale.US, "%.3f", waitAverageMs)}",
+            "sourceFenceCapacityWaitMaxMs=${String.format(java.util.Locale.US, "%.3f", diagnosticFenceCapacityWaitMaxNs / 1_000_000.0)}",
+            "pendingSourceFramesMax=$diagnosticPendingSourceFramesMax",
+            "pendingSourceFramesAtStop=${pendingSourceReleases.size}",
+        ).joinToString(",")
     }
 
     fun resetAfterContextLoss() {
@@ -168,6 +299,19 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     }
 
     fun release() {
+        if (pendingSourceReleases.isNotEmpty()) {
+            runCatching { GLES30.glFinish() }
+            val display = EGL14.eglGetCurrentDisplay()
+            if (display != EGL14.EGL_NO_DISPLAY) {
+                drainPendingSourceFrames(display)
+            } else {
+                while (pendingSourceReleases.isNotEmpty()) {
+                    val pending = pendingSourceReleases.removeFirst()
+                    runCatching { GlesHardwareBufferImage.destroy(pending.imageHandle) }
+                    pending.image.close()
+                }
+            }
+        }
         val textures = intArrayOf(sourceTextureId, outputTextureId)
             .filter { it != 0 }
             .toIntArray()
