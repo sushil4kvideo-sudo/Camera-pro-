@@ -1452,14 +1452,19 @@
     <string name="special_video_virtual_telephoto_stop_recording_to_change">Stop recording before changing the 4x virtual lens.</string>
 
     <string name="done">Done</string>
-    <string name="settings_video_diagnostics_title">Advanced EIS+ Diagnostics</string>
-    <string name="settings_video_diagnostics_description">Measure frame timing and locate 4K 30 fps EIS+ drops. This adds low-overhead counters only while recording.</string>
-    <string name="settings_video_diagnostics_toggle_title">Collect EIS+ frame diagnostics</string>
-    <string name="settings_video_diagnostics_toggle_description">Runs automatically only for EIS+ recordings at 4K and 30 fps. Turn off to disable diagnostic instrumentation.</string>
-    <string name="settings_video_diagnostics_report_title">Latest diagnostic report</string>
+    <string name="settings_video_diagnostics_title">Video Pipeline Diagnostics</string>
+    <string name="settings_video_diagnostics_description">Collect low-overhead timing data to identify where video frames are being delayed or dropped.</string>
+    <string name="settings_video_diagnostics_toggle_title">Collect video pipeline diagnostics</string>
+    <string name="settings_video_diagnostics_toggle_description">Collects data for normal video, EIS+, and Position Lock recordings at 24 FPS or higher. Turn off to disable diagnostic instrumentation.</string>
+    <string name="settings_video_diagnostics_report_title">Latest report</string>
     <string name="settings_video_diagnostics_report_time">Created %1$s</string>
-    <string name="settings_video_diagnostics_no_report">No report yet. Record an EIS+ video at 4K / 30 fps and stop recording.</string>
-    <string name="settings_video_diagnostics_share">Share report</string>
-    <string name="settings_video_diagnostics_share_chooser">Share EIS+ diagnostics</string>
+    <string name="settings_video_diagnostics_no_report">No report yet. Record any video at 24 FPS or higher, stop recording, then tap Refresh.</string>
+    <string name="settings_video_diagnostics_share">Share</string>
+    <string name="settings_video_diagnostics_share_chooser">Share video diagnostics</string>
     <string name="settings_video_diagnostics_share_error">Could not share the diagnostics report.</string>
+    <string name="settings_video_diagnostics_refresh">Refresh</string>
+    <string name="settings_video_diagnostics_view">View</string>
+    <string name="settings_video_diagnostics_dialog_title">Latest Video Diagnostics</string>
+    <string name="settings_video_diagnostics_dismiss">Done</string>
+    <string name="settings_video_diagnostics_read_error">Could not read the diagnostics report.</string>
 </resources>

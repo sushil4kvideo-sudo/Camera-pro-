@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Low-overhead EIS+ 4K/30 frame telemetry.
+ * Low-overhead video pipeline telemetry for normal recording and EIS+.
  *
  * Hot-path methods only update atomics. Disk I/O and report formatting happen once, after
  * the video encoder and muxer have drained. This avoids making diagnostics a source of jank.
@@ -25,7 +25,10 @@ import java.util.concurrent.atomic.AtomicLong
 internal class VideoFrameDiagnostics(
     private val context: Context,
     private val requestedSize: Size,
+    private val cameraInputSize: Size,
     private val requestedFps: Int,
+    private val recordingPath: String,
+    private val enhancedStabilizationEnabled: Boolean,
     private val requestedBitrateMbps: Int,
     private val requestedMime: String,
     private val lookaheadFrames: Int,
@@ -38,7 +41,7 @@ internal class VideoFrameDiagnostics(
         private const val PREFERENCES_NAME = "video_frame_diagnostics"
         private const val PREFERENCE_ENABLED = "enabled"
 
-        /** Enabled by default to preserve automatic EIS+ 4K/30 telemetry. */
+        /** Enabled by default to retain low-overhead video pipeline telemetry. */
         fun isEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
                 .getBoolean(PREFERENCE_ENABLED, true)
@@ -54,7 +57,10 @@ internal class VideoFrameDiagnostics(
             val root = context.getExternalFilesDir(null) ?: context.filesDir
             return File(root, "video-diagnostics")
                 .listFiles { file ->
-                    file.isFile && file.name.startsWith("eis-plus-4k30-") && file.extension == "txt"
+                    file.isFile && (
+                        file.name.startsWith("video-pipeline-") ||
+                            file.name.startsWith("eis-plus-4k30-")
+                        ) && file.extension == "txt"
                 }
                 ?.maxByOrNull(File::lastModified)
         }
@@ -147,7 +153,7 @@ internal class VideoFrameDiagnostics(
         updateMax(renderMaxNs, safe)
         if (safe > expectedIntervalNs) {
             slowRenderFrames.incrementAndGet()
-            appendAnomaly("render_over_30fps_budget_ms=" + String.format(Locale.US, "%.3f", safe / 1_000_000.0))
+            appendAnomaly("render_over_frame_budget_ms=" + String.format(Locale.US, "%.3f", safe / 1_000_000.0))
         }
         if (success) renderSuccesses.incrementAndGet() else renderNoFrame.incrementAndGet()
     }
@@ -222,7 +228,7 @@ internal class VideoFrameDiagnostics(
         }
         if (cameraCaptureMissing > 0L) {
             diagnosis += "Camera2 CaptureResult SENSOR_TIMESTAMP cadence has about " + cameraCaptureMissing +
-                " missing 30-fps intervals. This points upstream (sensor/HAL cadence, exposure limits or thermal throttling)."
+                " missing requested-FPS intervals. This points upstream (sensor/HAL cadence, exposure limits or thermal throttling)."
         }
         if (imageReaderMissing > cameraCaptureMissing) {
             diagnosis += "EIS ImageReader timestamps have about " + imageReaderMissing +
@@ -270,7 +276,7 @@ internal class VideoFrameDiagnostics(
         if (renderWakeEstimatedMissing.get() > 0L) {
             diagnosis += "Render-loop callback cadence contains about " +
                 renderWakeEstimatedMissing.get() +
-                " missing 30-fps intervals. This is a scheduling signal, not proof of Camera2 sensor drops."
+                " missing requested-FPS intervals. This is a scheduling signal, not proof of Camera2 sensor drops."
         }
         if (averageRenderMs > budgetMs * 0.75 || maximumRenderMs > budgetMs * 1.5) {
             diagnosis += "Render path consumed too much of the " +
@@ -299,7 +305,7 @@ internal class VideoFrameDiagnostics(
         }
 
         val report = buildString {
-            appendLine("PHOTON CAMERA — EIS+ VIDEO FRAME DIAGNOSTICS")
+            appendLine("PHOTON CAMERA — VIDEO PIPELINE FRAME DIAGNOSTICS")
             appendLine("schemaVersion=1")
             appendLine("recordingStarted=" + SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date(startedAtMs)))
             appendLine("elapsedWallSeconds=" + String.format(Locale.US, "%.3f", elapsedNs / 1_000_000_000.0))
@@ -329,6 +335,8 @@ internal class VideoFrameDiagnostics(
             appendLine()
             appendLine("[RECORDING]")
             appendLine("requestedSize=" + requestedSize.width + "x" + requestedSize.height)
+            appendLine("cameraInputSize=" + cameraInputSize.width + "x" + cameraInputSize.height)
+            appendLine("recordingPath=" + recordingPath)
             appendLine("actualEncoderSize=" + encoderSize.width + "x" + encoderSize.height)
             appendLine("requestedFps=" + requestedFps)
             appendLine("expectedFrameIntervalMs=" + String.format(Locale.US, "%.3f", budgetMs))
@@ -340,7 +348,7 @@ internal class VideoFrameDiagnostics(
             appendLine("hardwareAccelerated=" + encoderHardware)
             appendLine("codecProfile=" + encoderProfile)
             appendLine("colorPipeline=" + encoderColorPipeline)
-            appendLine("eisPlus=true")
+            appendLine("eisPlus=" + enhancedStabilizationEnabled)
             appendLine("lookaheadFrames=" + lookaheadFrames)
             appendLine("stabilizationStrength=" + stabilizationStrength)
             appendLine()
@@ -355,7 +363,7 @@ internal class VideoFrameDiagnostics(
             appendLine("renderNoFrame=" + renderNoFrame.get())
             appendLine("renderAverageMs=" + String.format(Locale.US, "%.3f", averageRenderMs))
             appendLine("renderMaxMs=" + String.format(Locale.US, "%.3f", maximumRenderMs))
-            appendLine("renderFramesOver33ms=" + slowRenderFrames.get())
+            appendLine("renderFramesOverFrameBudget=" + slowRenderFrames.get())
             appendLine()
             appendLine("[MEDIACODEC_OUTPUT]")
             appendLine("encodedFrames=" + encoded)
@@ -370,7 +378,7 @@ internal class VideoFrameDiagnostics(
             appendLine("writeAverageMs=" + String.format(Locale.US, "%.3f", averageMuxerMs))
             appendLine("writeMaxMs=" + String.format(Locale.US, "%.3f", maximumMuxerMs))
             appendLine()
-            appendLine("[EIS_PLUS_FEEDER]")
+            appendLine("[STABILIZATION_FEEDER]")
             appendLine(eisSnapshot.ifBlank { "unavailable" })
             appendLine()
             appendLine("[REALTIME_RENDERER]")
@@ -391,9 +399,9 @@ internal class VideoFrameDiagnostics(
         return runCatching {
             val root = context.getExternalFilesDir(null) ?: context.filesDir
             val directory = File(root, "video-diagnostics").apply { mkdirs() }
-            val file = File(directory, "eis-plus-4k30-" + startedAtMs + ".txt")
+            val file = File(directory, "video-pipeline-" + startedAtMs + ".txt")
             file.writeText(report, Charsets.UTF_8)
-            PLog.i(TAG, "Saved EIS+ frame diagnostics: " + file.absolutePath + "\n" + report)
+            PLog.i(TAG, "Saved video pipeline frame diagnostics: " + file.absolutePath + "\n" + report)
             file
         }.onFailure {
             PLog.e(TAG, "Could not save EIS+ frame diagnostics report", it)

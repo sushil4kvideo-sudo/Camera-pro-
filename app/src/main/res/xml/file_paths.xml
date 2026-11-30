@@ -7,4 +7,5 @@
     <cache-path name="spatial_video_cache" path="spatial_video_cache/" />
     <external-files-path name="downloaded_updates" path="Download/updates/" />
     <external-files-path name="video_diagnostics" path="video-diagnostics/" />
+    <files-path name="internal_video_diagnostics" path="video-diagnostics/" />
 </paths>

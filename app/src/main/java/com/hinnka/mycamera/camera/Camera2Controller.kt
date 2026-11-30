@@ -1820,11 +1820,17 @@ class Camera2Controller(private val context: Context) {
             0f
         }
         val fpsRange = result.readMetadataOrNull(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE)
+        val sensorFrameDurationNs = result.readMetadataOrNull(CaptureResult.SENSOR_FRAME_DURATION) ?: 0L
+        val exposureTimeNs = result.readMetadataOrNull(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+        val sensorIso = result.readMetadataOrNull(CaptureResult.SENSOR_SENSITIVITY) ?: 0
         PLog.i(
             TAG,
             "Video capture stats: requested=${_state.value.videoConfig.fps.fps}, " +
                 "aeRange=$fpsRange, callbackFps=${"%.1f".format(callbackFps)}, " +
-                "sensorFps=${"%.1f".format(sensorFps)}, preview=${_state.value.currentPreviewSize.width}x${_state.value.currentPreviewSize.height}"
+                "sensorFps=${"%.1f".format(sensorFps)}, " +
+                "frameDurationMs=${"%.2f".format(sensorFrameDurationNs / 1_000_000.0)}, " +
+                "exposureMs=${"%.2f".format(exposureTimeNs / 1_000_000.0)}, " +
+                "iso=$sensorIso, preview=${_state.value.currentPreviewSize.width}x${_state.value.currentPreviewSize.height}"
         )
 
         videoCaptureStatsWindowStartMs = nowMs
@@ -6353,12 +6359,9 @@ class Camera2Controller(private val context: Context) {
             return
         }
 
-        // Camera2 only accepts FPS ranges advertised by this camera. A fabricated
-        // [targetFps, targetFps] range can make the repeating request fail entirely.
-        // Prefer an exact fixed range. If unavailable, prefer a containing range
-        // whose upper bound is the selected FPS, then the highest lower bound. This
-        // avoids permitting a slower cadence or a higher cadence when a tighter
-        // advertised range exists for this sensor.
+        // Camera2 only accepts advertised AE FPS ranges. Never choose a nearest range
+        // that excludes the selected FPS: doing so silently records at a different cadence.
+        // Prefer a fixed exact range, then the narrowest advertised range containing target.
         val exactRange = availableRanges.firstOrNull {
             it.lower == targetFps && it.upper == targetFps
         }
@@ -6370,13 +6373,15 @@ class Camera2Controller(private val context: Context) {
                     .thenByDescending { it.lower }
             )
             .firstOrNull()
-        val resolvedRange = exactRange ?: containingRange ?: availableRanges.minByOrNull { range ->
-            when {
-                targetFps < range.lower -> range.lower - targetFps
-                targetFps > range.upper -> targetFps - range.upper
-                else -> 0
-            }
-        } ?: return
+        val resolvedRange = exactRange ?: containingRange
+        if (resolvedRange == null) {
+            PLog.w(
+                TAG,
+                "No advertised AE FPS range contains target=$targetFps; " +
+                    "available=${availableRanges.joinToString()}. Keeping HAL default.",
+            )
+            return
+        }
 
         if (resolvedRange.lower != targetFps || resolvedRange.upper != targetFps) {
             PLog.i(
