@@ -180,7 +180,13 @@ object VideoCapabilitiesResolver {
                     requestedConfig.aspectRatio,
                     openGateAspect,
                 )?.takeIf { source ->
-                    canProduceOutputWithoutUpscaling(source, presetOutputSize)
+                    supportsEnhancedStabilizationInputForResolution(
+                        sourceWidth = source.width,
+                        sourceHeight = source.height,
+                        preset = preset,
+                        outputWidth = presetOutputSize.width,
+                        outputHeight = presetOutputSize.height,
+                    )
                 }
             inputSize?.let { preset to it }
         }.toMap()
@@ -571,6 +577,32 @@ object VideoCapabilitiesResolver {
         if (width <= 0 || height <= 0) return false
         return maxOf(width, height) >= VideoResolutionPreset.UHD_2160P.longEdge ||
             isEightMpFourThreeDimensions(width, height)
+    }
+
+    /**
+     * Keep enhanced-stabilization YUV eligibility consistent with the normal video
+     * input gate. UHD is an encoder output: a genuine ~8 MP 4:3 sensor source is an
+     * accepted fallback even though a 16:9 center crop needs modest upscaling.
+     * Lower presets retain the strict no-upscaling check to protect detail.
+     */
+    internal fun supportsEnhancedStabilizationInputForResolution(
+        sourceWidth: Int,
+        sourceHeight: Int,
+        preset: VideoResolutionPreset,
+        outputWidth: Int,
+        outputHeight: Int,
+    ): Boolean {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || outputWidth <= 0 || outputHeight <= 0) {
+            return false
+        }
+        return if (preset == VideoResolutionPreset.UHD_2160P) {
+            supportsUhdOutputFromCameraInput(sourceWidth, sourceHeight)
+        } else {
+            canProduceOutputWithoutUpscaling(
+                Size(sourceWidth, sourceHeight),
+                Size(outputWidth, outputHeight),
+            )
+        }
     }
 
     private fun isEightMpFourThreeSource(size: Size): Boolean =

@@ -42,6 +42,54 @@ class VideoResolutionInputSupportTest {
     }
 
     @Test
+    fun acceptsEightMpFourThreeYuvSourceForUhdEnhancedStabilization() {
+        assertTrue(
+            VideoCapabilitiesResolver.supportsEnhancedStabilizationInputForResolution(
+                sourceWidth = 3264,
+                sourceHeight = 2448,
+                preset = VideoResolutionPreset.UHD_2160P,
+                outputWidth = 3840,
+                outputHeight = 2160,
+            )
+        )
+    }
+
+    @Test
+    fun rejectsSixMpYuvSourceForUhdEnhancedStabilization() {
+        assertFalse(
+            VideoCapabilitiesResolver.supportsEnhancedStabilizationInputForResolution(
+                sourceWidth = 3264,
+                sourceHeight = 1836,
+                preset = VideoResolutionPreset.UHD_2160P,
+                outputWidth = 3840,
+                outputHeight = 2160,
+            )
+        )
+    }
+
+    @Test
+    fun keepsThreeKEnhancedStabilizationSourceNative() {
+        assertTrue(
+            VideoCapabilitiesResolver.supportsEnhancedStabilizationInputForResolution(
+                sourceWidth = 3264,
+                sourceHeight = 1836,
+                preset = VideoResolutionPreset.THREE_K,
+                outputWidth = 3072,
+                outputHeight = 1728,
+            )
+        )
+        assertFalse(
+            VideoCapabilitiesResolver.supportsEnhancedStabilizationInputForResolution(
+                sourceWidth = 1920,
+                sourceHeight = 1080,
+                preset = VideoResolutionPreset.THREE_K,
+                outputWidth = 3072,
+                outputHeight = 1728,
+            )
+        )
+    }
+
+    @Test
     fun rejectsEightMpSourcesWithAnIncompatibleAspectRatio() {
         assertFalse(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(3552, 2400))
     }
