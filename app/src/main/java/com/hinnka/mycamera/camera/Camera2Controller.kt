@@ -1820,11 +1820,17 @@ class Camera2Controller(private val context: Context) {
             0f
         }
         val fpsRange = result.readMetadataOrNull(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE)
+        val sensorFrameDurationNs = result.readMetadataOrNull(CaptureResult.SENSOR_FRAME_DURATION) ?: 0L
+        val exposureTimeNs = result.readMetadataOrNull(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+        val sensorIso = result.readMetadataOrNull(CaptureResult.SENSOR_SENSITIVITY) ?: 0
         PLog.i(
             TAG,
             "Video capture stats: requested=${_state.value.videoConfig.fps.fps}, " +
                 "aeRange=$fpsRange, callbackFps=${"%.1f".format(callbackFps)}, " +
-                "sensorFps=${"%.1f".format(sensorFps)}, preview=${_state.value.currentPreviewSize.width}x${_state.value.currentPreviewSize.height}"
+                "sensorFps=${"%.1f".format(sensorFps)}, " +
+                "frameDurationMs=${"%.2f".format(sensorFrameDurationNs / 1_000_000.0)}, " +
+                "exposureMs=${"%.2f".format(exposureTimeNs / 1_000_000.0)}, " +
+                "iso=$sensorIso, preview=${_state.value.currentPreviewSize.width}x${_state.value.currentPreviewSize.height}"
         )
 
         videoCaptureStatsWindowStartMs = nowMs
