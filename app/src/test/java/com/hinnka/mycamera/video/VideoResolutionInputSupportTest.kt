@@ -1,10 +1,18 @@
 package com.hinnka.mycamera.video
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoResolutionInputSupportTest {
+    @Test
+    fun defines2kQhdOutputAs1440By2560Portrait() {
+        assertEquals("2K", VideoResolutionPreset.QHD_1440P.displayName)
+        assertEquals(1440, VideoResolutionPreset.QHD_1440P.shortEdge)
+        assertEquals(2560, VideoResolutionPreset.QHD_1440P.longEdge)
+    }
+
     @Test
     fun acceptsNativeUhdCameraInput() {
         assertTrue(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(4000, 3000))
