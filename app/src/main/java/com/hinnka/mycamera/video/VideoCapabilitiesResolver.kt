@@ -430,8 +430,8 @@ object VideoCapabilitiesResolver {
                 canProduceOutputWithoutUpscaling(source, targetSize)
         }
         return candidates.minWithOrNull(
-            compareBy<Size> { abs(getPortraitAspectRatio(it) - targetAspect) }
-                .thenBy { it.width.toLong() * it.height.toLong() }
+            compareBy<Size> { it.width.toLong() * it.height.toLong() }
+                .thenBy { abs(getPortraitAspectRatio(it) - targetAspect) }
                 .thenByDescending { minOf(it.width, it.height) }
         )
     }
