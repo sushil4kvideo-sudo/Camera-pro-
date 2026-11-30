@@ -83,7 +83,7 @@ data class StabilizationFrame(
 
 /**
  * Reference-counted view of one Camera2 YUV image shared by preview and recording consumers.
- * The underlying [Image] stays open until every consumer has finished its synchronous GL upload.
+ * The underlying [Image] stays open until every consumer has finished sampling it; HardwareBuffer consumers release it after their EGL fence signals.
  */
 class StabilizationImage internal constructor(
     val timestampNs: Long,
