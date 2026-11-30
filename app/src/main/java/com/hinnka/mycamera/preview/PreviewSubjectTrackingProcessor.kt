@@ -94,6 +94,9 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     @Volatile
     var onTargetChanged: ((Target?) -> Unit)? = null
 
+    @Volatile
+    var onDetectionsChanged: ((List<Target>) -> Unit)? = null
+
     private var detector: ObjectDetector? = null
     private var pendingImage: MPImage? = null
     private var pendingBitmap: Bitmap? = null
@@ -229,6 +232,7 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             patchTracker.reset()
         }
         dispatchTarget(null)
+        dispatchDetections(emptyList())
     }
 
     private fun updateVisualTracking(bitmap: Bitmap, frameGeneration: Int) {
@@ -352,6 +356,8 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     private fun handleResult(result: ObjectDetectorResult, input: MPImage) {
         val inputWidth = input.width
         val inputHeight = input.height
+        val candidates = readCandidates(result, inputWidth, inputHeight)
+        val detections = candidates.map { it.toTarget() }
         val nextTarget: Target?
         val resultGeneration: Int
 
@@ -361,12 +367,13 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             nextTarget = if (released.get() || resultGeneration != generation.get()) {
                 null
             } else {
-                selectTargetLocked(readCandidates(result, inputWidth, inputHeight))
+                selectTargetLocked(candidates)
             }
         }
         frameInFlight.set(false)
 
         if (!released.get() && resultGeneration == generation.get()) {
+            dispatchDetections(detections)
             dispatchTarget(nextTarget)
         }
     }
@@ -394,9 +401,9 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
                 top = top,
                 right = right,
                 bottom = bottom,
-                // Category names are deliberately not part of target identity. The same
-            // physical object must remain tracked even when the detector changes labels.
-            label = "Subject",
+                // Labels are exposed to the viewfinder, but target association remains
+                // geometry/motion-based so a changing class does not break the visual lock.
+                label = category.categoryName().takeIf { it.isNotBlank() } ?: "Object",
                 confidence = confidence.coerceIn(0f, 1f),
             )
         }
@@ -530,10 +537,18 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         }
     }
 
+    private fun dispatchDetections(detections: List<Target>) {
+        val snapshot = detections.toList()
+        mainHandler.post {
+            if (!released.get()) onDetectionsChanged?.invoke(snapshot)
+        }
+    }
+
     override fun close() {
         if (!released.compareAndSet(false, true)) return
         generation.incrementAndGet()
         onTargetChanged = null
+        onDetectionsChanged = null
         try {
             executor.execute {
                 cleanupPendingInput()
