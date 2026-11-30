@@ -415,16 +415,26 @@ class VideoRecorder(
         statsRenderedFrames = 0
         statsRenderTimeTotalMs = 0L
         statsRenderTimeMaxMs = 0L
+        // Collect the same low-overhead counters for every recording path/resolution.
+        // Normal OES recording previously had no saved report, making it impossible to
+        // separate Camera2 cadence from GL rendering, encoder output and muxer pressure.
         frameDiagnostics = if (
             VideoFrameDiagnostics.isEnabled(context) &&
-            requestedEnhancedStabilization &&
-            requestedFps == 30 &&
-            maxOf(requestedOutputSize.width, requestedOutputSize.height) >= 3840
+            requestedFps >= 24
         ) {
             VideoFrameDiagnostics(
                 context = context,
                 requestedSize = requestedOutputSize,
+                cameraInputSize = requestedCameraInputSize,
                 requestedFps = requestedFps,
+                recordingPath = when {
+                    requestedEnhancedStabilization && requestedPositionLockStabilization ->
+                        "POSITION_LOCK"
+                    requestedEnhancedStabilization -> "EIS_PLUS"
+                    requestedPositionLockStabilization -> "POSITION_LOCK"
+                    else -> "NORMAL_OES"
+                },
+                enhancedStabilizationEnabled = requestedEnhancedStabilization,
                 requestedBitrateMbps = requestedBitrateMbps,
                 requestedMime = requestedCodecMime,
                 lookaheadFrames = requestedEnhancedStabilizationLookahead,
