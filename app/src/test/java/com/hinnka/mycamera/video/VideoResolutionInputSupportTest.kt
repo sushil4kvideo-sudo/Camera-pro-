@@ -11,6 +11,26 @@ class VideoResolutionInputSupportTest {
     }
 
     @Test
+    fun identifiesNative8Point3Mp16By9Input() {
+        assertTrue(VideoCapabilitiesResolver.isNear8MpInputSize(3840, 2160))
+    }
+
+    @Test
+    fun identifiesEightMpFourThreeInputAs8Point3MpClassFallback() {
+        assertTrue(VideoCapabilitiesResolver.isNear8MpInputSize(3264, 2448))
+    }
+
+    @Test
+    fun doesNotClassifyTwelveMpInputAs8Point3Mp() {
+        assertFalse(VideoCapabilitiesResolver.isNear8MpInputSize(4000, 3000))
+    }
+
+    @Test
+    fun doesNotClassifyFullHdInputAs8Point3Mp() {
+        assertFalse(VideoCapabilitiesResolver.isNear8MpInputSize(1920, 1080))
+    }
+
+    @Test
     fun acceptsEightMpFourThreeFallbackForUhdOutput() {
         // 3264x2448 is a genuine ~8 MP 4:3 stream but its longest edge is below 3840.
         assertTrue(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(3264, 2448))
