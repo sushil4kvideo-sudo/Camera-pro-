@@ -58,9 +58,9 @@ object VideoCapabilitiesResolver {
         val activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         val openGateAspect = resolveOpenGatePortraitAspectRatio(activeArray, sensorOrientation)
         val targetPortraitAspect = requestedConfig.aspectRatio.getPortraitAspectRatio(openGateAspect)
-        // Normal video uses an approximately 8.3 MP SurfaceTexture source to reduce
-        // per-frame ISP/GPU bandwidth while retaining a native 4K-class input when
-        // the camera exposes one. This same source is shared across normal-video presets.
+        // UHD retains a native 4K-class / ~8.3 MP source. Lower output presets resolve
+        // their own smallest native SurfaceTexture input below, avoiding needless 8 MP
+        // ISP + GPU work for 1080p / QHD / 3K recordings.
         val fixedCameraInputSize = findPreferred8MpInputSize(previewOutputSizes, activeArray)
             ?: findBestOutputSize(
                 previewOutputSizes,
@@ -165,10 +165,20 @@ object VideoCapabilitiesResolver {
             findBestOutputSize(recordingOutputSizes, preset, requestedConfig.aspectRatio, openGateAspect)
                 ?.let { preset to it }
         }.toMap()
-        // Every output preset receives the same source stream; only the encoder
-        // canvas changes when the user selects 720p / 1080p / 2K / 3K / 4K.
+        // Use the smallest native sensor stream that can feed each output without
+        // upscaling. UHD keeps its dedicated 8.3 MP-class source; Open Gate keeps the
+        // largest full-sensor source. This avoids paying 4K input bandwidth at 1080p/2K/3K.
         val cameraInputSizesByResolution = availableResolutions.mapNotNull { preset ->
-            fixedCameraInputSize?.let { preset to it }
+            val inputSize = when {
+                requestedConfig.aspectRatio == VideoAspectRatio.OPEN_GATE ||
+                    preset == VideoResolutionPreset.UHD_2160P -> fixedCameraInputSize
+                else -> findPreferredInputSizeForPreset(
+                    outputSizes = previewOutputSizes,
+                    preset = preset,
+                    targetAspect = targetPortraitAspect,
+                ) ?: fixedCameraInputSize
+            }
+            inputSize?.let { preset to it }
         }.toMap()
         val enhancedStabilizationInputSizesByResolution = availableResolutions.mapNotNull { preset ->
             val presetOutputSize = preset.resolveOutputSize(targetPortraitAspect)
@@ -213,24 +223,22 @@ object VideoCapabilitiesResolver {
         ) ?: VideoResolutionPreset.FHD_1080P.resolveOutputSize(
             requestedConfig.aspectRatio.getPortraitAspectRatio(openGateAspect)
         )
-        val cameraInputSize = fixedCameraInputSize ?: fallbackPreviewSize
-        if (fixedCameraInputSize != null) {
-            val inputIs4kCapable = supportsUhdOutputFromCameraInput(
-                fixedCameraInputSize.width,
-                fixedCameraInputSize.height,
-            )
-            val inputMegapixels = fixedCameraInputSize.width.toLong() *
-                fixedCameraInputSize.height.toLong() / 1_000_000f
-            PLog.i(
-                TAG,
-                "Camera video input=${fixedCameraInputSize.width}x${fixedCameraInputSize.height} " +
-                    "(${"%.2f".format(java.util.Locale.US, inputMegapixels)} MP), " +
-                    "near8.3MP=${isNear8MpInputSize(fixedCameraInputSize.width, fixedCameraInputSize.height)}, " +
-                    "4KCapable=$inputIs4kCapable; output resolution=${requestedConfig.resolution.displayName}",
-            )
-            if (!isNear8MpInputSize(fixedCameraInputSize.width, fixedCameraInputSize.height)) {
-                PLog.w(TAG, "Camera does not expose a suitable 8.3 MP-class SurfaceTexture source; using compatible fallback")
-            }
+        val cameraInputSize = cameraInputSizesByResolution[resolvedResolution]
+            ?: fixedCameraInputSize
+            ?: fallbackPreviewSize
+        val inputMegapixels = cameraInputSize.width.toLong() *
+            cameraInputSize.height.toLong() / 1_000_000f
+        PLog.i(
+            TAG,
+            "Camera video input=${cameraInputSize.width}x${cameraInputSize.height} " +
+                "(${"%.2f".format(java.util.Locale.US, inputMegapixels)} MP), " +
+                "near8.3MP=${isNear8MpInputSize(cameraInputSize.width, cameraInputSize.height)}, " +
+                "resolution=${resolvedResolution.displayName}",
+        )
+        if (resolvedResolution == VideoResolutionPreset.UHD_2160P &&
+            !isNear8MpInputSize(cameraInputSize.width, cameraInputSize.height)
+        ) {
+            PLog.w(TAG, "UHD is using a compatible non-8.3 MP SurfaceTexture fallback")
         }
         if (requestedConfig.aspectRatio == VideoAspectRatio.OPEN_GATE) {
             val sourceCandidates = previewOutputSizes
@@ -263,7 +271,8 @@ object VideoCapabilitiesResolver {
             resolveAvailableFps(
                 characteristics = characteristics,
                 cameraInputSize = inputSize,
-                previewSize = inputSize
+                // The real Camera2 session also includes the bounded viewfinder output.
+                previewSize = previewSize
             )
         }
         val availableFps = availableFpsByResolution[resolvedResolution]
@@ -400,6 +409,28 @@ object VideoCapabilitiesResolver {
             )
     }
 
+
+    /**
+     * Select the lowest-bandwidth native SurfaceTexture stream that can feed a preset's
+     * encoded canvas without upscaling. Prefer a matching aspect ratio, then the smallest
+     * pixel count, to reduce sensor/ISP/GPU work on lower-resolution recordings.
+     */
+    private fun findPreferredInputSizeForPreset(
+        outputSizes: List<Size>,
+        preset: VideoResolutionPreset,
+        targetAspect: Float,
+    ): Size? {
+        val targetSize = preset.resolveOutputSize(targetAspect)
+        val candidates = outputSizes.filter { source ->
+            source.width > 0 && source.height > 0 &&
+                canProduceOutputWithoutUpscaling(source, targetSize)
+        }
+        return candidates.minWithOrNull(
+            compareBy<Size> { abs(getPortraitAspectRatio(it) - targetAspect) }
+                .thenBy { it.width.toLong() * it.height.toLong() }
+                .thenByDescending { minOf(it.width, it.height) }
+        )
+    }
 
     /**
      * Position Lock's enhanced-stabilization path uses a dedicated high-detail YUV
@@ -705,16 +736,18 @@ object VideoCapabilitiesResolver {
             }
         }
 
-        val standardAvailableFps = if (strictAvailableFps.isNotEmpty()) {
-            val advertisedMaxFps = strictAvailableFps.maxOf { it.fps }
-            if (advertisedMaxFps >= 50) {
-                strictAvailableFps
-            } else {
-                val optimisticFps = standardPresets.filter { it.fps > advertisedMaxFps }
-                (strictAvailableFps + optimisticFps).distinctBy { it.fps }
-            }
-        } else {
-            listOf(VideoFpsPreset.FPS_30)
+        // Never advertise a frame rate that the selected sensor stream's minimum
+        // frame duration and Camera2 AE ranges do not both support.
+        val standardAvailableFps = strictAvailableFps
+            .distinctBy { it.fps }
+            .sortedBy { it.fps }
+        if (standardAvailableFps.isEmpty()) {
+            PLog.w(
+                TAG,
+                "No validated standard FPS for input=${cameraInputSize.width}x${cameraInputSize.height}; " +
+                    "minFrameDurationNs=$minFrameDurationNs, maxFpsByDuration=$maxFpsByDuration, " +
+                    "aeRanges=${outputRanges.joinToString()}",
+            )
         }
 
         return if (highSpeed120Supported) {
