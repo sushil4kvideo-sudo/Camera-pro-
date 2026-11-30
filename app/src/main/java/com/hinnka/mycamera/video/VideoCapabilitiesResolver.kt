@@ -182,7 +182,18 @@ object VideoCapabilitiesResolver {
         }.toMap()
         val enhancedStabilizationInputSizesByResolution = availableResolutions.mapNotNull { preset ->
             val presetOutputSize = preset.resolveOutputSize(targetPortraitAspect)
-            val inputSize = preferredEnhancedStabilizationInputSize
+            // EIS+ consumes a YUV ImageReader stream, not the SurfaceTexture stream selected
+            // above. Resolve that YUV output independently so a single 12 MP stream is not
+            // forced onto 1080p/QHD/3K when a smaller native stream can sustain the target FPS.
+            val nativeInput = findPreferredEnhancedYuvInputSize(
+                outputSizes = yuvOutputSizes,
+                preset = preset,
+                targetAspect = targetPortraitAspect,
+                outputSize = presetOutputSize,
+                targetFps = requestedConfig.fps.fps,
+                streamConfigMap = streamConfigMap,
+            )
+            val fallbackInput = preferredEnhancedStabilizationInputSize
                 ?: findBestOutputSize(
                     yuvOutputSizes,
                     preset,
@@ -197,7 +208,7 @@ object VideoCapabilitiesResolver {
                         outputHeight = presetOutputSize.height,
                     )
                 }
-            inputSize?.let { preset to it }
+            (nativeInput ?: fallbackInput)?.let { preset to it }
         }.toMap()
         PLog.i(
             TAG,
@@ -434,6 +445,91 @@ object VideoCapabilitiesResolver {
                 .thenBy { abs(getPortraitAspectRatio(it) - targetAspect) }
                 .thenByDescending { minOf(it.width, it.height) }
         )
+    }
+
+    private data class YuvInputCandidate(
+        val size: Size,
+        val minFrameDurationNs: Long,
+    )
+
+    /**
+     * Selects the smallest no-upscale YUV stream whose advertised frame duration can
+     * sustain the requested cadence. This uses YUV_420_888 timing, not the separate
+     * SurfaceTexture timing used by the normal recording path.
+     */
+    private fun findPreferredEnhancedYuvInputSize(
+        outputSizes: List<Size>,
+        preset: VideoResolutionPreset,
+        targetAspect: Float,
+        outputSize: Size,
+        targetFps: Int,
+        streamConfigMap: android.hardware.camera2.params.StreamConfigurationMap?,
+    ): Size? {
+        if (streamConfigMap == null || targetFps <= 0) return null
+        val candidates = outputSizes
+            .distinctBy { it.width to it.height }
+            .filter { source ->
+                source.width > 0 && source.height > 0 &&
+                    supportsEnhancedStabilizationInputForResolution(
+                        sourceWidth = source.width,
+                        sourceHeight = source.height,
+                        preset = preset,
+                        outputWidth = outputSize.width,
+                        outputHeight = outputSize.height,
+                    ) &&
+                    canProduceOutputWithoutUpscaling(source, outputSize)
+            }
+            .map { source ->
+                val durationNs = runCatching {
+                    streamConfigMap.getOutputMinFrameDuration(ImageFormat.YUV_420_888, source)
+                }.getOrDefault(0L).coerceAtLeast(0L)
+                YuvInputCandidate(source, durationNs)
+            }
+        if (candidates.isEmpty()) return null
+
+        val knownCadenceQualified = candidates.filter {
+            it.minFrameDurationNs > 0L &&
+                supportsRequestedFps(it.minFrameDurationNs, targetFps)
+        }
+        val cadenceUnknown = candidates.filter { it.minFrameDurationNs == 0L }
+        val selectionPool = when {
+            knownCadenceQualified.isNotEmpty() -> knownCadenceQualified
+            cadenceUnknown.isNotEmpty() -> cadenceUnknown
+            else -> {
+                // No native YUV output reports the requested cadence. Keep EIS+ available,
+                // but choose the fastest advertised source and expose the limitation in logs.
+                val fastestDuration = candidates.minOf { it.minFrameDurationNs }
+                candidates.filter { it.minFrameDurationNs == fastestDuration }
+            }
+        }
+        val selected = selectionPool.minWithOrNull(
+            compareBy<YuvInputCandidate> { it.size.width.toLong() * it.size.height.toLong() }
+                .thenBy { kotlin.math.abs(getPortraitAspectRatio(it.size) - targetAspect) }
+        ) ?: return null
+        val targetIntervalNs = 1_000_000_000L / targetFps
+        val cadenceStatus = when {
+            selected.minFrameDurationNs == 0L -> "UNKNOWN"
+            selected in knownCadenceQualified -> "SUPPORTED"
+            else -> "SLOWER_THAN_REQUESTED"
+        }
+        PLog.i(
+            TAG,
+            "EIS+ YUV source: preset=" + preset.displayName +
+                ", selected=" + selected.size +
+                ", minFrameDurationNs=" + selected.minFrameDurationNs +
+                ", targetFps=" + targetFps +
+                ", targetIntervalNs=" + targetIntervalNs +
+                ", cadenceStatus=" + cadenceStatus +
+                ", candidates=" + candidates.joinToString {
+                    it.size.toString() + ":" + it.minFrameDurationNs + "ns"
+                },
+        )
+        return selected.size
+    }
+
+    internal fun supportsRequestedFps(minFrameDurationNs: Long, requestedFps: Int): Boolean {
+        if (minFrameDurationNs <= 0L || requestedFps <= 0) return true
+        return minFrameDurationNs <= 1_000_000_000L / requestedFps
     }
 
     /**

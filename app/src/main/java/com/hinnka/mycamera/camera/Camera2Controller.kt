@@ -4376,10 +4376,12 @@ class Camera2Controller(private val context: Context) {
         ultraWideAeHandoffActiveForSession = false
         val sessionGeneration = ++previewSessionGeneration
         pendingVendorSessionParameterRestart = false
-        val templateType = if (
-            captureMode == CaptureMode.VIDEO &&
-            !useMgcStabilization
-        ) {
+        // EIS+ still records from the Camera2 YUV output. It must use the RECORD
+        // request template as well; PREVIEW defaults can throttle sensor cadence when
+        // the encoder input is fed indirectly through the ImageReader/GL pipeline.
+        val isActiveVideoRecording = captureMode == CaptureMode.VIDEO &&
+            _state.value.videoRecordingState.shouldAttachCameraInput()
+        val templateType = if (isActiveVideoRecording) {
             CameraDevice.TEMPLATE_RECORD
         } else {
             CameraDevice.TEMPLATE_PREVIEW

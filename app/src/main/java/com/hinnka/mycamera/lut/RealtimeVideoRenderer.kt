@@ -1023,7 +1023,7 @@ class RealtimeVideoRenderer(
             val hardwareRendered = mgcEisHardwareBufferRenderer.render(frame)
             if (hardwareRendered != null) {
                 diagnosticHardwareBufferFrames += 1L
-                frame.image.close()
+                if (!hardwareRendered.sourceImageDeferredClose) frame.image.close()
                 return hardwareRendered
             }
             val yuvRendered = mgcEisYuvRenderer.render(frame)

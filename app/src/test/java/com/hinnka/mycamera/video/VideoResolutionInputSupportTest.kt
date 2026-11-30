@@ -103,6 +103,13 @@ class VideoResolutionInputSupportTest {
     }
 
     @Test
+    fun yuvInputFrameDurationMustFitRequestedFrameInterval() {
+        assertTrue(VideoCapabilitiesResolver.supportsRequestedFps(33_333_333L, 30))
+        assertFalse(VideoCapabilitiesResolver.supportsRequestedFps(33_333_334L, 30))
+        assertTrue(VideoCapabilitiesResolver.supportsRequestedFps(0L, 30))
+    }
+
+    @Test
     fun rejectsInvalidCameraInputDimensions() {
         assertFalse(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(0, 2448))
         assertFalse(VideoCapabilitiesResolver.supportsUhdOutputFromCameraInput(3264, 0))

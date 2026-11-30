@@ -11,17 +11,35 @@ import com.hinnka.mycamera.processor.GlesHardwareBufferImage
 import com.hinnka.mycamera.stabilization.POSITION_LOCK_CROP_ZOOM
 import com.hinnka.mycamera.stabilization.STABILIZATION_ROW_COUNT
 import com.hinnka.mycamera.stabilization.StabilizationFrame
+import com.hinnka.mycamera.stabilization.StabilizationImage
 import com.hinnka.mycamera.utils.PLog
+import java.util.ArrayDeque
 
 /**
  * MGC's production image path: Camera2 HardwareBuffer -> EGLImage -> external texture -> mesh.
  *
- * This mirrors the original jxg renderer. The caller retains ownership of [StabilizationFrame]'s
- * Image and closes it after a successful draw; a null result leaves it available for the explicit
- * CPU YUV fallback on devices that cannot import the buffer into EGL.
+ * Each frame owns a distinct source texture. The Camera2 image and EGLImage stay leased behind a
+ * non-blocking GPU fence, then are released after sampling completes.
  */
 internal class MgcEisHardwareBufferRenderer(private val tag: String) {
-    data class Frame(val timestampNs: Long, val textureId: Int, val width: Int, val height: Int)
+    data class Frame(
+        val timestampNs: Long,
+        val textureId: Int,
+        val width: Int,
+        val height: Int,
+        /** True when this renderer retains the Camera2 image until its sampling fence signals. */
+        val sourceImageDeferredClose: Boolean = false,
+    )
+
+    private data class PendingSourceLease(
+        val display: android.opengl.EGLDisplay,
+        val fence: EGLSync,
+        val imageHandle: Long,
+        val sourceTextureId: Int,
+        val sourceImage: StabilizationImage,
+    )
+
+    private val pendingSourceLeases = ArrayDeque<PendingSourceLease>()
 
     private val mesh = MgcEisMesh()
     // Preserve the active mode's crop even if an individual timestamp loses pose coverage.
@@ -40,7 +58,6 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     private var positionLocation = -1
     private var textureCoordinateLocation = -1
     private var sourceSamplerLocation = -1
-    private var sourceTextureId = 0
     private var outputTextureId = 0
     private var outputFramebufferId = 0
     private var width = 0
@@ -49,10 +66,15 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     private var loggedZeroCopy = false
 
     /**
-     * Attempts the zero-copy path without closing the source image. The image must remain open
-     * until this function returns because the EGLImage is created from its HardwareBuffer.
+     * Attempts the zero-copy path. The source Image is transferred to a deferred lease only when
+     * an EGL fence is successfully inserted; otherwise the caller retains ownership for fallback.
      */
     fun render(frame: StabilizationFrame): Frame? {
+        reapCompletedSourceLeases()
+        while (pendingSourceLeases.size >= MAX_PENDING_SOURCE_LEASES) {
+            awaitAndReleaseOldestSourceLease()
+        }
+
         val width = frame.image.width
         val height = frame.image.height
         if (width <= 0 || height <= 0) return null
@@ -73,6 +95,15 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
             }
             return null
         }
+        // Never rebind a texture still referenced by pending GPU work. Each in-flight fence
+        // therefore owns a stable EGLImage + OES texture pair.
+        val sourceTextureId = GlUtils.createOESTexture()
+        if (sourceTextureId == 0) {
+            GlesHardwareBufferImage.destroy(imageHandle)
+            return null
+        }
+        var sourceSamplingStarted = false
+        var sourceLeaseTransferred = false
 
         return try {
             if (!GlesHardwareBufferImage.bind(imageHandle, sourceTextureId)) {
@@ -92,11 +123,7 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
                 textureCoordinateLocation = textureCoordinateLocation,
                 rowHomographies = frame.transform?.rowHomographies ?: droppedFrameHomographies(frame.positionLock),
             )
-            // The camera owns this HardwareBuffer and may recycle it as soon as Image.close()
-            // returns.  A GL draw only enqueues sampling work, so a memory barrier alone cannot
-            // protect that lifetime.  MGC's jwn/jxg renderers insert and wait on an EGL fence at
-            // this exact hand-off before releasing their input EGLImage/HardwareBuffer.
-            awaitSourceSampling()
+            sourceSamplingStarted = true
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES31.glMemoryBarrier(
                 GLES31.GL_FRAMEBUFFER_BARRIER_BIT or GLES31.GL_TEXTURE_FETCH_BARRIER_BIT,
@@ -107,50 +134,117 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
                 loggedZeroCopy = true
                 PLog.i(tag, "MGC HardwareBuffer EGLImage renderer active")
             }
-            Frame(frame.timestampNs, outputTextureId, width, height)
+            val display = EGL14.eglGetCurrentDisplay()
+            val fence = if (display != EGL14.EGL_NO_DISPLAY) {
+                EGL15.eglCreateSync(
+                    display,
+                    EGL15.EGL_SYNC_FENCE,
+                    longArrayOf(EGL14.EGL_NONE.toLong()),
+                    0,
+                )
+            } else {
+                EGL15.EGL_NO_SYNC
+            }
+            if (fence != EGL15.EGL_NO_SYNC) {
+                pendingSourceLeases.addLast(
+                    PendingSourceLease(
+                        display = display,
+                        fence = fence,
+                        imageHandle = imageHandle,
+                        sourceTextureId = sourceTextureId,
+                        sourceImage = frame.image,
+                    ),
+                )
+                sourceLeaseTransferred = true
+                Frame(
+                    frame.timestampNs,
+                    outputTextureId,
+                    width,
+                    height,
+                    sourceImageDeferredClose = true,
+                )
+            } else {
+                // Compatibility fallback only when the EGL context cannot create a fence.
+                GLES30.glFinish()
+                sourceSamplingStarted = false
+                Frame(frame.timestampNs, outputTextureId, width, height)
+            }
         } catch (error: RuntimeException) {
             PLog.w(tag, "MGC EGLImage draw failed ts=${frame.timestampNs}: ${error.message}")
             null
         } finally {
-            GlesHardwareBufferImage.destroy(imageHandle)
+            if (!sourceLeaseTransferred) {
+                if (sourceSamplingStarted) runCatching { GLES30.glFinish() }
+                GlesHardwareBufferImage.destroy(imageHandle)
+                GLES30.glDeleteTextures(1, intArrayOf(sourceTextureId), 0)
+            }
         }
     }
 
-    /**
-     * Completes the submitted external-texture sampling before its Camera2 buffer is returned to
-     * ImageReader.  The normal path is the same EGL fence hand-off used by MGC.  If this context
-     * cannot create a fence, glFinish is the only safe fallback: returning the buffer early would
-     * let a later camera frame overwrite pixels while this draw still reads them.
-     */
-    private fun awaitSourceSampling() {
-        val display = EGL14.eglGetCurrentDisplay()
-        if (display == EGL14.EGL_NO_DISPLAY) {
-            GLES30.glFinish()
-            return
-        }
-        val fence: EGLSync = EGL15.eglCreateSync(
-            display,
-            EGL15.EGL_SYNC_FENCE,
-            longArrayOf(EGL14.EGL_NONE.toLong()),
-            0,
-        )
-        if (fence == EGL15.EGL_NO_SYNC) {
-            GLES30.glFinish()
-            return
-        }
-        try {
-            val waitResult = EGL15.eglClientWaitSync(
-                display,
-                fence,
+    /** Poll completed source fences without blocking the encoder render loop. */
+    private fun reapCompletedSourceLeases() {
+        while (pendingSourceLeases.isNotEmpty()) {
+            val lease = pendingSourceLeases.peekFirst()
+            val result = EGL15.eglClientWaitSync(
+                lease.display,
+                lease.fence,
                 EGL15.EGL_SYNC_FLUSH_COMMANDS_BIT,
-                EGL15.EGL_FOREVER,
+                0L,
             )
-            if (waitResult != EGL15.EGL_CONDITION_SATISFIED) {
-                PLog.w(tag, "MGC EGL fence wait failed result=$waitResult; forcing GL completion")
-                GLES30.glFinish()
+            when (result) {
+                EGL15.EGL_CONDITION_SATISFIED -> releaseSourceLease(pendingSourceLeases.removeFirst())
+                EGL15.EGL_TIMEOUT_EXPIRED -> return
+                else -> {
+                    PLog.w(tag, "MGC EGL fence poll failed result=$result; forcing GL completion")
+                    runCatching { GLES30.glFinish() }
+                    releaseAllSourceLeases()
+                    return
+                }
             }
-        } finally {
-            EGL15.eglDestroySync(display, fence)
+        }
+    }
+
+    /** Bound outstanding ImageReader leases; wait only when the GPU is four frames behind. */
+    private fun awaitAndReleaseOldestSourceLease() {
+        val lease = pendingSourceLeases.peekFirst() ?: return
+        val result = EGL15.eglClientWaitSync(
+            lease.display,
+            lease.fence,
+            EGL15.EGL_SYNC_FLUSH_COMMANDS_BIT,
+            EGL15.EGL_FOREVER,
+        )
+        if (result != EGL15.EGL_CONDITION_SATISFIED) {
+            PLog.w(tag, "MGC EGL fence wait failed result=$result; forcing GL completion")
+            runCatching { GLES30.glFinish() }
+            releaseAllSourceLeases()
+        } else {
+            releaseSourceLease(pendingSourceLeases.removeFirst())
+        }
+    }
+
+    private fun releaseSourceLease(lease: PendingSourceLease) {
+        runCatching { EGL15.eglDestroySync(lease.display, lease.fence) }
+        GlesHardwareBufferImage.destroy(lease.imageHandle)
+        lease.sourceImage.close()
+        GLES30.glDeleteTextures(1, intArrayOf(lease.sourceTextureId), 0)
+    }
+
+    private fun releaseAllSourceLeases() {
+        while (pendingSourceLeases.isNotEmpty()) {
+            releaseSourceLease(pendingSourceLeases.removeFirst())
+        }
+    }
+
+    /** Context loss cancels the old GL work; retire its outstanding source buffer leases. */
+    private fun closeSourceLeasesAfterContextLoss() {
+        while (pendingSourceLeases.isNotEmpty()) {
+            val lease = pendingSourceLeases.removeFirst()
+            runCatching { EGL15.eglDestroySync(lease.display, lease.fence) }
+            runCatching { GlesHardwareBufferImage.destroy(lease.imageHandle) }
+            lease.sourceImage.close()
+            runCatching {
+                GLES30.glDeleteTextures(1, intArrayOf(lease.sourceTextureId), 0)
+            }
         }
     }
 
@@ -159,7 +253,7 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
         positionLocation = -1
         textureCoordinateLocation = -1
         sourceSamplerLocation = -1
-        sourceTextureId = 0
+        closeSourceLeasesAfterContextLoss()
         outputTextureId = 0
         outputFramebufferId = 0
         width = 0
@@ -168,10 +262,14 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     }
 
     fun release() {
-        val textures = intArrayOf(sourceTextureId, outputTextureId)
-            .filter { it != 0 }
-            .toIntArray()
-        if (textures.isNotEmpty()) GLES30.glDeleteTextures(textures.size, textures, 0)
+        if (pendingSourceLeases.isNotEmpty()) {
+            // Pay one teardown-only wait rather than blocking once on every frame.
+            runCatching { GLES30.glFinish() }
+            releaseAllSourceLeases()
+        }
+        if (outputTextureId != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(outputTextureId), 0)
+        }
         if (outputFramebufferId != 0) {
             GLES30.glDeleteFramebuffers(1, intArrayOf(outputFramebufferId), 0)
         }
@@ -193,11 +291,8 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
         textureCoordinateLocation = GLES30.glGetAttribLocation(programId, "aTexCoord")
         sourceSamplerLocation = GLES30.glGetUniformLocation(programId, "uCameraTexture")
         mesh.initialize()
-        sourceTextureId = GlUtils.createOESTexture()
         outputTextureId = createTexture(requestedWidth, requestedHeight)
-        if (sourceTextureId == 0 || outputTextureId == 0 ||
-            !createOutputTarget(outputTextureId)
-        ) {
+        if (outputTextureId == 0 || !createOutputTarget(outputTextureId)) {
             release()
             return false
         }
@@ -249,6 +344,8 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     }
 
     private companion object {
+        const val MAX_PENDING_SOURCE_LEASES = 4
+
         val VERTEX_SHADER = """
             #version 300 es
             in vec4 aPosition;
