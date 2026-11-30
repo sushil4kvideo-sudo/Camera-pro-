@@ -294,6 +294,18 @@ internal class MgcEisHardwareBufferRenderer(private val tag: String) {
     }
 
     fun resetAfterContextLoss() {
+        // A lost EGL context can no longer sample these HardwareBuffers. Release their Image
+        // leases and native EGLImage references so a context recreation cannot strand ImageReader
+        // slots. EGLSync destruction is best-effort because the old display may already be lost.
+        val display = EGL14.eglGetCurrentDisplay()
+        while (pendingSourceReleases.isNotEmpty()) {
+            val pending = pendingSourceReleases.removeFirst()
+            if (display != EGL14.EGL_NO_DISPLAY) {
+                runCatching { EGL15.eglDestroySync(display, pending.fence) }
+            }
+            runCatching { GlesHardwareBufferImage.destroy(pending.imageHandle) }
+            pending.image.close()
+        }
         programId = 0
         positionLocation = -1
         textureCoordinateLocation = -1
