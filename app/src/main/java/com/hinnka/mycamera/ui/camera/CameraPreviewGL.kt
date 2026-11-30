@@ -82,6 +82,7 @@ fun CameraPreviewGL(
     onHighlightPointUpdated: ((Float, Float) -> Unit)? = null,
     onEyeFocusInputAvailable: ((EyeFocusPreviewFrame) -> Unit)? = null,
     subjectTrackingTarget: PreviewSubjectTrackingProcessor.Target? = null,
+    subjectTrackingDetections: List<PreviewSubjectTrackingProcessor.Target> = emptyList(),
     onFirstPreviewFrame: (() -> Unit)? = null,
     livePhotoRecorder: LivePhotoRecorder? = null,
     videoLogProfile: VideoLogProfile = VideoLogProfile.OFF,
@@ -355,6 +356,7 @@ fun CameraPreviewGL(
             // Show the actively tracked object above the raw GL preview and below focus controls.
             SubjectTrackingOverlay(
                 target = subjectTrackingTarget,
+                detections = subjectTrackingDetections,
                 modifier = Modifier.fillMaxSize(),
             )
 
