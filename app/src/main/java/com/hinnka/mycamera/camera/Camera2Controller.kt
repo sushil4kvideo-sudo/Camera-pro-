@@ -792,6 +792,7 @@ class Camera2Controller(private val context: Context) {
     private var videoExposureTimePriorityFps = 0
     private var videoCaptureStatsWindowStartMs: Long = 0L
     private var videoCaptureStatsFrames: Int = 0
+    private var lastAutoExposureTelemetryLogElapsedMs: Long = 0L
     private var videoCaptureStatsFirstTimestampNs: Long = 0L
     private var stabilizationInputStatsFirstTimestampNs: Long = 0L
     private var stabilizationInputStatsFrames: Int = 0
@@ -1698,6 +1699,7 @@ class Camera2Controller(private val context: Context) {
             }
 
             lastCaptureResult = result
+            if (session === captureSession) logAutoExposureTelemetry(result)
             logVideoCaptureStats(result)
             if (session === captureSession) {
                 updateVideoExposureTimePriorityFromResult(result)
@@ -1853,6 +1855,38 @@ class Camera2Controller(private val context: Context) {
     }
 
     private var lastAfState: Int? = null
+
+    /**
+     * Low-rate Camera2 AE telemetry used to distinguish HAL exposure changes from app-side
+     * metering-region changes. Logging is deliberately throttled to avoid per-frame overhead.
+     */
+    private fun logAutoExposureTelemetry(result: TotalCaptureResult) {
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs - lastAutoExposureTelemetryLogElapsedMs < 1_200L) return
+        lastAutoExposureTelemetryLogElapsedMs = nowMs
+
+        val state = _state.value
+        val request = result.request
+        val regions = request.get(CaptureRequest.CONTROL_AE_REGIONS)
+        val regionSummary = regions?.joinToString(separator = ";") { region ->
+            "${region.rect.toShortString()}@${region.meteringWeight}"
+        } ?: "HAL_DEFAULT"
+
+        PLog.i(
+            TAG,
+            "AE_TELEMETRY camera=${activeOutputPhysicalCameraId ?: activeOpenCameraId} " +
+                "mode=${state.captureMode} metering=${state.effectiveMeteringMode} " +
+                "aeMode=${result.get(CaptureResult.CONTROL_AE_MODE)} " +
+                "aeState=${result.get(CaptureResult.CONTROL_AE_STATE)} " +
+                "aeLock=${result.get(CaptureResult.CONTROL_AE_LOCK)} " +
+                "requestComp=${request.get(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION)} " +
+                "resultComp=${result.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)} " +
+                "iso=${result.get(CaptureResult.SENSOR_SENSITIVITY)} " +
+                "exposureNs=${result.get(CaptureResult.SENSOR_EXPOSURE_TIME)} " +
+                "frameDurationNs=${result.get(CaptureResult.SENSOR_FRAME_DURATION)} " +
+                "regions=$regionSummary",
+        )
+    }
 
     private fun logVideoCaptureStats(result: TotalCaptureResult) {
         if (!_state.value.videoRecordingState.isRecording) return
@@ -3934,9 +3968,13 @@ class Camera2Controller(private val context: Context) {
         // really supports MANUAL_SENSOR. Otherwise Camera2 AE remains the sole controller.
         if (!isManualSensorSupported ||
             !availableAeModes.contains(CaptureRequest.CONTROL_AE_MODE_OFF) ||
-            currentState.isFocusLocked ||
-            currentState.isCapturing
         ) {
+            return
+        }
+        if (currentState.isFocusLocked || currentState.isCapturing) {
+            semiAutoExposureSmoother.reset()
+            semiAutoMeteringContextKey = null
+            lastSemiAutoAdjustmentElapsedMs = 0L
             return
         }
 
@@ -8434,9 +8472,8 @@ class Camera2Controller(private val context: Context) {
     /**
      * 根据当前测光模式设置 AE 区域。
      *
-     * 系统默认模式通常交由 Camera2/设备决定；Position Lock 例外：默认 AE
-     * 被限制在稳定预览实际可见的裁切区域内，避免画面外的传感器内容影响曝光。
-     * 点测光和高光优先模式设置加权区域；平均测光模式设置整个可见预览区域。
+     * 默认 AE 使用全画面低权重 + 大范围中心加权区域，减轻小面积边缘高光导致的曝光跳变。
+     * Position Lock / software crop 则严格限制在实际可见区域；点测光和高光优先保持独立策略。
      */
     private fun applyMeteringRegions() {
         val builder = previewRequestBuilder ?: return
