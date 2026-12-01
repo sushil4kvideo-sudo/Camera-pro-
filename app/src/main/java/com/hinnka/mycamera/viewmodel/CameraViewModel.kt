@@ -647,6 +647,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
+        viewModelScope.launch {
+            userPreferencesRepository.userPreferences
+                .map { it.timeAwareAwbEnabled }
+                .distinctUntilChanged()
+                .collect { enabled -> cameraController.setTimeAwareAwbEnabled(enabled) }
+        }
     }
 
     fun updateOppoPhotoSettings(settings: OppoPhotoSettings) {
