@@ -316,6 +316,8 @@ fun CameraScreen(
     val positionLockCropZoom by viewModel.positionLockCropZoom.collectAsState()
     val positionLockPreviewTransitionCropZoom by
         viewModel.positionLockPreviewTransitionCropZoom.collectAsState()
+    val positionLockPreviewTransitionReleaseAfterTimestampNs by
+        viewModel.positionLockPreviewTransitionReleaseAfterTimestampNs.collectAsState()
     val topOffZoomLockedRatio by viewModel.topOffZoomLockedRatio.collectAsState()
     val topOffZoomPanX by viewModel.topOffZoomPanX.collectAsState()
     val topOffZoomPanY by viewModel.topOffZoomPanY.collectAsState()
@@ -2316,6 +2318,10 @@ fun CameraScreen(
                             videoPreviewPositionLockZoom = positionLockCropZoom,
                             videoPreviewPositionLockTransitionCropZoom =
                                 positionLockPreviewTransitionCropZoom,
+                            videoPreviewPositionLockTransitionReleaseAfterTimestampNs =
+                                positionLockPreviewTransitionReleaseAfterTimestampNs,
+                            onPositionLockPreviewTransitionFrameApplied =
+                                viewModel::completePositionLockPreviewTransition,
                             videoPreviewStabilizationStrength =
                                 state.videoConfig.enhancedStabilizationStrength,
                             videoPreviewStabilizationLookahead =
