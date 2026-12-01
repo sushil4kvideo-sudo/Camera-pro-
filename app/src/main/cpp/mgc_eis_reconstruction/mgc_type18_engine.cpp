@@ -123,6 +123,15 @@ public:
     config_.stabilization_strength = strength;
   }
 
+  bool setPositionLockCropZoom(double zoom) {
+    if (!config_.position_lock_enabled || !std::isfinite(zoom) ||
+        zoom < 1.0 || zoom > 10.0) {
+      return false;
+    }
+    config_.position_lock_crop_zoom = zoom;
+    return true;
+  }
+
   bool pushGyro(const GyroSample &sample) {
     // V25 0x22C0980 runs the shared 100-sample stationary detector before
     // 0x22C3F70 fans the same (possibly zeroed) sample into both queues.
@@ -1502,6 +1511,10 @@ void Engine::setCropWindowSize(int width, int height) {
 
 void Engine::setStabilizationStrength(double strength) {
   impl_->setStrength(strength);
+}
+
+bool Engine::setPositionLockCropZoom(double zoom) {
+  return impl_->setPositionLockCropZoom(zoom);
 }
 
 int Engine::numStrips() const { return impl_->numStrips(); }
