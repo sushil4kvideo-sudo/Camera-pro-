@@ -103,7 +103,7 @@ internal class TimeAwareAwbProcessor {
         } else {
             Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
         }
-        try {
+        return try {
             val width = sample.width
             val height = sample.height
             val pixels = IntArray(width * height)
