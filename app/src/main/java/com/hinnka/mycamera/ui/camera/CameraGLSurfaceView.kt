@@ -275,6 +275,19 @@ class CameraGLSurfaceView @JvmOverloads constructor(
 
     private var currentPreviewStabilizationLookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
     private var currentPreviewPositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
+    private var currentPositionLockTransitionCropZoom: Float? = null
+
+    fun setPositionLockTransitionCropZoom(zoomRatio: Float?) {
+        val normalized = zoomRatio
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(1f, 10f)
+        if (currentPositionLockTransitionCropZoom == normalized) return
+        currentPositionLockTransitionCropZoom = normalized
+        queueEvent {
+            renderer.setPositionLockTransitionCropZoom(normalized)
+            requestRender()
+        }
+    }
 
     fun setPreviewStabilization(
         useCase: StabilizationUseCase?,
