@@ -1685,13 +1685,11 @@ fun CameraScreen(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                 ) {
-                                    runPreviewTransition {
-                                        if (topOffPositionLockActive) {
-                                            val stopped = viewModel.setTopOffPositionLockActive(
+                                    if (topOffPositionLockActive) {
+                                            viewModel.setTopOffPositionLockActive(
                                                 false,
                                                 displayZoomRatio = viewModel.zoomRatioByMain,
                                             )
-                                            if (!stopped) cancelPreviewTransition()
                                         } else {
                                             val selectedCamera = state.getCurrentCameraInfo()
                                             val requestedSensorZoom = selectedCamera?.let {
@@ -1719,7 +1717,6 @@ fun CameraScreen(
                                                 displayZoomRatio = viewModel.zoomRatioByMain,
                                             )
                                             if (!started) {
-                                                cancelPreviewTransition()
                                                 val selectedUltraWide = selectedCamera?.let {
                                                     it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
                                                         (it.lensType == com.hinnka.mycamera.camera.LensType.BACK_ULTRA_WIDE ||
@@ -1735,9 +1732,7 @@ fun CameraScreen(
                                                     Toast.LENGTH_SHORT,
                                                 ).show()
                                             }
-                                        }
-                                    }
-                                },
+                                        }                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             val positionLockDescription = if (topOffPositionLockActive) {
