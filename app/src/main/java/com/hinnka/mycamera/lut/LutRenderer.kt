@@ -4022,6 +4022,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             MeteringMode.SYSTEM_DEFAULT -> Triple(1.0, 1.0, 0.0) // 不按对焦点或中心加权
             MeteringMode.AVERAGE -> Triple(1.0, 1.0, 0.0)  // 所有像素等权
             MeteringMode.HIGHLIGHT_PRIORITY -> Triple(2.0, 1.0, (METERING_SIZE * METERING_SIZE) / 8.0) // 大区域，亮部加权在下方处理
+            MeteringMode.ADAPTIVE_BALANCED_PRO -> Triple(1.20, 0.90, (METERING_SIZE * METERING_SIZE) / 4.0)
         }
         val useUniformWeight = mode == MeteringMode.SYSTEM_DEFAULT || mode == MeteringMode.AVERAGE
 
@@ -4055,11 +4056,18 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                     if (dx * dx + dy * dy < radiusSq) weightCenter else weightEdge
                 }
                 // 高光优先：用亮度^2 加权，亮部像素对测光影响更大
-                val weight = if (mode == MeteringMode.HIGHLIGHT_PRIORITY) {
-                    val lumaNorm = luma / 255.0
-                    spatialWeight * (0.1 + 0.9 * lumaNorm * lumaNorm)
-                } else {
-                    spatialWeight
+                val weight = when (mode) {
+                    MeteringMode.HIGHLIGHT_PRIORITY -> {
+                        val lumaNorm = luma / 255.0
+                        spatialWeight * (0.1 + 0.9 * lumaNorm * lumaNorm)
+                    }
+                    MeteringMode.ADAPTIVE_BALANCED_PRO -> {
+                        // Shadow-first but bounded: midtones retain weight and bright pixels
+                        // are de-emphasized without being discarded.
+                        val lumaNorm = luma / 255.0
+                        spatialWeight * (0.62 + 0.82 * (1.0 - lumaNorm) * (1.0 - lumaNorm))
+                    }
+                    else -> spatialWeight
                 }
 
                 weightedSumLuminance += luma * weight
