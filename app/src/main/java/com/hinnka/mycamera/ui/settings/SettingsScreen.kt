@@ -381,6 +381,7 @@ fun SettingsScreen(
     val autoVideoHdrEnabled by viewModel.autoVideoHdrEnabled.collectAsState()
     val videoLensLockEnabled by viewModel.videoLensLockEnabled.collectAsState()
     val videoWhiteBalanceLockEnabled by viewModel.videoWhiteBalanceLockEnabled.collectAsState()
+    val timeAwareAwbEnabled by viewModel.timeAwareAwbEnabled.collectAsState()
     val keepUltraWideAeReady by viewModel.keepUltraWideAeReady.collectAsState()
     val normalVideoUltraWideInstantSwitchEnabled by
         viewModel.normalVideoUltraWideInstantSwitchEnabled.collectAsState()
@@ -1897,6 +1898,19 @@ fun SettingsScreen(
                             description = stringResource(R.string.settings_video_lock_white_balance_description),
                             checked = videoWhiteBalanceLockEnabled,
                             onCheckedChange = viewModel::setVideoWhiteBalanceLockEnabled
+                        )
+
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+
+                        SwitchSettingItem(
+                            title = "Time-aware Auto White Balance",
+                            description = "Use scene colour statistics and time-of-day context to make small, stable AWB corrections. Native Camera2 AWB remains the fallback.",
+                            checked = timeAwareAwbEnabled,
+                            onCheckedChange = viewModel::setTimeAwareAwbEnabled,
+                            enabled = !state.videoRecordingState.isProcessing
                         )
 
                         HorizontalDivider(
