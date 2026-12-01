@@ -3687,8 +3687,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun isTopOffPositionLockAvailable(): Boolean = cameraController.isTopOffPositionLockAvailable()
 
-    fun setTopOffPositionLockActive(enabled: Boolean, cropZoom: Float? = null): Boolean =
-        cameraController.setTopOffPositionLockActive(enabled, cropZoom)
+    fun setTopOffPositionLockActive(
+        enabled: Boolean,
+        cropZoom: Float? = null,
+        displayZoomRatio: Float? = null,
+    ): Boolean = cameraController.setTopOffPositionLockActive(
+        enabled = enabled,
+        cropZoom = cropZoom,
+        displayZoomRatio = displayZoomRatio ?: zoomRatioByMain,
+    )
 
     fun getTopOffGyroPanOptics(): GyroPanOptics = cameraController.getTopOffGyroPanOptics()
 
@@ -4277,7 +4284,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
      * 设置变焦倍数
      */
     fun setZoomRatio(ratio: Float) {
-        if (topOffPositionLockActive.value) return
+        if (topOffPositionLockActive.value) {
+            val appliedRatio = cameraController.setPositionLockZoomRatio(ratio)
+            if (appliedRatio.isFinite() && appliedRatio > 0f) {
+                zoomRatioByMain = appliedRatio
+            }
+            return
+        }
         zoomRatioByMain = ratio
         if (ratio <= 2f) cameraController.resetZoomPan()
         val cameraInfo = state.value.getCurrentCameraInfo()
