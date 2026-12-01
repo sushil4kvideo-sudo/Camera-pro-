@@ -42,7 +42,6 @@ internal data class TimeAwareAwbEstimate(
  * is deliberately capped and the Camera2 native AWB path remains the fallback.
  */
 internal class TimeAwareAwbProcessor {
-    private val model: TimeAwareAwbModel? = null // Set by create(context) below.
     private var loadedModel: TimeAwareAwbModel? = null
     private var smoothedIlluminant: FloatArray? = null
     private var lastInferenceMs = 0L
@@ -322,7 +321,7 @@ internal class TimeAwareAwbProcessor {
         private val SRGB_TO_LINEAR = FloatArray(256) { index ->
             val value = index / 255f
             if (value <= 0.04045f) value / 12.92f
-            else kotlin.math.pow((value + 0.055f) / 1.055f, 2.4f)
+            else Math.pow(((value + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
         }
     }
 }
