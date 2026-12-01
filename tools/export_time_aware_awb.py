@@ -3,7 +3,7 @@
 
 Upstream: https://github.com/SamsungLabs/time-aware-awb
 Copyright (c) 2025 Samsung Electronics Co., Ltd.
-License: CC BY-NC 4.0 (see upstream LICENSE.md and THIRD_PARTY_NOTICES.md).
+License: CC BY-NC-SA 4.0 (see upstream LICENSE.md and THIRD_PARTY_NOTICES.md).
 """
 from __future__ import annotations
 import pathlib
