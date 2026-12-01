@@ -3613,6 +3613,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val positionLockCropZoom = cameraController.positionLockCropZoomFlow
     val positionLockPreviewTransitionCropZoom =
         cameraController.positionLockPreviewTransitionCropZoomFlow
+    val positionLockPreviewTransitionReleaseAfterTimestampNs =
+        cameraController.positionLockPreviewTransitionReleaseAfterTimestampNsFlow
     val positionLockMinimumDisplayZoomRatio =
         cameraController.positionLockMinimumDisplayZoomRatioFlow
     val positionLockMaximumDisplayZoomRatio =
@@ -3716,6 +3718,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
         return changed
     }
+
+    fun completePositionLockPreviewTransition() =
+        cameraController.completePositionLockPreviewTransition()
 
     fun getTopOffGyroPanOptics(): GyroPanOptics = cameraController.getTopOffGyroPanOptics()
 
