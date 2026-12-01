@@ -40,7 +40,7 @@ import kotlin.math.roundToInt
  * 显示模式：变焦倍率 or 35mm等效焦距
  */
 enum class ZoomDisplayMode {
-    ZOOM_RATIO,      // 显示 0.6x, 1x, 2x 等
+    ZOOM_RATIO,      // 显示 .7x, 1x, 2x, 3x
     FOCAL_LENGTH;    // 显示 35mm, 50mm, 85mm 等
 
     fun next(): ZoomDisplayMode {
@@ -242,7 +242,6 @@ fun ZoomControlBar(
                     zoomRatio = internalZoomRatio,
                     minZoom = minZoom,
                     maxZoom = maxZoom,
-                    detectedZoomStops = zoomStops,
                     enabled = enabled,
                     onPresetClick = { preset ->
                         val matchingLensCameras = availableCameras
@@ -281,45 +280,15 @@ fun ZoomControlBar(
 }
 
 internal fun buildVisibleZoomPresets(
-    detectedZoomStops: List<Float>,
     minZoom: Float,
     maxZoom: Float,
-    includeExtendedDigitalPresets: Boolean
 ): List<Float> {
-    val hasAvailableSubOneStop = detectedZoomStops.any { zoom ->
-        zoom.isFinite() &&
-            zoom > 0f &&
-            zoom < 0.99f &&
-            zoom >= minZoom - 0.001f &&
-            zoom <= maxZoom + 0.001f
+    // Keep the horizontal preset strip fixed across devices.
+    // Lens selection is resolved by the zoom handler; do not expose raw
+    // hardware-specific lens ratios or extra digital zoom shortcuts here.
+    return listOf(0.7f, 1f, 2f, 3f).filter { zoom ->
+        zoom >= minZoom - 0.001f && zoom <= maxZoom + 0.001f
     }
-
-    val defaultPresets = buildList {
-        // Use the device's real sub-1x stop when available. Keep 0.6x only as
-        // a fallback for cameras that expose no discoverable ultra-wide range.
-        if (!hasAvailableSubOneStop) add(0.6f)
-        addAll(listOf(1f, 2f, 3f))
-        if (includeExtendedDigitalPresets) addAll(listOf(5f, 10f))
-    }
-
-    val candidates = (defaultPresets + detectedZoomStops)
-        .asSequence()
-        .filter { zoom ->
-            zoom.isFinite() &&
-                zoom > 0f &&
-                zoom >= minZoom - 0.001f &&
-                zoom <= maxZoom + 0.001f
-        }
-        .sorted()
-        .toList()
-
-    val visiblePresets = mutableListOf<Float>()
-    candidates.forEach { candidate ->
-        if (visiblePresets.none { abs(it - candidate) <= 0.01f }) {
-            visiblePresets.add(candidate)
-        }
-    }
-    return visiblePresets
 }
 
 internal fun formatZoomPresetLabel(preset: Float): String {
@@ -336,16 +305,13 @@ private fun ZoomPresetPill(
     zoomRatio: Float,
     minZoom: Float,
     maxZoom: Float,
-    detectedZoomStops: List<Float>,
     enabled: Boolean,
     onPresetClick: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val visiblePresets = buildVisibleZoomPresets(
-        detectedZoomStops = detectedZoomStops,
         minZoom = minZoom,
         maxZoom = maxZoom,
-        includeExtendedDigitalPresets = zoomRatio >= 3f
     )
     val selectedPreset = visiblePresets.firstOrNull { abs(it - zoomRatio) <= 0.05f }
 
