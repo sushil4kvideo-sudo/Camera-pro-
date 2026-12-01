@@ -242,6 +242,7 @@ fun ZoomControlBar(
                     zoomRatio = internalZoomRatio,
                     minZoom = minZoom,
                     maxZoom = maxZoom,
+                    detectedZoomStops = zoomStops,
                     enabled = enabled,
                     onPresetClick = { preset ->
                         val matchingLensCameras = availableCameras
@@ -279,20 +280,73 @@ fun ZoomControlBar(
     }
 }
 
+internal fun buildVisibleZoomPresets(
+    detectedZoomStops: List<Float>,
+    minZoom: Float,
+    maxZoom: Float,
+    includeExtendedDigitalPresets: Boolean
+): List<Float> {
+    val hasAvailableSubOneStop = detectedZoomStops.any { zoom ->
+        zoom.isFinite() &&
+            zoom > 0f &&
+            zoom < 0.99f &&
+            zoom >= minZoom - 0.001f &&
+            zoom <= maxZoom + 0.001f
+    }
+
+    val defaultPresets = buildList {
+        // Use the device's real sub-1x stop when available. Keep 0.6x only as
+        // a fallback for cameras that expose no discoverable ultra-wide range.
+        if (!hasAvailableSubOneStop) add(0.6f)
+        addAll(listOf(1f, 2f, 3f))
+        if (includeExtendedDigitalPresets) addAll(listOf(5f, 10f))
+    }
+
+    val candidates = (defaultPresets + detectedZoomStops)
+        .asSequence()
+        .filter { zoom ->
+            zoom.isFinite() &&
+                zoom > 0f &&
+                zoom >= minZoom - 0.001f &&
+                zoom <= maxZoom + 0.001f
+        }
+        .sorted()
+        .toList()
+
+    val visiblePresets = mutableListOf<Float>()
+    candidates.forEach { candidate ->
+        if (visiblePresets.none { abs(it - candidate) <= 0.01f }) {
+            visiblePresets.add(candidate)
+        }
+    }
+    return visiblePresets
+}
+
+internal fun formatZoomPresetLabel(preset: Float): String {
+    val formatted = formatZoomRatioLabel(preset).removeSuffix("x")
+    return when {
+        formatted.startsWith("0.") -> formatted.removePrefix("0")
+        formatted.endsWith(".0") -> formatted.removeSuffix(".0")
+        else -> formatted
+    }
+}
+
 @Composable
 private fun ZoomPresetPill(
     zoomRatio: Float,
     minZoom: Float,
     maxZoom: Float,
+    detectedZoomStops: List<Float>,
     enabled: Boolean,
     onPresetClick: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val basePresets = listOf(0.6f, 1f, 2f, 3f)
-    val allPresets = if (zoomRatio >= 3f) basePresets + listOf(5f, 10f) else basePresets
-    val visiblePresets = allPresets.filter {
-        it >= minZoom - 0.001f && it <= maxZoom + 0.001f
-    }
+    val visiblePresets = buildVisibleZoomPresets(
+        detectedZoomStops = detectedZoomStops,
+        minZoom = minZoom,
+        maxZoom = maxZoom,
+        includeExtendedDigitalPresets = zoomRatio >= 3f
+    )
     val selectedPreset = visiblePresets.firstOrNull { abs(it - zoomRatio) <= 0.05f }
 
     Row(
@@ -321,10 +375,7 @@ private fun ZoomPresetPill(
                             .background(Color(0xFF484651))
                     )
                 }
-                val label = when {
-                    abs(preset - 0.6f) <= 0.01f -> ".6"
-                    else -> preset.toInt().toString()
-                }
+                val label = formatZoomPresetLabel(preset)
                 Text(
                     text = if (selected) "${label}x" else label,
                     style = TextStyle(
