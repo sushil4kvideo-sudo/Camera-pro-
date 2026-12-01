@@ -39,6 +39,10 @@ fun normalizeStabilizationStrength(strength: Float): Float =
 fun normalizeStabilizationLookahead(lookahead: Int): Int =
     lookahead.coerceIn(MIN_VIDEO_STABILIZATION_LOOKAHEAD, MAX_VIDEO_STABILIZATION_LOOKAHEAD)
 
+/** Oldest result can be released only after every active session has consumed it. */
+internal fun minimumConsumedNativeResultSequence(sessionCursors: Collection<Long>): Long? =
+    sessionCursors.minOrNull()
+
 /**
  * MGC accepts an explicit front-facing flag and remaps front-camera gyro axes.
  * Timestamp synchronization and HAL-conflict checks still gate actual EIS+ operation.
@@ -223,8 +227,11 @@ class RealtimeStabilizationCoordinator(context: Context) {
             DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD + 3
         private const val MIN_OPTICAL_CORRECTION_SAMPLES_PER_FRAME = 2
         private const val DIAGNOSTIC_30FPS_INTERVAL_NS = 1_000_000_000L / 30L
-        private const val MAX_BUFFERED_STABILIZATION_IMAGES =
-            STABILIZATION_LOOKAHEAD_FRAME_COUNT + 8
+        // Capacity must cover the largest selectable lookahead, not only the native profile's
+        // seven-frame default. The extra headroom absorbs Camera2 metadata/image callback skew.
+        internal const val STABILIZATION_IMAGE_BUFFER_HEADROOM = 8
+        internal const val MAX_BUFFERED_STABILIZATION_IMAGES =
+            MAX_VIDEO_STABILIZATION_LOOKAHEAD + STABILIZATION_IMAGE_BUFFER_HEADROOM
         const val STABILIZATION_IMAGE_READER_MAX_IMAGES =
             MAX_BUFFERED_STABILIZATION_IMAGES + 2
     }
@@ -241,6 +248,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private val nativeResults = ArrayDeque<SequencedNativeResult>()
     private val bufferedImages = LinkedHashMap<Long, BufferedStabilizationImage>()
     private val activeSessions = LinkedHashMap<Long, (() -> Unit)?>()
+    // Per-consumer cursors prevent the shared result queue from retaining already-consumed frames.
+    private val sessionResultCursors = LinkedHashMap<Long, Long>()
 
     @Volatile
     private var calibration: CameraCalibration? = null
@@ -816,6 +825,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
 
         if (sameConfig) {
             activeSessions[sessionId] = onFrameAvailable
+            sessionResultCursors[sessionId] = resultSequence
             activeSessionCount = activeSessions.size
             return resultSequence
         }
@@ -828,6 +838,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
             kotlin.math.abs(nativeStrength - strength) <= 0.0001f
         ) {
             activeSessions[sessionId] = onFrameAvailable
+            sessionResultCursors[sessionId] = resultSequence
             activeSessionCount = activeSessions.size
             PLog.i(
                 TAG,
@@ -902,6 +913,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
             sensorThread = thread
         }
         activeSessions[sessionId] = onFrameAvailable
+        sessionResultCursors[sessionId] = resultSequence
         activeSessionCount = activeSessions.size
         PLog.i(TAG, "MGC htd feeder started with gyro=${sensor.name}")
         resultSequence
@@ -911,6 +923,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
         synchronized(lock) {
             if (!activeSessions.containsKey(sessionId)) return
             activeSessions.remove(sessionId)
+            sessionResultCursors.remove(sessionId)
+            pruneConsumedNativeResultsLocked()
             bufferedImages.values.forEach { it.pendingSessionIds.remove(sessionId) }
             closeFullyConsumedImagesLocked()
             activeSessionCount = activeSessions.size
@@ -1077,6 +1091,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private fun resetFeederLocked() {
         clearFrameTimelineLocked(resetSequence = true)
         activeSessions.clear()
+        sessionResultCursors.clear()
         cameraReconfigurationPending = false
     }
     private fun detectHalStabilizationConflictLocked(
@@ -1313,6 +1328,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
                 cropRegion = cropRegion?.let { Rect(it) },
             ),
         )
+        // Reclaim history as soon as every registered consumer has advanced past it. Only
+        // genuinely unconsumed backlog is allowed to reach the emergency queue-size cap.
+        pruneConsumedNativeResultsLocked()
         while (nativeResults.size > MAX_RESULT_COUNT) {
             nativeResults.removeFirst()
             diagnosticResultQueueTrimmed += 1L
@@ -1330,6 +1348,25 @@ class RealtimeStabilizationCoordinator(context: Context) {
         synchronized(lock) {
             nativeResults.firstOrNull { it.sequence > afterSequence && it.sequence <= throughSequence }
         }
+
+    internal fun advanceSessionResultCursor(sessionId: Long, consumedSequence: Long) {
+        synchronized(lock) {
+            val previous = sessionResultCursors[sessionId] ?: return@synchronized
+            if (consumedSequence > previous) {
+                sessionResultCursors[sessionId] = consumedSequence
+                pruneConsumedNativeResultsLocked()
+            }
+        }
+    }
+
+    /** Call only while holding [lock]. A slowest active consumer defines the retained history. */
+    private fun pruneConsumedNativeResultsLocked() {
+        val consumedThrough = minimumConsumedNativeResultSequence(sessionResultCursors.values)
+            ?: return
+        while (nativeResults.peekFirst()?.sequence?.let { it <= consumedThrough } == true) {
+            nativeResults.removeFirst()
+        }
+    }
 
     private fun pendingNativeResultCount(afterSequence: Long): Int = synchronized(lock) {
         nativeResults.count { it.sequence > afterSequence }
@@ -1472,6 +1509,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
             while (true) {
                 val next = coordinator.nextNativeResult(lastConsumedSequence, throughSequence) ?: return null
                 lastConsumedSequence = next.sequence
+                coordinator.advanceSessionResultCursor(sessionId, lastConsumedSequence)
                 val timestampNs = when (val result = next.result) {
                     is MgcEisNativeEngine.FrameResult.Stabilized -> result.sensorTimestampNs
                     is MgcEisNativeEngine.FrameResult.Dropped -> result.sensorTimestampNs
