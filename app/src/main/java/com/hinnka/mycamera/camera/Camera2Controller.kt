@@ -383,6 +383,12 @@ class Camera2Controller(private val context: Context) {
     val topOffPositionLockActiveFlow: StateFlow<Boolean> = _topOffPositionLockActive.asStateFlow()
     private val _positionLockCropZoom = MutableStateFlow(1f)
     val positionLockCropZoomFlow: StateFlow<Float> = _positionLockCropZoom.asStateFlow()
+    // Preserve the current field of view in the GL preview while Camera2 applies the
+    // 1x sensor request (enable) or restores hardware zoom (disable).
+    private val _positionLockPreviewTransitionCropZoom = MutableStateFlow<Float?>(null)
+    val positionLockPreviewTransitionCropZoomFlow: StateFlow<Float?> =
+        _positionLockPreviewTransitionCropZoom.asStateFlow()
+    @Volatile private var positionLockPreviewTransitionAwaitingCameraFrame = false
     private val _positionLockMinimumDisplayZoomRatio = MutableStateFlow(1f)
     val positionLockMinimumDisplayZoomRatioFlow: StateFlow<Float> =
         _positionLockMinimumDisplayZoomRatio.asStateFlow()
@@ -1631,6 +1637,20 @@ class Camera2Controller(private val context: Context) {
                 }
             }
 
+            if (session === captureSession && positionLockPreviewTransitionAwaitingCameraFrame) {
+                // This result belongs to the replacement active session, so its zoom/crop
+                // request has actually reached Camera2. The GL handoff crop can now be removed.
+                positionLockPreviewTransitionAwaitingCameraFrame = false
+                _positionLockPreviewTransitionCropZoom.value = null
+                _positionLockCropZoom.value = 1f
+                positionLockAnchorCropZoom = 1f
+                PLog.i(
+                    TAG,
+                    "Position Lock zoom handoff complete on active CaptureResult: " +
+                        "appliedZoom=${result.get(CaptureResult.CONTROL_ZOOM_RATIO)}, " +
+                        "appliedCrop=${result.get(CaptureResult.SCALER_CROP_REGION)?.toShortString()}",
+                )
+            }
             if (session === captureSession && _state.value.previewFirstFrameTimestampNs == null) {
                 result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { timestamp ->
                     _state.update { it.copy(previewFirstFrameTimestampNs = timestamp) }
@@ -11030,6 +11050,8 @@ class Camera2Controller(private val context: Context) {
                 positionLockMaximumDisplayZoomRatio = 20f
                 _positionLockMinimumDisplayZoomRatio.value = 1f
                 _positionLockMaximumDisplayZoomRatio.value = 20f
+                _positionLockPreviewTransitionCropZoom.value = null
+                positionLockPreviewTransitionAwaitingCameraFrame = false
             }
         }
 
@@ -11094,6 +11116,9 @@ class Camera2Controller(private val context: Context) {
         val previousCropZoom = _positionLockCropZoom.value
         if (kotlin.math.abs(previousCropZoom - cropZoom) > 0.0001f) {
             _positionLockCropZoom.value = cropZoom
+            if (_positionLockPreviewTransitionCropZoom.value != null) {
+                _positionLockPreviewTransitionCropZoom.value = cropZoom
+            }
             val nativeUpdated = realtimeStabilizationCoordinator.updatePositionLockCropZoom(cropZoom)
             videoRecorder.updatePositionLockCropZoom(cropZoom)
             PLog.d(
@@ -11148,6 +11173,10 @@ class Camera2Controller(private val context: Context) {
                     .coerceAtLeast(positionLockMinimumDisplayZoomRatio)
             _positionLockMinimumDisplayZoomRatio.value = positionLockMinimumDisplayZoomRatio
             _positionLockMaximumDisplayZoomRatio.value = positionLockMaximumDisplayZoomRatio
+            // Publish the software crop before Camera2 switches its request to the full
+            // sensor stream, so the first 1x frame is never shown to the user.
+            _positionLockPreviewTransitionCropZoom.value = anchorCropZoom
+            positionLockPreviewTransitionAwaitingCameraFrame = false
         } else {
             // Restore the same displayed zoom on the normal Camera2 path. The physical
             // sensor selected for Position Lock remains selected; only its device zoom resumes.
@@ -11164,9 +11193,13 @@ class Camera2Controller(private val context: Context) {
                 zoomPanY = if (restoredDeviceZoom <= 1.001f) 0f else _state.value.zoomPanY,
                 zoomPanEnabled = restoredDeviceZoom > 1.001f && _state.value.zoomPanEnabled,
             )
-            _positionLockCropZoom.value = 1f
+            // Keep the old software crop until a CaptureResult from the replacement session
+            // confirms that Camera2 has applied restoredDeviceZoom. Clearing it earlier exposes
+            // the temporary 1x sensor frame and looks like a zoom-out/zoom-in animation.
+            _positionLockPreviewTransitionCropZoom.value =
+                _positionLockCropZoom.value.takeIf { it.isFinite() && it >= 1f } ?: 1f
+            positionLockPreviewTransitionAwaitingCameraFrame = true
             positionLockAnchorDisplayZoomRatio = restoredDisplayZoom
-            positionLockAnchorCropZoom = 1f
             positionLockMinimumDisplayZoomRatio = 1f
             positionLockMaximumDisplayZoomRatio = 20f
             _positionLockMinimumDisplayZoomRatio.value = 1f
