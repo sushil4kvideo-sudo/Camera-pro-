@@ -3611,6 +3611,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val topOffZoomEnabled = cameraController.topOffZoomEnabledFlow
     val topOffPositionLockActive = cameraController.topOffPositionLockActiveFlow
     val positionLockCropZoom = cameraController.positionLockCropZoomFlow
+    val positionLockPreviewTransitionCropZoom =
+        cameraController.positionLockPreviewTransitionCropZoomFlow
     val positionLockMinimumDisplayZoomRatio =
         cameraController.positionLockMinimumDisplayZoomRatioFlow
     val positionLockMaximumDisplayZoomRatio =
@@ -3695,11 +3697,25 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         enabled: Boolean,
         cropZoom: Float? = null,
         displayZoomRatio: Float? = null,
-    ): Boolean = cameraController.setTopOffPositionLockActive(
-        enabled = enabled,
-        cropZoom = cropZoom,
-        displayZoomRatio = displayZoomRatio ?: zoomRatioByMain,
-    )
+    ): Boolean {
+        // Queue the GL crop before asking Camera2 to switch zoom modes. This keeps the
+        // viewfinder at the same field of view while the replacement session is configured.
+        val transitionCropZoom = if (enabled) {
+            cropZoom ?: topOffZoomFactor.value
+        } else {
+            positionLockCropZoom.value
+        }
+        glSurfaceView?.setPositionLockTransitionCropZoom(transitionCropZoom)
+        val changed = cameraController.setTopOffPositionLockActive(
+            enabled = enabled,
+            cropZoom = cropZoom,
+            displayZoomRatio = displayZoomRatio ?: zoomRatioByMain,
+        )
+        if (!changed) {
+            glSurfaceView?.setPositionLockTransitionCropZoom(null)
+        }
+        return changed
+    }
 
     fun getTopOffGyroPanOptics(): GyroPanOptics = cameraController.getTopOffGyroPanOptics()
 
