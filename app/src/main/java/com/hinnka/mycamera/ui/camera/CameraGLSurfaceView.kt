@@ -293,13 +293,13 @@ class CameraGLSurfaceView @JvmOverloads constructor(
         if (currentPositionLockTransitionCropZoom == normalized &&
             currentPositionLockTransitionReleaseAfterTimestampNs == releaseAfterTimestampNs
         ) return
+        val normalizedReleaseTimestampNs = releaseAfterTimestampNs?.takeIf { it > 0L }
         currentPositionLockTransitionCropZoom = normalized
-        currentPositionLockTransitionReleaseAfterTimestampNs = releaseAfterTimestampNs
-            ?.takeIf { it > 0L }
+        currentPositionLockTransitionReleaseAfterTimestampNs = normalizedReleaseTimestampNs
         queueEvent {
             renderer.setPositionLockTransitionCropZoom(
                 normalized,
-                currentPositionLockTransitionReleaseAfterTimestampNs,
+                normalizedReleaseTimestampNs,
             )
             requestRender()
         }
