@@ -321,6 +321,7 @@ fun SettingsScreen(
     var lumaSettings by remember(context) { mutableStateOf(LumaEngineSettings.read(context)) }
     fun updateLumaSettings(transform: (LumaEngineSettings) -> LumaEngineSettings) {
         lumaSettings = LumaEngineSettings.update(context, transform)
+        viewModel.glSurfaceView?.refreshLumaPreview()
     }
     val state by viewModel.state.collectAsState()
     val userPreferences by viewModel.userPreferences.collectAsState()
@@ -1976,7 +1977,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                text = "Luma processes saved SDR photo output and new SDR video recordings. It does not change the live viewfinder or sensor DNG; LOG and HLG10 recording profiles bypass the video pass.",
+                                text = "Luma is applied to the live viewfinder and saved photo/video output. Photo and Video toggles are independent; LOG/HLG10 video monitoring is bypassed to avoid double transforms.",
                                 color = Color.White.copy(alpha = 0.72f),
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(bottom = 12.dp)
@@ -1987,7 +1988,7 @@ fun SettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Photo processing", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                    Text("Saved JPEG/HEIC output only; not live preview or exported DNG", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
+                                    Text("Photo live preview and saved JPEG/HEIC; not sensor DNG", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
                                 }
                                 Switch(
                                     checked = lumaSettings.photoEnabled,
@@ -2000,7 +2001,7 @@ fun SettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Video processing", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                    Text("Applied to the next SDR recording; viewfinder is unchanged; LOG/HLG10 are bypassed", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
+                                    Text("Live Video preview and SDR recording; LOG/HLG10 bypass this display look", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
                                 }
                                 Switch(
                                     checked = lumaSettings.videoEnabled,

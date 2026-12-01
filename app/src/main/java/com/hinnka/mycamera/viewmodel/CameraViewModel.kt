@@ -927,6 +927,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun attachCameraGLSurfaceView(view: CameraGLSurfaceView?) {
         glSurfaceView = view
+        view?.let {
+            it.setCaptureMode(state.value.captureMode)
+            it.setVideoLogProfile(state.value.videoConfig.logProfile)
+            it.refreshLumaPreview()
+        }
     }
 
     fun getMergedRecipeParams(
@@ -2788,6 +2793,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     validateAndCancelNonMatchingVideoLut(currentState.videoConfig.logProfile, currentLutConfig)
                 }
                 glSurfaceView?.let { view ->
+                    view.setCaptureMode(currentState.captureMode)
                     view.setVideoLogProfile(currentState.videoConfig.logProfile)
                     view.setMeteringPoint(currentState.meteringReferencePoint?.let { point ->
                         android.graphics.PointF(point.first, point.second)

@@ -24,6 +24,12 @@ import com.hinnka.mycamera.stabilization.normalizeStabilizationLookahead
 import com.hinnka.mycamera.stabilization.normalizeStabilizationStrength
 import com.hinnka.mycamera.utils.PLog
 import com.hinnka.mycamera.video.VideoLogProfile
+import com.hinnka.mycamera.video.CaptureMode
+import com.hinnka.mycamera.luma.LumaEngineSettings
+import com.datarohit.luma.gl.ColorLook
+import com.datarohit.luma.gl.ColorProfiles
+import com.datarohit.luma.gl.FrameShader
+import com.datarohit.luma.gl.Lut3d
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.ArrayDeque
@@ -85,6 +91,27 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     private val enginePreview = RawEnginePreviewGl()
     private val mgcEisHardwareBufferRenderer = MgcEisHardwareBufferRenderer(TAG)
     private val mgcEisYuvRenderer = MgcEisYuvRenderer(TAG)
+
+    // Luma preview is rendered on this renderer's GL thread, after Camera Pro's own
+    // colour/effect passes and before the final display/capture texture is published.
+    @Volatile private var lumaPreviewSettings = LumaEngineSettings.read(appContext)
+    @Volatile private var lumaPreviewCaptureMode = CaptureMode.PHOTO
+    private val lumaPreviewIdentityGeometry = floatArrayOf(
+        1f, 0f, 0f,
+        0f, 1f, 0f,
+        0f, 0f, 1f,
+    )
+    private val lumaPreviewIdentityTextureMatrix = FloatArray(16).also {
+        Matrix.setIdentityM(it, 0)
+    }
+    private var lumaPreviewFrameShader: FrameShader? = null
+    private var lumaPreviewLutTextureId = 0
+    private var lumaPreviewUploadedLook: ColorLook? = null
+    private var lumaPreviewFboId = 0
+    private var lumaPreviewTextureId = 0
+    private var lumaPreviewWidth = 0
+    private var lumaPreviewHeight = 0
+    private var lumaPreviewFailureLogged = false
 
     private data class PreviewCaptureRequest(
         val width: Int,
@@ -592,6 +619,22 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     @Volatile
     var videoLogProfile: VideoLogProfile = VideoLogProfile.OFF
 
+    fun setCaptureMode(mode: CaptureMode) {
+        lumaPreviewCaptureMode = mode
+    }
+
+    fun refreshLumaPreviewSettings() {
+        lumaPreviewSettings = LumaEngineSettings.read(appContext)
+        lumaPreviewFailureLogged = false
+    }
+
+    private fun isLumaPreviewEnabled(settings: LumaEngineSettings): Boolean {
+        return when (lumaPreviewCaptureMode) {
+            CaptureMode.PHOTO -> settings.photoEnabled
+            CaptureMode.VIDEO -> settings.videoEnabled && !videoLogProfile.isEnabled
+        }
+    }
+
     // 预览帧捕获请求仅在 GL 线程中写入和消费。
     private val pendingPreviewCaptureRequests = ArrayDeque<PreviewCaptureRequest>()
     private var captureWidth = 512
@@ -838,6 +881,14 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         curveTextureId = 0
         baselineCurveTextureId = 0
         firstFrameRendered = false
+        lumaPreviewFrameShader = null
+        lumaPreviewLutTextureId = 0
+        lumaPreviewUploadedLook = null
+        lumaPreviewFboId = 0
+        lumaPreviewTextureId = 0
+        lumaPreviewWidth = 0
+        lumaPreviewHeight = 0
+        lumaPreviewFailureLogged = false
     }
 
     /**
@@ -936,6 +987,182 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         stackFboWidth = width
         stackFboHeight = height
+    }
+
+    private fun ensureLumaPreviewFramebuffer(width: Int, height: Int): Boolean {
+        if (width <= 0 || height <= 0) return false
+        if (
+            lumaPreviewFboId != 0 &&
+            lumaPreviewTextureId != 0 &&
+            lumaPreviewWidth == width &&
+            lumaPreviewHeight == height
+        ) {
+            return true
+        }
+
+        releaseLumaPreviewFramebuffer()
+        val textures = IntArray(1)
+        val framebuffers = IntArray(1)
+        GLES30.glGenTextures(1, textures, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[0])
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_RGBA8,
+            width,
+            height,
+            0,
+            GLES30.GL_RGBA,
+            GLES30.GL_UNSIGNED_BYTE,
+            null,
+        )
+
+        GLES30.glGenFramebuffers(1, framebuffers, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffers[0])
+        GLES30.glFramebufferTexture2D(
+            GLES30.GL_FRAMEBUFFER,
+            GLES30.GL_COLOR_ATTACHMENT0,
+            GLES30.GL_TEXTURE_2D,
+            textures[0],
+            0,
+        )
+        val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+        val error = GLES30.glGetError()
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        if (status != GLES30.GL_FRAMEBUFFER_COMPLETE || error != GLES30.GL_NO_ERROR) {
+            PLog.e(TAG, "Luma preview framebuffer failed: status=$status glError=$error")
+            if (framebuffers[0] != 0) GLES30.glDeleteFramebuffers(1, framebuffers, 0)
+            if (textures[0] != 0) GLES30.glDeleteTextures(1, textures, 0)
+            return false
+        }
+
+        lumaPreviewFboId = framebuffers[0]
+        lumaPreviewTextureId = textures[0]
+        lumaPreviewWidth = width
+        lumaPreviewHeight = height
+        return true
+    }
+
+    private fun releaseLumaPreviewFramebuffer() {
+        if (lumaPreviewFboId != 0) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(lumaPreviewFboId), 0)
+            lumaPreviewFboId = 0
+        }
+        if (lumaPreviewTextureId != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(lumaPreviewTextureId), 0)
+            lumaPreviewTextureId = 0
+        }
+        lumaPreviewWidth = 0
+        lumaPreviewHeight = 0
+    }
+
+    private fun ensureLumaPreviewResources(
+        width: Int,
+        height: Int,
+        settings: LumaEngineSettings,
+    ): Boolean {
+        if (!ensureLumaPreviewFramebuffer(width, height)) return false
+        if (lumaPreviewFrameShader == null) {
+            lumaPreviewFrameShader = FrameShader(external = false)
+        }
+        if (lumaPreviewLutTextureId == 0 || lumaPreviewUploadedLook != settings.look) {
+            if (lumaPreviewLutTextureId != 0) {
+                GLES30.glDeleteTextures(1, intArrayOf(lumaPreviewLutTextureId), 0)
+                lumaPreviewLutTextureId = 0
+            }
+            val lut: Lut3d = ColorProfiles.build(settings.look)
+            val bytes = ByteBuffer.allocateDirect(lut.data.size).order(ByteOrder.nativeOrder())
+            lut.data.forEach {
+                bytes.put((it * 255f + 0.5f).toInt().coerceIn(0, 255).toByte())
+            }
+            bytes.rewind()
+            val texture = IntArray(1)
+            GLES30.glGenTextures(1, texture, 0)
+            lumaPreviewLutTextureId = texture[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lumaPreviewLutTextureId)
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+            GLES30.glTexImage3D(
+                GLES30.GL_TEXTURE_3D,
+                0,
+                GLES30.GL_RGB8,
+                lut.size,
+                lut.size,
+                lut.size,
+                0,
+                GLES30.GL_RGB,
+                GLES30.GL_UNSIGNED_BYTE,
+                bytes,
+            )
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, 0)
+            check(lumaPreviewLutTextureId != 0 && GLES30.glGetError() == GLES30.GL_NO_ERROR) {
+                "Unable to upload Luma preview look ${settings.look.name}"
+            }
+            lumaPreviewUploadedLook = settings.look
+        }
+        return lumaPreviewFrameShader != null && lumaPreviewLutTextureId != 0
+    }
+
+    private fun renderLumaPreview(
+        sourceTextureId: Int,
+        width: Int,
+        height: Int,
+        settings: LumaEngineSettings,
+        timestampNs: Long,
+    ): Int {
+        if (sourceTextureId == 0) return sourceTextureId
+        return try {
+            check(ensureLumaPreviewResources(width, height, settings)) {
+                "Luma preview resources are unavailable"
+            }
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, lumaPreviewFboId)
+            GLES30.glViewport(0, 0, width, height)
+            GLES30.glDisable(GLES30.GL_BLEND)
+            GLES30.glClearColor(0f, 0f, 0f, 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            checkNotNull(lumaPreviewFrameShader).draw(
+                texture = sourceTextureId,
+                texMatrix = lumaPreviewIdentityTextureMatrix,
+                geom = lumaPreviewIdentityGeometry,
+                outW = width,
+                outH = height,
+                p = settings.shadeParams(),
+                lutTexture = lumaPreviewLutTextureId,
+                lutSize = ColorProfiles.SIZE,
+                monitors = false,
+                engine = settings.engineStage(
+                    seed = ((timestampNs / 1_000_000L) % 100_000L).toFloat(),
+                ),
+            )
+            val glError = GLES30.glGetError()
+            check(glError == GLES30.GL_NO_ERROR) { "Luma preview draw failed: GL error=$glError" }
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            if (!lumaPreviewFailureLogged) {
+                lumaPreviewFailureLogged = true
+                PLog.i(
+                    TAG,
+                    "LUMA_PREVIEW active: mode=$lumaPreviewCaptureMode " +
+                        "look=${settings.look.name} lutMix=${settings.lutMix}",
+                )
+            }
+            lumaPreviewTextureId
+        } catch (error: Exception) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            if (!lumaPreviewFailureLogged) {
+                lumaPreviewFailureLogged = true
+                PLog.e(TAG, "LUMA_PREVIEW failed; showing Camera Pro preview without Luma", error)
+            }
+            sourceTextureId
+        }
     }
 
     private fun isMainFboReady(width: Int, height: Int): Boolean {
@@ -1308,6 +1535,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         }
 
         val liveRecorder = livePhotoRecorder
+        val lumaSettingsForPreview = lumaPreviewSettings
+        val lumaPreviewEnabled = isLumaPreviewEnabled(lumaSettingsForPreview)
         val hdfEnabled = halation > 0.001f
         val halationEnabled = redHalation > 0.001f
         val bloomEnabled = bloom > 0.001f
@@ -1334,6 +1563,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             postProcessEffectEnabled ||
             clarityEnabled ||
             filmGrainEnabled ||
+            lumaPreviewEnabled ||
             eyeFocusSamplingNeeded ||
             hasDualLayer ||
             quickMenuGlassActive ||
@@ -1461,6 +1691,18 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                     params = getCurrentRecipeParams(),
                     sharedContext = EGL14.eglGetCurrentContext(),
                     sharedDisplay = EGL14.eglGetCurrentDisplay()
+                )
+            }
+
+            // Live Photo keeps Camera Pro's existing encoder input. Luma is applied
+            // to the live display path and subsequent FinalDisplay preview captures.
+            if (lumaPreviewEnabled) {
+                currentTexId = renderLumaPreview(
+                    sourceTextureId = currentTexId,
+                    width = currentWidth,
+                    height = currentHeight,
+                    settings = lumaSettingsForPreview,
+                    timestampNs = currentFrameTimestampNs,
                 )
             }
 
@@ -4303,6 +4545,14 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             GLES30.glDeleteTextures(1, intArrayOf(stackTextureId), 0)
             stackTextureId = 0
         }
+        lumaPreviewFrameShader?.release()
+        lumaPreviewFrameShader = null
+        if (lumaPreviewLutTextureId != 0) {
+            GLES30.glDeleteTextures(1, intArrayOf(lumaPreviewLutTextureId), 0)
+            lumaPreviewLutTextureId = 0
+        }
+        lumaPreviewUploadedLook = null
+        releaseLumaPreviewFramebuffer()
         basicToneTextures.release()
         mgcEisHardwareBufferRenderer.release()
         mgcEisYuvRenderer.release()

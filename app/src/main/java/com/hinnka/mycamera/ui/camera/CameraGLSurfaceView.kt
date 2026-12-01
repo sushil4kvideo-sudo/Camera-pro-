@@ -26,6 +26,7 @@ import com.hinnka.mycamera.stabilization.normalizeStabilizationLookahead
 import com.hinnka.mycamera.stabilization.normalizeStabilizationStrength
 import com.hinnka.mycamera.utils.PLog
 import com.hinnka.mycamera.video.VideoLogProfile
+import com.hinnka.mycamera.video.CaptureMode
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import java.util.concurrent.atomic.AtomicBoolean
@@ -55,6 +56,7 @@ class CameraGLSurfaceView @JvmOverloads constructor(
     )
 
     private val renderer: LutRenderer = LutRenderer(context.applicationContext)
+    @Volatile private var currentCaptureMode = CaptureMode.PHOTO
     private val pendingTopOffZoomCrop = AtomicReference<PendingTopOffZoomCrop?>(null)
     private val topOffZoomCropUpdateQueued = AtomicBoolean(false)
     private var currentStabilizationCoordinator: RealtimeStabilizationCoordinator? = null
@@ -641,6 +643,22 @@ class CameraGLSurfaceView @JvmOverloads constructor(
     fun setVideoLogProfile(profile: VideoLogProfile) {
         renderer.videoLogProfile = profile
         requestRender()
+    }
+
+    fun setCaptureMode(mode: CaptureMode) {
+        if (currentCaptureMode == mode) return
+        currentCaptureMode = mode
+        queueEvent {
+            renderer.setCaptureMode(mode)
+            requestRender()
+        }
+    }
+
+    fun refreshLumaPreview() {
+        queueEvent {
+            renderer.refreshLumaPreviewSettings()
+            requestRender()
+        }
     }
 
     override fun onPause() {

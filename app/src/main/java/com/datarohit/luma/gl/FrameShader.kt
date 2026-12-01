@@ -442,7 +442,17 @@ vec3 bokeh(vec2 uv, float r) {
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 
 vec3 colorEngine(vec3 c, vec2 p) {
-    if (uTone == 0) return c * uBalance;
+    if (uTone == 0) {
+        // Display-referred Luma looks still need their grain stage. Returning immediately
+        // here used to skip grain entirely for the Camera Pro SDR photo/video adapters.
+        vec3 d = clamp(c * uBalance, 0.0, 1.0);
+        if (uGrain > 0.0) {
+            float n = hash12(gl_FragCoord.xy + uSeed) +
+                hash12(gl_FragCoord.yx * 1.37 + uSeed) - 1.0;
+            d += n * uGrain * (1.0 - smoothstep(0.05, 0.6, luma(d)));
+        }
+        return clamp(d, 0.0, 1.0);
+    }
     vec3 lin = (uInLog == 2 ? c : (uInLog == 1 ? logDecode(c) : srgbDecode(c))) * uBalance;
     if (uTone == 2) return logEncode(lin);
     if (uTone == 3) return hlgOetf(clamp(hdrScene(lin) * 0.2647, 0.0, 1.0));
