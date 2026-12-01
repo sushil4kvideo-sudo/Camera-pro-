@@ -205,6 +205,7 @@ public:
   void setActiveArraySize(int width, int height);
   void setCropWindowSize(int width, int height);
   void setStabilizationStrength(double strength);
+  bool setPositionLockCropZoom(double zoom);
 
   int numStrips() const;
   int numFramesToLookAhead() const;
