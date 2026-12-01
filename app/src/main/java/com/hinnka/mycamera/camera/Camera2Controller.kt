@@ -3967,7 +3967,7 @@ class Camera2Controller(private val context: Context) {
         // Manual/half-manual exposure can only be controlled by this loop when the sensor
         // really supports MANUAL_SENSOR. Otherwise Camera2 AE remains the sole controller.
         if (!isManualSensorSupported ||
-            !availableAeModes.contains(CaptureRequest.CONTROL_AE_MODE_OFF) ||
+            !availableAeModes.contains(CaptureRequest.CONTROL_AE_MODE_OFF)
         ) {
             return
         }
