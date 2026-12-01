@@ -391,6 +391,11 @@ class Camera2Controller(private val context: Context) {
     private val _positionLockPreviewTransitionReleaseAfterTimestampNs = MutableStateFlow<Long?>(null)
     val positionLockPreviewTransitionReleaseAfterTimestampNsFlow: StateFlow<Long?> =
         _positionLockPreviewTransitionReleaseAfterTimestampNs.asStateFlow()
+    private val _positionLockPreviewTransitionApplyAfterTimestampNs = MutableStateFlow<Long?>(null)
+    val positionLockPreviewTransitionApplyAfterTimestampNsFlow: StateFlow<Long?> =
+        _positionLockPreviewTransitionApplyAfterTimestampNs.asStateFlow()
+    @Volatile private var positionLockPreviewTransitionEnabling = false
+    @Volatile private var pendingPositionLockPreviewTransitionCropZoom: Float? = null
     @Volatile private var positionLockPreviewTransitionAwaitingCameraFrame = false
     private val _positionLockMinimumDisplayZoomRatio = MutableStateFlow(1f)
     val positionLockMinimumDisplayZoomRatioFlow: StateFlow<Float> =
@@ -1646,11 +1651,18 @@ class Camera2Controller(private val context: Context) {
                 val handoffTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP)
                 if (handoffTimestampNs != null && handoffTimestampNs > 0L) {
                     positionLockPreviewTransitionAwaitingCameraFrame = false
-                    _positionLockPreviewTransitionReleaseAfterTimestampNs.value = handoffTimestampNs
+                    if (positionLockPreviewTransitionEnabling) {
+                        positionLockPreviewTransitionEnabling = false
+                        _positionLockPreviewTransitionCropZoom.value =
+                            pendingPositionLockPreviewTransitionCropZoom
+                        _positionLockPreviewTransitionApplyAfterTimestampNs.value = handoffTimestampNs
+                    } else {
+                        _positionLockPreviewTransitionReleaseAfterTimestampNs.value = handoffTimestampNs
+                    }
                     PLog.i(
                         TAG,
                         "Position Lock Camera2 zoom applied; waiting for matching preview buffer: " +
-                            "timestampNs=$handoffTimestampNs, " +
+                            "timestampNs=$handoffTimestampNs, enabling=$positionLockPreviewTransitionEnabling, " +
                             "appliedZoom=${result.get(CaptureResult.CONTROL_ZOOM_RATIO)}, " +
                             "appliedCrop=${result.get(CaptureResult.SCALER_CROP_REGION)?.toShortString()}",
                     )
@@ -11057,6 +11069,9 @@ class Camera2Controller(private val context: Context) {
                 _positionLockMaximumDisplayZoomRatio.value = 20f
                 _positionLockPreviewTransitionCropZoom.value = null
                 _positionLockPreviewTransitionReleaseAfterTimestampNs.value = null
+                _positionLockPreviewTransitionApplyAfterTimestampNs.value = null
+                pendingPositionLockPreviewTransitionCropZoom = null
+                positionLockPreviewTransitionEnabling = false
                 positionLockPreviewTransitionAwaitingCameraFrame = false
             }
         }
@@ -11181,9 +11196,14 @@ class Camera2Controller(private val context: Context) {
             _positionLockMaximumDisplayZoomRatio.value = positionLockMaximumDisplayZoomRatio
             // Publish the software crop before Camera2 switches its request to the full
             // sensor stream, so the first 1x frame is never shown to the user.
-            _positionLockPreviewTransitionCropZoom.value = anchorCropZoom
+            // Keep the old zoomed frame untouched until Camera2 starts delivering the
+            // new full-sensor stream. Apply the software crop on that stream's first frame.
+            _positionLockPreviewTransitionCropZoom.value = null
             _positionLockPreviewTransitionReleaseAfterTimestampNs.value = null
-            positionLockPreviewTransitionAwaitingCameraFrame = false
+            _positionLockPreviewTransitionApplyAfterTimestampNs.value = Long.MAX_VALUE
+            pendingPositionLockPreviewTransitionCropZoom = anchorCropZoom
+            positionLockPreviewTransitionEnabling = true
+            positionLockPreviewTransitionAwaitingCameraFrame = true
         } else {
             // Restore the same displayed zoom on the normal Camera2 path. The physical
             // sensor selected for Position Lock remains selected; only its device zoom resumes.
@@ -11205,8 +11225,11 @@ class Camera2Controller(private val context: Context) {
             // the temporary 1x sensor frame and looks like a zoom-out/zoom-in animation.
             _positionLockPreviewTransitionCropZoom.value =
                 _positionLockCropZoom.value.takeIf { it.isFinite() && it >= 1f } ?: 1f
-            positionLockPreviewTransitionAwaitingCameraFrame = true
+            _positionLockPreviewTransitionApplyAfterTimestampNs.value = null
             _positionLockPreviewTransitionReleaseAfterTimestampNs.value = null
+            pendingPositionLockPreviewTransitionCropZoom = null
+            positionLockPreviewTransitionEnabling = false
+            positionLockPreviewTransitionAwaitingCameraFrame = true
             positionLockAnchorDisplayZoomRatio = restoredDisplayZoom
             positionLockMinimumDisplayZoomRatio = 1f
             positionLockMaximumDisplayZoomRatio = 20f
@@ -11239,6 +11262,14 @@ class Camera2Controller(private val context: Context) {
 
     /** Called by the GL renderer after it presents the first Camera2 frame at restored zoom. */
     fun completePositionLockPreviewTransition() {
+        if (_positionLockPreviewTransitionApplyAfterTimestampNs.value != null) {
+            // The first full-sensor frame now has the matching software crop. Keep that crop
+            // latched while Position Lock remains active; only clear its activation marker.
+            _positionLockPreviewTransitionApplyAfterTimestampNs.value = null
+            pendingPositionLockPreviewTransitionCropZoom = null
+            PLog.i(TAG, "Position Lock crop activated on the matching full-sensor preview frame")
+            return
+        }
         if (_positionLockPreviewTransitionReleaseAfterTimestampNs.value == null) return
         _positionLockPreviewTransitionReleaseAfterTimestampNs.value = null
         _positionLockPreviewTransitionCropZoom.value = null
