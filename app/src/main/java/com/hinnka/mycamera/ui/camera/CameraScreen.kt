@@ -1660,9 +1660,11 @@ fun CameraScreen(
                     )
 
                     if (isVideoMode || topOffPositionLockActive) {
-                        val canTogglePositionLock =
-                            !state.videoRecordingState.isRecording &&
-                                !state.videoRecordingState.isProcessing
+                        val canTogglePositionLock = canTogglePositionLockDuringRecording(
+                            isRecording = state.videoRecordingState.isRecording,
+                            isProcessing = state.videoRecordingState.isProcessing,
+                            positionLockActive = topOffPositionLockActive,
+                        )
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
