@@ -10934,10 +10934,15 @@ class Camera2Controller(private val context: Context) {
 
     fun isTopOffPositionLockAvailable(): Boolean {
         val current = _state.value
+        val stateSaysRecording = current.videoRecordingState.isRecording
+        val recorderIsRecording = videoRecorder.isRecording()
+        // A recording-state mismatch means start/stop is still in flight. Do not
+        // replace the encoder input until both sides agree that the take is active.
         if (current.captureMode != CaptureMode.VIDEO ||
             current.videoConfig.fps == VideoFpsPreset.FPS_120 ||
-            current.videoRecordingState.isRecording || current.videoRecordingState.isProcessing ||
-            videoRecorder.isRecording() || spatialVideoRecorder.isRecording() ||
+            current.videoRecordingState.isProcessing ||
+            stateSaysRecording != recorderIsRecording ||
+            spatialVideoRecorder.isRecording() ||
             spatialVideoTelephotoRecorder.isRecording() || spatialVideoEnabled ||
             dualCaptureEnabled || dualAspectRecordingActive ||
             !isTopOffZoomAvailable()
@@ -10966,6 +10971,35 @@ class Camera2Controller(private val context: Context) {
             runCatching { it.getOpenCameraId() }.getOrNull()
         }
 
+        val recordingActive = _state.value.videoRecordingState.isRecording &&
+            videoRecorder.isRecording()
+        if (recordingActive && _topOffPositionLockActive.value) {
+            // Stop the old repeating request before releasing its SurfaceTexture.
+            // The encoder, muxer and audio track remain alive while the renderer is
+            // recreated with the timestamp-matched MGC YUV input.
+            captureSession?.let { session ->
+                runCatching { session.stopRepeating() }
+                    .onFailure {
+                        PLog.w(TAG, "Position Lock recording transition could not stop old repeating request", it)
+                    }
+                safeCloseCaptureSession(session, "Position Lock enabled during active recording")
+            }
+
+            val rendererReady = videoRecorder.enablePositionLockDuringRecording(
+                _positionLockCropZoom.value,
+            )
+            if (!rendererReady) {
+                PLog.e(TAG, "Position Lock activation failed; restoring the previous recording input path")
+                _topOffPositionLockActive.value = false
+                _positionLockCropZoom.value = 1f
+                positionLockAnchorCropZoom = 1f
+                positionLockMinimumDisplayZoomRatio = 1f
+                positionLockMaximumDisplayZoomRatio = 20f
+                _positionLockMinimumDisplayZoomRatio.value = 1f
+                _positionLockMaximumDisplayZoomRatio.value = 20f
+            }
+        }
+
         // A lock toggle changes physical output routing, not the CameraDevice.
         // Keep the open device alive and replace only its capture session so the
         // preview does not perform a full close/open cycle or reset the visible zoom.
@@ -10983,11 +11017,13 @@ class Camera2Controller(private val context: Context) {
                         currentState.captureMode == CaptureMode.PHOTO) &&
                     shouldUseLogicalMultiCameraZoom(currentState, selectedCamera)
 
-            if (recreateSessionForPhysicalZoomIfNeeded(currentState)) {
+            if (!recordingActive && recreateSessionForPhysicalZoomIfNeeded(currentState)) {
                 PLog.i(TAG, "Position Lock $reason: physical output changed without reopening CameraDevice")
                 return
             }
 
+            // Active recordings need the matching renderer and YUV reader configured
+            // together; do not take the lightweight physical-output-only shortcut.
             createPreviewSession(openGeneration = cameraOpenGeneration)
             PLog.i(TAG, "Position Lock $reason: reused the active CameraDevice")
             return
@@ -10996,7 +11032,7 @@ class Camera2Controller(private val context: Context) {
         if (texture != null) {
             // Independent public camera IDs still require a device handoff. Preserve
             // the state zoom; never reset the displayed zoom as part of this transition.
-            openCamera(texture, preserveVideoRecording = false)
+            openCamera(texture, preserveVideoRecording = recordingActive)
         } else if (cameraDevice != null && previewSurface != null) {
             createPreviewSession(openGeneration = cameraOpenGeneration)
         } else {
