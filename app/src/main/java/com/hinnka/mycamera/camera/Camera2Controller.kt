@@ -777,6 +777,10 @@ class Camera2Controller(private val context: Context) {
     private var awbColorTemperatureRange: Range<Int>? = null
     private var lastWhiteBalanceResult: WhiteBalanceResultSnapshot? = null
     private var manualWhiteBalanceAnchor: ManualWhiteBalanceAnchor? = null
+    private var timeAwareAwbEnabled = false
+    private var timeAwareAwbBaseGains: RggbChannelVector? = null
+    private var timeAwareAwbGains: RggbChannelVector? = null
+    private var timeAwareAwbCameraKey: String = ""
     @Volatile
     private var requestedRawCaptureEnabled = false
     private var isRawSupported = false
@@ -1810,6 +1814,18 @@ class Camera2Controller(private val context: Context) {
             val awbMode = result.get(CaptureResult.CONTROL_AWB_MODE) ?: _state.value.awbMode
             val whiteBalanceResult = readWhiteBalanceResult(result, awbMode)
             lastWhiteBalanceResult = whiteBalanceResult
+            val activeAwbCameraKey = activeOutputPhysicalCameraId ?: _state.value.currentCameraId
+            if (timeAwareAwbCameraKey != activeAwbCameraKey) {
+                timeAwareAwbCameraKey = activeAwbCameraKey
+                timeAwareAwbBaseGains = null
+                timeAwareAwbGains = null
+            }
+            if (timeAwareAwbEnabled &&
+                awbMode == CameraMetadata.CONTROL_AWB_MODE_AUTO &&
+                timeAwareAwbBaseGains == null
+            ) {
+                timeAwareAwbBaseGains = whiteBalanceResult.gains
+            }
             val actualAwbTemperature =
                 whiteBalanceResult.colorTemperature ?: whiteBalanceResult.gains?.let(::estimateKelvinFromRggbGains)
             val actualAwbGains = whiteBalanceResult.gains?.toStateGains()
@@ -6730,6 +6746,24 @@ class Camera2Controller(private val context: Context) {
         isCapture: Boolean
     ) {
         val requestedMode = state.awbMode
+        val intelligentGains = timeAwareAwbGains.takeIf {
+            timeAwareAwbEnabled &&
+                requestedMode != CameraMetadata.CONTROL_AWB_MODE_OFF &&
+                manualWhiteBalanceAnchor == null &&
+                supportsManualMatrixWhiteBalance()
+        }
+        val intelligentTransform = intelligentGains?.let(::buildColorMatrixWhiteBalanceTransform)
+        if (intelligentGains != null && intelligentTransform != null) {
+            // Model-assisted AWB is layered over Camera2's calibrated sensor colour matrix.
+            // AE, AF, exposure compensation and metering remain fully controlled by the HAL.
+            builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
+            builder.set(CaptureRequest.CONTROL_AWB_LOCK, false)
+            builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
+            builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, intelligentGains)
+            builder.set(CaptureRequest.COLOR_CORRECTION_TRANSFORM, intelligentTransform)
+            return
+        }
+
         val awbMode = if (availableAwbModes.isEmpty() || requestedMode in availableAwbModes) {
             requestedMode
         } else {
@@ -8354,6 +8388,8 @@ class Camera2Controller(private val context: Context) {
             CameraMetadata.CONTROL_AWB_MODE_AUTO
         }
 
+        timeAwareAwbGains = null
+        timeAwareAwbBaseGains = null
         if (normalizedMode == CameraMetadata.CONTROL_AWB_MODE_OFF) {
             val snapshot = lastWhiteBalanceResult
             if (!canAdjustManualWhiteBalance(snapshot)) {
@@ -10240,6 +10276,68 @@ class Camera2Controller(private val context: Context) {
         )
         previewRequestBuilder?.apply {
             applyWhiteBalanceSettings(this, _state.value, isCapture = false)
+            updatePreview()
+        }
+    }
+
+    fun setTimeAwareAwbEnabled(enabled: Boolean) {
+        val handler = cameraHandler
+        if (handler != null && Looper.myLooper() != handler.looper) {
+            handler.post { setTimeAwareAwbEnabled(enabled) }
+            return
+        }
+        if (timeAwareAwbEnabled == enabled) return
+        timeAwareAwbEnabled = enabled
+        timeAwareAwbGains = null
+        timeAwareAwbBaseGains = if (enabled) lastWhiteBalanceResult?.gains else null
+        previewRequestBuilder?.apply {
+            applyWhiteBalanceSettings(this, _state.value, isCapture = false)
+            updatePreview()
+        }
+        PLog.i(TAG, "Time-Aware AWB ${if (enabled) "enabled" else "disabled"}")
+    }
+
+    fun applyTimeAwareAwbEstimate(illuminantRgb: FloatArray, confidence: Float) {
+        val handler = cameraHandler
+        if (handler != null && Looper.myLooper() != handler.looper) {
+            handler.post { applyTimeAwareAwbEstimate(illuminantRgb, confidence) }
+            return
+        }
+        if (!timeAwareAwbEnabled ||
+            illuminantRgb.size < 3 ||
+            illuminantRgb.any { !it.isFinite() || it <= 0f }
+        ) return
+
+        val state = _state.value
+        if (state.awbMode != CameraMetadata.CONTROL_AWB_MODE_AUTO ||
+            manualWhiteBalanceAnchor != null ||
+            state.videoConfig.shouldLockWhiteBalance(
+                captureMode = state.captureMode,
+                isRecording = state.videoRecordingState.isRecording
+            ) ||
+            !supportsManualMatrixWhiteBalance()
+        ) return
+
+        val base = timeAwareAwbBaseGains ?: lastWhiteBalanceResult?.gains?.also {
+            timeAwareAwbBaseGains = it
+        } ?: return
+        val green = illuminantRgb[1].coerceAtLeast(1e-4f)
+        val redCorrection = (green / illuminantRgb[0]).coerceIn(0.85f, 1.18f)
+        val blueCorrection = (green / illuminantRgb[2]).coerceIn(0.85f, 1.18f)
+        // The upstream checkpoint was trained on S24 Ultra RAW. Keep cross-sensor correction
+        // deliberately conservative until a per-lens colour-chart calibration is available.
+        val blend = (confidence.coerceIn(0.15f, 0.65f) / 0.65f) * 0.32f
+        val redGain = (base.red * (1f + (redCorrection - 1f) * blend))
+            .coerceIn(base.red * 0.88f, base.red * 1.12f)
+        val blueGain = (base.blue * (1f + (blueCorrection - 1f) * blend))
+            .coerceIn(base.blue * 0.88f, base.blue * 1.12f)
+        val target = RggbChannelVector(redGain, base.greenEven, base.greenOdd, blueGain)
+        if (timeAwareAwbGains == target) return
+        if (buildColorMatrixWhiteBalanceTransform(target) == null) return
+
+        timeAwareAwbGains = target
+        previewRequestBuilder?.apply {
+            applyWhiteBalanceSettings(this, state, isCapture = false)
             updatePreview()
         }
     }
