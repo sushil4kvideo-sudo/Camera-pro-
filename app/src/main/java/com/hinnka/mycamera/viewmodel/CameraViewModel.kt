@@ -3615,6 +3615,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.positionLockPreviewTransitionCropZoomFlow
     val positionLockPreviewTransitionReleaseAfterTimestampNs =
         cameraController.positionLockPreviewTransitionReleaseAfterTimestampNsFlow
+    val positionLockPreviewTransitionApplyAfterTimestampNs =
+        cameraController.positionLockPreviewTransitionApplyAfterTimestampNsFlow
     val positionLockMinimumDisplayZoomRatio =
         cameraController.positionLockMinimumDisplayZoomRatioFlow
     val positionLockMaximumDisplayZoomRatio =
@@ -3707,7 +3709,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             positionLockCropZoom.value
         }
-        glSurfaceView?.setPositionLockTransitionCropZoom(transitionCropZoom)
+        if (enabled) {
+            // The current viewfinder is already at the requested hardware zoom. Defer
+            // software crop until the replacement full-sensor frame arrives.
+            glSurfaceView?.setPositionLockTransitionCropZoom(
+                zoomRatio = null,
+                applyAfterTimestampNs = Long.MAX_VALUE,
+            )
+        } else {
+            glSurfaceView?.setPositionLockTransitionCropZoom(transitionCropZoom)
+        }
         val changed = cameraController.setTopOffPositionLockActive(
             enabled = enabled,
             cropZoom = cropZoom,
