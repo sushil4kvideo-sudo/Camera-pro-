@@ -99,6 +99,8 @@ fun CameraPreviewGL(
     videoPreviewPositionLockEnabled: Boolean = false,
     videoPreviewPositionLockZoom: Float = POSITION_LOCK_CROP_ZOOM,
     videoPreviewPositionLockTransitionCropZoom: Float? = null,
+    videoPreviewPositionLockTransitionReleaseAfterTimestampNs: Long? = null,
+    onPositionLockPreviewTransitionFrameApplied: (() -> Unit)? = null,
     videoPreviewStabilizationStrength: Float = 0f,
     videoPreviewStabilizationLookahead: Int = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD,
     modifier: Modifier = Modifier
@@ -110,6 +112,8 @@ fun CameraPreviewGL(
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     val currentOnPositionLockSensorCropUpdated by rememberUpdatedState(onPositionLockSensorCropUpdated)
+    val currentOnPositionLockPreviewTransitionFrameApplied by
+        rememberUpdatedState(onPositionLockPreviewTransitionFrameApplied)
 
     // AWB/CCM changes update only the engine pass, not the entire Compose/LUT layer.
     LaunchedEffect(glSurfaceViewRef, enginePreviewPlan, resumeGeneration) {
@@ -185,6 +189,9 @@ fun CameraPreviewGL(
                             this.onPositionLockSensorCropUpdated = { crop ->
                                 currentOnPositionLockSensorCropUpdated?.invoke(crop)
                             }
+                            this.onPositionLockPreviewTransitionFrameApplied = {
+                                currentOnPositionLockPreviewTransitionFrameApplied?.invoke()
+                            }
                             // 通知 GLSurfaceView 已准备好
                             onGLSurfaceViewReady?.invoke(this)
                         }
@@ -193,6 +200,9 @@ fun CameraPreviewGL(
                         // 更新闭包捕获的状态
                         glSurfaceView.onPositionLockSensorCropUpdated = { crop ->
                             currentOnPositionLockSensorCropUpdated?.invoke(crop)
+                        }
+                        glSurfaceView.onPositionLockPreviewTransitionFrameApplied = {
+                            currentOnPositionLockPreviewTransitionFrameApplied?.invoke()
                         }
                         glSurfaceView.onSurfaceReady = { _ ->
                             if (glSurfaceViewRef !== glSurfaceView) {
@@ -286,6 +296,7 @@ fun CameraPreviewGL(
                         )
                         glSurfaceView.setPositionLockTransitionCropZoom(
                             videoPreviewPositionLockTransitionCropZoom,
+                            videoPreviewPositionLockTransitionReleaseAfterTimestampNs,
                         )
 
                         // 强制在所有的条件分支之外读取这几个 State，让 Compose 确保能监听到变化！
