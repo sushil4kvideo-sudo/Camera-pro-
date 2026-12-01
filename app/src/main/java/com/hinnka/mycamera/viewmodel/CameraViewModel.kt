@@ -22,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hinnka.mycamera.camera.*
+import com.hinnka.mycamera.awb.TimeAwareAwbCaptureData
+import com.hinnka.mycamera.awb.TimeAwareAwbProcessor
 import com.hinnka.mycamera.data.ContentRepository
 import com.hinnka.mycamera.data.CameraFeaturePreferencesUpdate
 import com.hinnka.mycamera.data.CaptureButtonStyle
@@ -609,6 +611,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val oppoPhotoSettingsRepository = OppoPhotoSettingsRepository(application)
     val oppoPhotoSettings: StateFlow<OppoPhotoSettings> = oppoPhotoSettingsRepository.settings
     private val previewEyeFocusProcessor = PreviewEyeFocusProcessor(application)
+    private val timeAwareAwbProcessor = TimeAwareAwbProcessor(application)
     // 计费管理器
     private val billingManager = com.hinnka.mycamera.billing.BillingManagerImpl(application)
     val isPurchased = billingManager.isPurchased
@@ -643,6 +646,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     frameCount = settings.refocusFrameCount,
                 )
             }
+        }
+        viewModelScope.launch {
+            userPreferencesRepository.userPreferences
+                .map { it.timeAwareAwbEnabled }
+                .distinctUntilChanged()
+                .collect { enabled -> cameraController.setTimeAwareAwbEnabled(enabled) }
         }
     }
 
@@ -1979,6 +1988,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val videoWhiteBalanceLockEnabled: StateFlow<Boolean> = userPreferencesRepository.userPreferences
         .map { it.videoWhiteBalanceLockEnabled }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val timeAwareAwbEnabled: StateFlow<Boolean> = userPreferencesRepository.userPreferences
+        .map { it.timeAwareAwbEnabled }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val keepUltraWideAeReady: StateFlow<Boolean> = userPreferencesRepository.userPreferences
         .map { it.keepUltraWideAeReady }
@@ -4719,6 +4731,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setTimeAwareAwbEnabled(enabled: Boolean) {
+        cameraController.setTimeAwareAwbEnabled(enabled)
+        viewModelScope.launch {
+            userPreferencesRepository.saveTimeAwareAwbEnabled(enabled)
+        }
+    }
+
     fun setKeepUltraWideAeReady(enabled: Boolean) {
         cameraController.setKeepUltraWideAeReady(enabled)
         viewModelScope.launch {
@@ -5431,6 +5450,41 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun handleHighlightPointUpdate(x: Float, y: Float) {
         cameraController.updateHighlightPoint(x, y)
+    }
+
+    fun handleTimeAwareAwbInputUpdate(bitmap: Bitmap) {
+        val cameraState = state.value
+        if (!timeAwareAwbEnabled.value ||
+            !cameraState.isPreviewActive ||
+            cameraState.isCapturing ||
+            cameraState.awbMode != android.hardware.camera2.CameraMetadata.CONTROL_AWB_MODE_AUTO
+        ) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return
+        }
+
+        val captureData = TimeAwareAwbCaptureData(
+            iso = cameraState.iso.coerceAtLeast(1),
+            exposureTimeNs = cameraState.shutterSpeed.coerceAtLeast(1L),
+            flashFired = cameraState.flashMode == android.hardware.camera2.CameraMetadata.FLASH_MODE_TORCH,
+            latitude = cameraState.latitude,
+            longitude = cameraState.longitude,
+        )
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                val estimate = timeAwareAwbProcessor.process(bitmap, captureData)
+                if (estimate != null && timeAwareAwbEnabled.value) {
+                    cameraController.applyTimeAwareAwbEstimate(
+                        illuminantRgb = estimate.illuminantRgb,
+                        confidence = estimate.confidence,
+                    )
+                }
+            } catch (_: Exception) {
+                // A failed model frame must never interrupt camera preview or native AWB.
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        }
     }
 
     fun handleEyeFocusInputUpdate(frame: EyeFocusPreviewFrame) {

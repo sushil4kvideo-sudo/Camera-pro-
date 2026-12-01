@@ -51,6 +51,15 @@ jobs:
             echo "BUILT_IN_API_KEY secret is not configured; using the safe build placeholder."
           fi
 
+      - name: Set up Python for Time-Aware AWB model export
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install CPU PyTorch for AWB checkpoint conversion
+        run: |
+          python -m pip install --disable-pip-version-check --no-cache-dir torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 

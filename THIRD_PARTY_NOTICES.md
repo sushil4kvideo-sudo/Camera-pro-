@@ -1,0 +1,13 @@
+# Third-party notices
+
+## Time-Aware Auto White Balance
+
+The pretrained checkpoint at `app/src/main/assets/time_aware_awb/model-awb.pt` and the model architecture/feature-construction integration are derived from:
+
+- Project: https://github.com/SamsungLabs/time-aware-awb
+- Paper: *Time-Aware Auto White Balance in Mobile Photography*, ICCV 2025
+- Copyright: Copyright (c) 2025 Samsung Electronics Co., Ltd.
+- License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0). See the upstream `LICENSE.md`: https://github.com/SamsungLabs/time-aware-awb/blob/main/LICENSE.md
+- Changes: The model is executed by a Kotlin CPU inference implementation in this app; the checkpoint is converted to a flat float32 asset at build time. Preview-image input and camera-control integration are adaptations for Camera-pro and are not the upstream Android implementation.
+
+This notice is not legal advice. The upstream license restricts commercial use and requires attribution. Obtain separate permission from the rights holder before commercial distribution or use.

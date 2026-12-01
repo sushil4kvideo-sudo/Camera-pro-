@@ -66,6 +66,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         private const val EYE_FOCUS_MIN_SAMPLE_INTERVAL_NS =
             (1_000_000_000L + EYE_FOCUS_MAX_SAMPLE_FPS - 1L) / EYE_FOCUS_MAX_SAMPLE_FPS
         private const val EYE_FOCUS_INITIAL_SAMPLE_INTERVAL_NS = 100_000_000L
+        private const val TIME_AWARE_AWB_SAMPLE_INTERVAL_NS = 1_000_000_000L
+        private const val TIME_AWARE_AWB_SAMPLE_MAX_LONG_EDGE = 320
         private const val EYE_FOCUS_MAX_SAMPLE_INTERVAL_NS = 5_000_000_000L
         private const val EYE_FOCUS_TIMING_EMA_ALPHA = 0.25
         private const val EYE_FOCUS_TIMING_HEADROOM = 1.15
@@ -320,6 +322,9 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
 
     @Volatile
     var isEyeFocusBusy: Boolean = false
+
+    @Volatile
+    var timeAwareAwbOnly: Boolean = false
 
     @Volatile
     var onEyeFocusInputAvailable: ((EyeFocusPreviewFrame) -> Unit)? = null
@@ -1503,11 +1508,13 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             if (
                 cameraFrameUpdated &&
                 eyeFocusSamplingNeeded &&
-                sampleTimeNanos - lastEyeFocusSampleTimeNanos >= eyeFocusSampleIntervalNanos
+                sampleTimeNanos - lastEyeFocusSampleTimeNanos >=
+                    if (timeAwareAwbOnly) maxOf(eyeFocusSampleIntervalNanos, TIME_AWARE_AWB_SAMPLE_INTERVAL_NS)
+                    else eyeFocusSampleIntervalNanos
             ) {
                 lastEyeFocusSampleTimeNanos = sampleTimeNanos
                 capturePreviewFrame(
-                    maxLongEdge = EYE_FOCUS_SAMPLE_MAX_LONG_EDGE,
+                    maxLongEdge = if (timeAwareAwbOnly) TIME_AWARE_AWB_SAMPLE_MAX_LONG_EDGE else EYE_FOCUS_SAMPLE_MAX_LONG_EDGE,
                     // 检测使用未套用创意 LUT 的预览，避免极端色彩配方降低人脸置信度。
                     source = PreviewCaptureSource.Original,
                 ) { bitmap ->

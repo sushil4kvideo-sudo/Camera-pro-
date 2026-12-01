@@ -262,6 +262,7 @@ data class UserPreferences(
     val autoVideoHdrEnabled: Boolean = false,
     val videoLensLockEnabled: Boolean = false,
     val videoWhiteBalanceLockEnabled: Boolean = false,
+    val timeAwareAwbEnabled: Boolean = false,
     val keepUltraWideAeReady: Boolean = true,
     val normalVideoUltraWideInstantSwitchEnabled: Boolean = false,
     val videoCodec: com.hinnka.mycamera.video.VideoCodec = com.hinnka.mycamera.video.VideoCodec.H264,
@@ -554,6 +555,7 @@ class UserPreferencesRepository(private val context: Context) {
         private val AUTO_VIDEO_HDR_ENABLED = booleanPreferencesKey("auto_video_hdr_enabled")
         private val VIDEO_LENS_LOCK_ENABLED = booleanPreferencesKey("video_lens_lock_enabled")
         private val VIDEO_WHITE_BALANCE_LOCK_ENABLED = booleanPreferencesKey("video_white_balance_lock_enabled")
+        private val TIME_AWARE_AWB_ENABLED = booleanPreferencesKey("time_aware_awb_enabled")
         private val KEEP_ULTRA_WIDE_AE_READY = booleanPreferencesKey("keep_ultra_wide_ae_ready")
         private val NORMAL_VIDEO_ULTRA_WIDE_INSTANT_SWITCH_ENABLED =
             booleanPreferencesKey("normal_video_ultra_wide_instant_switch_enabled")
@@ -935,6 +937,7 @@ class UserPreferencesRepository(private val context: Context) {
                 autoVideoHdrEnabled = preferences[AUTO_VIDEO_HDR_ENABLED] ?: false,
                 videoLensLockEnabled = preferences[VIDEO_LENS_LOCK_ENABLED] ?: false,
                 videoWhiteBalanceLockEnabled = preferences[VIDEO_WHITE_BALANCE_LOCK_ENABLED] ?: false,
+                timeAwareAwbEnabled = preferences[TIME_AWARE_AWB_ENABLED] ?: false,
                 keepUltraWideAeReady = preferences[KEEP_ULTRA_WIDE_AE_READY] ?: true,
                 normalVideoUltraWideInstantSwitchEnabled =
                     preferences[NORMAL_VIDEO_ULTRA_WIDE_INSTANT_SWITCH_ENABLED] ?: false,
@@ -2494,6 +2497,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun saveVideoWhiteBalanceLockEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[VIDEO_WHITE_BALANCE_LOCK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveTimeAwareAwbEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[TIME_AWARE_AWB_ENABLED] = enabled
         }
     }
 

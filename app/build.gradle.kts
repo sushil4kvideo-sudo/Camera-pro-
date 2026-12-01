@@ -38,6 +38,44 @@ val subjectTrackingModelUrl =
 val subjectTrackingModelSha256 =
     "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb"
 
+/**
+ * SamsungLabs Time-Aware AWB checkpoint exporter.
+ * Local builds without Python/PyTorch retain native Camera2 AWB; CI installs the pinned
+ * CPU PyTorch wheel so the pretrained model is included in the APK.
+ */
+val timeAwareAwbAssetDirectory = layout.buildDirectory.dir("generated/timeAwareAwbAssets")
+val timeAwareAwbModelFile = timeAwareAwbAssetDirectory.map { it.file("time_aware_awb.bin") }
+val timeAwareAwbCheckpoint = file("src/main/assets/time_aware_awb/model-awb.pt")
+val exportTimeAwareAwbModel by tasks.registering {
+    inputs.file(timeAwareAwbCheckpoint)
+    outputs.file(timeAwareAwbModelFile)
+    doLast {
+        val output = timeAwareAwbModelFile.get().asFile
+        if (output.isFile && output.length() == 4898L * 4L) return@doLast
+        output.parentFile.mkdirs()
+        val python = providers.gradleProperty("pythonExecutable").orElse("python3").get()
+        try {
+            val process = ProcessBuilder(
+                python,
+                rootProject.file("tools/export_time_aware_awb.py").absolutePath,
+                timeAwareAwbCheckpoint.absolutePath,
+                output.absolutePath
+            ).redirectErrorStream(true).start()
+            val log = process.inputStream.bufferedReader().use { it.readText() }
+            val exitCode = process.waitFor()
+            if (log.isNotBlank()) logger.lifecycle(log.trim())
+            if (exitCode != 0 || !output.isFile || output.length() != 4898L * 4L) {
+                output.delete()
+                logger.warn("Time-Aware AWB weights were not exported; Camera2 native AWB fallback will be used. Install Python 3 + PyTorch to package the model.")
+            }
+        } catch (error: Exception) {
+            output.delete()
+            logger.warn("Time-Aware AWB exporter unavailable (${error.message}); native Camera2 AWB fallback remains active.")
+
+        }
+    }
+}
+
 val downloadSubjectTrackingModel by tasks.registering {
     inputs.property("modelUrl", subjectTrackingModelUrl)
     inputs.property("modelSha256", subjectTrackingModelSha256)
@@ -277,10 +315,11 @@ android {
 // Package the generated MediaPipe model as a normal Android asset.
 android.sourceSets.getByName("main").assets.srcDir(eyeFocusAssetDirectory)
 android.sourceSets.getByName("main").assets.srcDir(subjectTrackingAssetDirectory)
+android.sourceSets.getByName("main").assets.srcDir(timeAwareAwbAssetDirectory)
 
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("Assets")) {
-        dependsOn(downloadEyeFocusModel, downloadSubjectTrackingModel)
+        dependsOn(downloadEyeFocusModel, downloadSubjectTrackingModel, exportTimeAwareAwbModel)
     }
 }
 

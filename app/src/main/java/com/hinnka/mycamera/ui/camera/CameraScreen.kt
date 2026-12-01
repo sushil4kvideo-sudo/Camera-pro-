@@ -367,6 +367,7 @@ fun CameraScreen(
     val currentVideoRecipeParams by viewModel.currentVideoRecipeParams.collectAsState()
     val videoHdrEnabled by viewModel.videoHdrEnabled.collectAsState()
     val autoVideoHdrEnabled by viewModel.autoVideoHdrEnabled.collectAsState()
+    val timeAwareAwbEnabled by viewModel.timeAwareAwbEnabled.collectAsState()
     val lutSelectorMode by viewModel.lutSelectorMode.collectAsState()
     val activePresetId by viewModel.activePresetId.collectAsState()
     val activePresetModified by viewModel.isActivePresetModified.collectAsState()
@@ -2267,9 +2268,17 @@ fun CameraScreen(
                                 )
                             },
                             onEyeFocusInputAvailable = if (
-                                eyeFocusActive || portraitMaskActive || aiSubjectTrackingActive
+                                eyeFocusActive || portraitMaskActive || aiSubjectTrackingActive || timeAwareAwbEnabled
                             ) {
                                 { frame ->
+                                    if (timeAwareAwbEnabled) {
+                                        val awbCopy = runCatching {
+                                            frame.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                        }.getOrNull()
+                                        if (awbCopy != null) {
+                                            viewModel.handleTimeAwareAwbInputUpdate(awbCopy)
+                                        }
+                                    }
                                     if (aiSubjectTrackingActive) {
                                         val trackingCopy = runCatching {
                                             frame.bitmap.copy(Bitmap.Config.ARGB_8888, false)
@@ -2301,6 +2310,8 @@ fun CameraScreen(
                             livePhotoRecorder = viewModel.livePhotoRecorder,
                             videoLogProfile = state.videoConfig.logProfile,
                             isEyeFocusBusy = viewModel.isEyeFocusBusy,
+                            timeAwareAwbOnly = timeAwareAwbEnabled &&
+                                !eyeFocusActive && !portraitMaskActive && !aiSubjectTrackingActive,
                             isAutoFocus = state.isAutoFocus,
                             focusPeakingEnabled = focusPeakingEnabled && !state.isHyperfocalFocusEnabled,
                             stabilizationCoordinator = viewModel.realtimeStabilizationCoordinator,
