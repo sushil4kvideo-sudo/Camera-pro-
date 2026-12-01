@@ -98,6 +98,7 @@ fun CameraPreviewGL(
     videoPreviewStabilizationEnabled: Boolean = false,
     videoPreviewPositionLockEnabled: Boolean = false,
     videoPreviewPositionLockZoom: Float = POSITION_LOCK_CROP_ZOOM,
+    videoPreviewPositionLockTransitionCropZoom: Float? = null,
     videoPreviewStabilizationStrength: Float = 0f,
     videoPreviewStabilizationLookahead: Int = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD,
     modifier: Modifier = Modifier
@@ -282,6 +283,9 @@ fun CameraPreviewGL(
                                 DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
                             },
                             positionLockCropZoom = videoPreviewPositionLockZoom,
+                        )
+                        glSurfaceView.setPositionLockTransitionCropZoom(
+                            videoPreviewPositionLockTransitionCropZoom,
                         )
 
                         // 强制在所有的条件分支之外读取这几个 State，让 Compose 确保能监听到变化！
