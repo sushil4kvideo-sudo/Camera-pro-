@@ -15,7 +15,7 @@ import kotlin.math.sqrt
  *
  * Upstream: https://github.com/SamsungLabs/time-aware-awb
  * Copyright (c) 2025 Samsung Electronics Co., Ltd.
- * Licensed CC BY-NC 4.0. This integration is experimental and retains attribution.
+ * Licensed CC BY-NC-SA 4.0. This integration is experimental and retains attribution.
  */
 internal class TimeAwareAwbModel(context: Context) {
     private val weights: FloatArray = context.assets.open(MODEL_ASSET).use { stream ->
