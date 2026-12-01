@@ -117,6 +117,10 @@ fun ZoomControlBar(
         if (!isContinuousZooming) return
 
         isContinuousZooming = false
+        // Position Lock is a continuous software crop on one fixed sensor.
+        // Keep the exact freehand value instead of snapping to another lens preset.
+        if (positionLockActive) return
+
         val settlement = settleContinuousZoomStop(
             zoomStops = zoomStops,
             zoomRatio = internalZoomRatio
