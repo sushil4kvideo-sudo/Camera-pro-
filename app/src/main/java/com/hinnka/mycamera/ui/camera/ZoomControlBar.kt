@@ -282,11 +282,17 @@ fun ZoomControlBar(
 internal fun buildVisibleZoomPresets(
     minZoom: Float,
     maxZoom: Float,
+    includeExtendedDigitalPresets: Boolean,
 ): List<Float> {
-    // Keep the horizontal preset strip fixed across devices.
-    // Lens selection is resolved by the zoom handler; do not expose raw
-    // hardware-specific lens ratios or extra digital zoom shortcuts here.
-    return listOf(0.7f, 1f, 2f, 3f).filter { zoom ->
+    // Keep the primary preset strip consistent across devices. Once the user
+    // reaches 3x, restore the extended digital shortcuts that were available
+    // before: 5x and 10x. Do not add hardware-specific lens ratios.
+    val presets = if (includeExtendedDigitalPresets) {
+        listOf(0.7f, 1f, 2f, 3f, 5f, 10f)
+    } else {
+        listOf(0.7f, 1f, 2f, 3f)
+    }
+    return presets.filter { zoom ->
         zoom >= minZoom - 0.001f && zoom <= maxZoom + 0.001f
     }
 }
@@ -312,6 +318,7 @@ private fun ZoomPresetPill(
     val visiblePresets = buildVisibleZoomPresets(
         minZoom = minZoom,
         maxZoom = maxZoom,
+        includeExtendedDigitalPresets = zoomRatio >= 3f,
     )
     val selectedPreset = visiblePresets.firstOrNull { abs(it - zoomRatio) <= 0.05f }
 
