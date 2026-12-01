@@ -16,6 +16,8 @@ internal object MgcEisNativeBridge {
         positionLockCropZoom: Float,
     ): Long
 
+    external fun updatePositionLockCropZoom(handle: Long, cropZoom: Float): Boolean
+
     external fun release(handle: Long)
 
     external fun processGyro(
