@@ -130,7 +130,12 @@ internal class AdaptiveBalancedExposureController(
                     delta = delta.coerceIn(-0.06, 0.06)
                 }
                 if (shadowPriority && delta < 0f) delta = 0f
-                biasEv = (biasEv + delta.toFloat()).coerceIn(MIN_BIAS_EV, MAX_BIAS_EV)
+                val timeLimitedMaxBias = when {
+                    localHour in NIGHT_START_HOUR..23 || localHour in 0..NIGHT_END_HOUR -> 0.08f
+                    localHour in GOLDEN_HOUR_START..GOLDEN_HOUR_END -> 0.18f
+                    else -> MAX_BIAS_EV
+                }
+                biasEv = (biasEv + delta.toFloat()).coerceIn(MIN_BIAS_EV, timeLimitedMaxBias)
                 lastUpdateElapsedMs = nowElapsedMs
                 stableFrames = 0
             }
