@@ -147,6 +147,7 @@ class Camera2Controller(private val context: Context) {
         private const val DEFAULT_HYPERFOCAL_APERTURE = 1.8f
         private const val HYPERFOCAL_COC_DIAGONAL_DIVISOR = 1500.0
         private const val NO_IMAGE_READER_FORMAT = -1
+        private const val ABP_AWB_CONVERGED_FRAMES_REQUIRED = 8
         private const val AWB_TEMPERATURE_MIN = 2000
         private const val AWB_TEMPERATURE_MAX = 8000
         private val FORCED_VENDOR_SESSION_PARAMETER_KEYS = setOf(
@@ -776,6 +777,9 @@ class Camera2Controller(private val context: Context) {
     private var availableColorCorrectionModes: IntArray = intArrayOf()
     private var awbColorTemperatureRange: Range<Int>? = null
     private var lastWhiteBalanceResult: WhiteBalanceResultSnapshot? = null
+    // ABP Pro locks video AWB only after several consecutive converged results.
+    private var adaptiveAwbConvergedFrames = 0
+    private var adaptiveAwbLockActive = false
     private var manualWhiteBalanceAnchor: ManualWhiteBalanceAnchor? = null
     @Volatile
     private var requestedRawCaptureEnabled = false
@@ -1820,6 +1824,9 @@ class Camera2Controller(private val context: Context) {
                 } else {
                     canAdjustManualWhiteBalance(whiteBalanceResult)
                 }
+            if (session === captureSession) {
+                updateAdaptiveWhiteBalanceStability(result)
+            }
             val aperture = result.get(CaptureResult.LENS_APERTURE)
             val focusDistance = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f
 
@@ -1853,6 +1860,42 @@ class Camera2Controller(private val context: Context) {
                     }
                 }
             }
+        }
+    }
+
+    private fun updateAdaptiveWhiteBalanceStability(result: TotalCaptureResult) {
+        val state = _state.value
+        val eligible = state.meteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO &&
+            state.captureMode == CaptureMode.VIDEO &&
+            state.videoRecordingState.isRecording &&
+            state.awbMode == CameraMetadata.CONTROL_AWB_MODE_AUTO &&
+            getActiveOpenCameraCharacteristics()
+                ?.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true
+
+        if (!eligible) {
+            adaptiveAwbConvergedFrames = 0
+            if (adaptiveAwbLockActive) {
+                adaptiveAwbLockActive = false
+                previewRequestBuilder?.let { builder ->
+                    applyAutoWhiteBalanceSettings(builder, state, false)
+                    updatePreview()
+                }
+            }
+            return
+        }
+        if (adaptiveAwbLockActive) return
+
+        when (result.get(CaptureResult.CONTROL_AWB_STATE)) {
+            CaptureResult.CONTROL_AWB_STATE_CONVERGED -> adaptiveAwbConvergedFrames++
+            CaptureResult.CONTROL_AWB_STATE_SEARCHING -> adaptiveAwbConvergedFrames = 0
+        }
+        if (adaptiveAwbConvergedFrames >= ABP_AWB_CONVERGED_FRAMES_REQUIRED) {
+            adaptiveAwbLockActive = true
+            previewRequestBuilder?.let { builder ->
+                applyAutoWhiteBalanceSettings(builder, state, false)
+                updatePreview()
+            }
+            PLog.i(TAG, "ABP_AWB_LOCK engaged after $adaptiveAwbConvergedFrames converged frames")
         }
     }
 
@@ -6736,12 +6779,18 @@ class Camera2Controller(private val context: Context) {
             CameraMetadata.CONTROL_AWB_MODE_AUTO
         }
         builder.set(CaptureRequest.CONTROL_AWB_MODE, awbMode)
-        val shouldLockAwb = state.videoConfig.shouldLockWhiteBalance(
-            captureMode = state.captureMode,
-            isRecording = state.videoRecordingState.isRecording
-        ) &&
-            getActiveOpenCameraCharacteristics()
-                ?.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true
+        val adaptiveVideoAwbLock = state.meteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO &&
+            state.captureMode == CaptureMode.VIDEO &&
+            state.videoRecordingState.isRecording &&
+            state.awbMode == CameraMetadata.CONTROL_AWB_MODE_AUTO &&
+            adaptiveAwbLockActive
+        val shouldLockAwb = (
+            state.videoConfig.shouldLockWhiteBalance(
+                captureMode = state.captureMode,
+                isRecording = state.videoRecordingState.isRecording
+            ) || adaptiveVideoAwbLock
+        ) && getActiveOpenCameraCharacteristics()
+            ?.get(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true
         builder.set(CaptureRequest.CONTROL_AWB_LOCK, shouldLockAwb)
 
         // 自动白平衡：拍照优先高质量色彩校正，预览维持快速路径
@@ -8456,6 +8505,8 @@ class Camera2Controller(private val context: Context) {
             return
         }
         adaptiveBalancedExposureController.reset()
+        adaptiveAwbConvergedFrames = 0
+        adaptiveAwbLockActive = false
         _state.value = _state.value.copy(meteringMode = mode, meteringPoint = null)
         if (mode == MeteringMode.HIGHLIGHT_PRIORITY) {
             highlightPointInitialized = false
@@ -8466,7 +8517,10 @@ class Camera2Controller(private val context: Context) {
         semiAutoExposureSmoother.reset()
         semiAutoMeteringContextKey = null
         lastSemiAutoAdjustmentElapsedMs = 0L
-        previewRequestBuilder?.let { applyExposureSettings(it, _state.value, false) }
+        previewRequestBuilder?.let {
+            applyExposureSettings(it, _state.value, false)
+            applyAutoWhiteBalanceSettings(it, _state.value, false)
+        }
         applyMeteringRegions()
         updatePreview()
         PLog.d(TAG, "测光模式: $mode")
