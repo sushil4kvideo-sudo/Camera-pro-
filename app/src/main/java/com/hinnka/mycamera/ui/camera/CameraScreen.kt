@@ -48,6 +48,9 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size as ComposeSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
@@ -782,8 +785,16 @@ fun CameraScreen(
         }
     }
 
+    fun cancelPreviewTransition() {
+        previewTransitionActive = false
+        previewTransitionRevealing = false
+        previewTransitionAwaitingResume = false
+        previewTransitionSawPause = false
+    }
+
     fun setZoomWithPreviewTransition(targetZoom: Float) {
-        if (viewModel.isVideoLensLocked() ||
+        if (topOffPositionLockActive ||
+            viewModel.isVideoLensLocked() ||
             viewModel.isCurrentLensCustomZoomRatioStop(targetZoom)
         ) {
             viewModel.setZoomRatio(targetZoom)
@@ -845,7 +856,7 @@ fun CameraScreen(
         val startZoom = viewModel.zoomRatioByMain
             .takeIf { it.isFinite() && it > 0f }
             ?: state.zoomRatio.coerceAtLeast(0.01f)
-        val videoLensLocked = viewModel.isVideoLensLocked()
+        val videoLensLocked = topOffPositionLockActive || viewModel.isVideoLensLocked()
         val targetCamera = if (videoLensLocked) {
             null
         } else if (requestedCameraId != null) {
@@ -1635,7 +1646,8 @@ fun CameraScreen(
                         onPreviewZoomChange = viewModel::setZoomRatio,
                         onZoomStopClick = { animateZoomStopTo(it) },
                         onLensSwitch = { lensId -> switchToLensWithPreviewTransition(lensId) },
-                        enabled = !topOffPositionLockActive,
+                        enabled = true,
+                        allowLensSwitch = !topOffPositionLockActive,
                         modifier = Modifier
                             .weight(1f)
                             .onGloballyPositioned { coordinates ->
@@ -1667,63 +1679,95 @@ fun CameraScreen(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                 ) {
-                                    if (topOffPositionLockActive) {
-                                        viewModel.setTopOffPositionLockActive(false)
-                                    } else {
-                                        val selectedCamera = state.getCurrentCameraInfo()
-                                        val requestedSensorZoom = selectedCamera?.let {
-                                            it.intrinsicZoomRatio * state.zoomRatio
-                                        } ?: viewModel.zoomRatioByMain
-                                        val selectedPhysicalIntrinsic = selectedCamera?.physicalCameras
-                                            ?.minByOrNull {
-                                                kotlin.math.abs(it.intrinsicZoomRatio - requestedSensorZoom)
-                                            }
-                                            ?.intrinsicZoomRatio
-                                            ?.takeIf { it.isFinite() && it > 0f }
-                                            ?: selectedCamera?.displayIntrinsicZoomRatio
-                                                ?.takeIf { it.isFinite() && it > 0f }
-                                            ?: 1f
-                                        val cropZoom = if (
-                                            topOffZoomEnabled && topOffZoomLockedRatio.isFinite()
-                                        ) {
-                                            topOffZoomLockedRatio
+                                    runPreviewTransition {
+                                        if (topOffPositionLockActive) {
+                                            val stopped = viewModel.setTopOffPositionLockActive(
+                                                false,
+                                                displayZoomRatio = viewModel.zoomRatioByMain,
+                                            )
+                                            if (!stopped) cancelPreviewTransition()
                                         } else {
-                                            viewModel.zoomRatioByMain / selectedPhysicalIntrinsic
-                                        }
-                                        val started = viewModel.setTopOffPositionLockActive(
-                                            true,
-                                            cropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: 1f,
-                                        )
-                                        if (!started) {
-                                            val selectedUltraWide = selectedCamera?.let {
-                                                it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
-                                                    (it.lensType == com.hinnka.mycamera.camera.LensType.BACK_ULTRA_WIDE ||
-                                                        (it.intrinsicZoomRatio.isFinite() &&
-                                                            it.intrinsicZoomRatio in 0.2f..0.85f))
-                                            } == true
-                                            if (selectedUltraWide) {
-                                                showPositionLockUltraWideDiagnostics = true
+                                            val selectedCamera = state.getCurrentCameraInfo()
+                                            val requestedSensorZoom = selectedCamera?.let {
+                                                it.intrinsicZoomRatio * state.zoomRatio
+                                            } ?: viewModel.zoomRatioByMain
+                                            val selectedPhysicalIntrinsic = selectedCamera?.physicalCameras
+                                                ?.minByOrNull {
+                                                    kotlin.math.abs(it.intrinsicZoomRatio - requestedSensorZoom)
+                                                }
+                                                ?.intrinsicZoomRatio
+                                                ?.takeIf { it.isFinite() && it > 0f }
+                                                ?: selectedCamera?.displayIntrinsicZoomRatio
+                                                    ?.takeIf { it.isFinite() && it > 0f }
+                                                    ?: 1f
+                                            val cropZoom = if (
+                                                topOffZoomEnabled && topOffZoomLockedRatio.isFinite()
+                                            ) {
+                                                topOffZoomLockedRatio
+                                            } else {
+                                                viewModel.zoomRatioByMain / selectedPhysicalIntrinsic
                                             }
-                                            Toast.makeText(
-                                                context,
-                                                "Position Lock is not supported by the selected camera or video mode.",
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
+                                            val started = viewModel.setTopOffPositionLockActive(
+                                                true,
+                                                cropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: 1f,
+                                                displayZoomRatio = viewModel.zoomRatioByMain,
+                                            )
+                                            if (!started) {
+                                                cancelPreviewTransition()
+                                                val selectedUltraWide = selectedCamera?.let {
+                                                    it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                                        (it.lensType == com.hinnka.mycamera.camera.LensType.BACK_ULTRA_WIDE ||
+                                                            (it.intrinsicZoomRatio.isFinite() &&
+                                                                it.intrinsicZoomRatio in 0.2f..0.85f))
+                                                } == true
+                                                if (selectedUltraWide) {
+                                                    showPositionLockUltraWideDiagnostics = true
+                                                }
+                                                Toast.makeText(
+                                                    context,
+                                                    "Position Lock is not supported by the selected camera or video mode.",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
                                         }
                                     }
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = if (topOffPositionLockActive) {
-                                    "Disable Position Lock"
-                                } else {
-                                    "Enable Position Lock"
-                                },
-                                tint = if (topOffPositionLockActive) Color.Black else Color.White,
-                                modifier = Modifier.size(17.dp),
-                            )
+                            val positionLockDescription = if (topOffPositionLockActive) {
+                                "Disable Position Lock"
+                            } else {
+                                "Enable Position Lock"
+                            }
+                            Canvas(
+                                modifier = Modifier
+                                    .size(17.dp)
+                                    .semantics { contentDescription = positionLockDescription },
+                            ) {
+                                val iconColor = if (topOffPositionLockActive) Color.Black else Color.White
+                                val strokeWidth = 1.55.dp.toPx()
+                                val inset = strokeWidth * 0.65f
+                                val arm = size.minDimension * 0.24f
+                                val right = size.width - inset
+                                val bottom = size.height - inset
+                                drawLine(iconColor, Offset(inset, inset + arm), Offset(inset, inset), strokeWidth, StrokeCap.Round)
+                                drawLine(iconColor, Offset(inset, inset), Offset(inset + arm, inset), strokeWidth, StrokeCap.Round)
+                                drawLine(iconColor, Offset(right - arm, inset), Offset(right, inset), strokeWidth, StrokeCap.Round)
+                                drawLine(iconColor, Offset(right, inset), Offset(right, inset + arm), strokeWidth, StrokeCap.Round)
+                                drawLine(iconColor, Offset(inset, bottom - arm), Offset(inset, bottom), strokeWidth, StrokeCap.Round)
+                                drawLine(iconColor, Offset(inset, bottom), Offset(inset + arm, bottom), strokeWidth, StrokeCap.Round)
+                                drawLine(iconColor, Offset(right - arm, bottom), Offset(right, bottom), strokeWidth, StrokeCap.Round)
+                                drawLine(iconColor, Offset(right, bottom - arm), Offset(right, bottom), strokeWidth, StrokeCap.Round)
+                                drawCircle(
+                                    color = iconColor,
+                                    radius = size.minDimension * 0.205f,
+                                    style = Stroke(width = strokeWidth),
+                                )
+                                drawCircle(
+                                    color = iconColor,
+                                    radius = size.minDimension * 0.055f,
+                                )
+                            }
                         }
                     }
                 }
