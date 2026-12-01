@@ -97,6 +97,7 @@ import com.hinnka.mycamera.camera.AspectRatio
 import com.hinnka.mycamera.camera.ZoomCropGeometry
 import com.hinnka.mycamera.camera.CameraState
 import com.hinnka.mycamera.camera.FocusPointSource
+import com.hinnka.mycamera.camera.MeteringMode
 import com.hinnka.mycamera.camera.GyroPanMode
 import com.hinnka.mycamera.camera.POSITION_LOCK_ULTRA_WIDE_DIAGNOSTIC_TAG
 import com.hinnka.mycamera.stabilization.POSITION_LOCK_CROP_ZOOM
