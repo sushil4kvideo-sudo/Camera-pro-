@@ -761,6 +761,11 @@ class VideoRecorder(
      * Camera2Controller closes the old capture session before calling this method,
      * then attaches the MGC YUV reader in the replacement session.
      */
+    /**
+     * Switch an already-running normal video take to the MGC Position Lock input.
+     * Keep the existing EGL renderer, camera SurfaceTexture, encoder, muxer and audio timeline.
+     * Camera2 replaces only the capture session so its timestamp-matched YUV reader is attached.
+     */
     fun enablePositionLockDuringRecording(cropZoom: Float): Boolean {
         if (!isRecording || stopRequested) return false
         val safeCropZoom = cropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f)
@@ -770,61 +775,28 @@ class VideoRecorder(
             return true
         }
 
-        val previousEnhancedStabilization = requestedEnhancedStabilization
-        val previousPositionLockStabilization = requestedPositionLockStabilization
-        val previousPositionLockCropZoom = requestedPositionLockCropZoom
-
-        fun rebuildRenderer(
-            enhancedStabilization: Boolean,
-            positionLockStabilization: Boolean,
-            positionLockZoom: Float,
-        ) {
-            renderer?.release()
-            renderer = null
-            requestedEnhancedStabilization = enhancedStabilization
-            requestedPositionLockStabilization = enhancedStabilization && positionLockStabilization
-            requestedPositionLockCropZoom = positionLockZoom
-                .takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: POSITION_LOCK_CROP_ZOOM
-            synchronized(realtimeFrameLock) {
-                pendingRealtimeFrameCount = 0
-                renderLoopRunning = false
-            }
-            initializeRealtimeRenderer()
-            // onCameraInputStarted() is already latched for this take. Resume the
-            // replacement MGC session directly; the muxer/encoder timeline stays live.
-            if (cameraInputStarted && !isPaused) {
-                renderer?.resumeStabilization()
-            }
-        }
-
         return try {
-            runBlocking(renderDispatcher) {
-                rebuildRenderer(
-                    enhancedStabilization = true,
-                    positionLockStabilization = true,
-                    positionLockZoom = safeCropZoom,
-                )
+            val rendererReady = runBlocking(renderDispatcher) {
+                renderer?.setPositionLockStabilizationEnabled(
+                    enabled = true,
+                    cropZoom = safeCropZoom,
+                    startImmediately = cameraInputStarted && !isPaused,
+                ) == true
             }
+            if (!rendererReady) {
+                PLog.e(TAG, "Position Lock activation failed without rebuilding the recording renderer")
+                return false
+            }
+            requestedPositionLockStabilization = true
+            requestedPositionLockCropZoom = safeCropZoom
             PLog.i(
                 TAG,
-                "Position Lock enabled inside active recording; encoder and muxer were preserved",
+                "Position Lock enabled in-place during recording; EGL, camera input surface, " +
+                    "encoder, muxer and audio timeline were preserved",
             )
             true
         } catch (error: Exception) {
-            PLog.e(TAG, "Failed to switch active recording to Position Lock; restoring prior renderer", error)
-            val restored = runCatching {
-                runBlocking(renderDispatcher) {
-                    rebuildRenderer(
-                        enhancedStabilization = previousEnhancedStabilization,
-                        positionLockStabilization = previousPositionLockStabilization,
-                        positionLockZoom = previousPositionLockCropZoom,
-                    )
-                }
-            }.isSuccess
-            if (!restored) {
-                PLog.e(TAG, "Could not restore the video renderer after failed Position Lock transition")
-                forceStop()
-            }
+            PLog.e(TAG, "Failed to switch active recording to Position Lock in-place", error)
             false
         }
     }
