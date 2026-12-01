@@ -754,6 +754,81 @@ class VideoRecorder(
         PLog.d(TAG, "Video recording resumed")
     }
 
+    /**
+     * Switch an already-running normal video take to the MGC Position Lock input
+     * without recreating MediaCodec, MediaMuxer, audio capture, or the output file.
+     *
+     * Camera2Controller closes the old capture session before calling this method,
+     * then attaches the MGC YUV reader in the replacement session.
+     */
+    fun enablePositionLockDuringRecording(cropZoom: Float): Boolean {
+        if (!isRecording || stopRequested) return false
+        val safeCropZoom = cropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f)
+            ?: POSITION_LOCK_CROP_ZOOM
+        if (requestedPositionLockStabilization) {
+            updatePositionLockCropZoom(safeCropZoom)
+            return true
+        }
+
+        val previousEnhancedStabilization = requestedEnhancedStabilization
+        val previousPositionLockStabilization = requestedPositionLockStabilization
+        val previousPositionLockCropZoom = requestedPositionLockCropZoom
+
+        fun rebuildRenderer(
+            enhancedStabilization: Boolean,
+            positionLockStabilization: Boolean,
+            positionLockZoom: Float,
+        ) {
+            renderer?.release()
+            renderer = null
+            requestedEnhancedStabilization = enhancedStabilization
+            requestedPositionLockStabilization = enhancedStabilization && positionLockStabilization
+            requestedPositionLockCropZoom = positionLockZoom
+                .takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: POSITION_LOCK_CROP_ZOOM
+            synchronized(realtimeFrameLock) {
+                pendingRealtimeFrameCount = 0
+                renderLoopRunning = false
+            }
+            initializeRealtimeRenderer()
+            // onCameraInputStarted() is already latched for this take. Resume the
+            // replacement MGC session directly; the muxer/encoder timeline stays live.
+            if (cameraInputStarted && !isPaused) {
+                renderer?.resumeStabilization()
+            }
+        }
+
+        return try {
+            runBlocking(renderDispatcher) {
+                rebuildRenderer(
+                    enhancedStabilization = true,
+                    positionLockStabilization = true,
+                    positionLockZoom = safeCropZoom,
+                )
+            }
+            PLog.i(
+                TAG,
+                "Position Lock enabled inside active recording; encoder and muxer were preserved",
+            )
+            true
+        } catch (error: Exception) {
+            PLog.e(TAG, "Failed to switch active recording to Position Lock; restoring prior renderer", error)
+            val restored = runCatching {
+                runBlocking(renderDispatcher) {
+                    rebuildRenderer(
+                        enhancedStabilization = previousEnhancedStabilization,
+                        positionLockStabilization = previousPositionLockStabilization,
+                        positionLockZoom = previousPositionLockCropZoom,
+                    )
+                }
+            }.isSuccess
+            if (!restored) {
+                PLog.e(TAG, "Could not restore the video renderer after failed Position Lock transition")
+                forceStop()
+            }
+            false
+        }
+    }
+
     fun updatePositionLockCropZoom(zoomRatio: Float) {
         if (!requestedPositionLockStabilization) return
         val safeZoom = zoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 10f)
