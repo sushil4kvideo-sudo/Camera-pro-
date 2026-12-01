@@ -163,7 +163,8 @@ enum class MeteringMode {
     CENTER_WEIGHTED,   // 中央重点 - 中等区域，中心加权
     SPOT,              // 点测光 - 对焦点附近小区域
     AVERAGE,           // 平均测光 - 全画面均匀
-    HIGHLIGHT_PRIORITY; // 高光优先 - 亮部加权，防止过曝
+    HIGHLIGHT_PRIORITY, // 高光优先 - 亮部加权，防止过曝
+    ADAPTIVE_BALANCED_PRO; // 自适应平衡专业测光
 }
 
 /**
