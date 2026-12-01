@@ -1686,53 +1686,54 @@ fun CameraScreen(
                                     indication = null,
                                 ) {
                                     if (topOffPositionLockActive) {
-                                            viewModel.setTopOffPositionLockActive(
-                                                false,
-                                                displayZoomRatio = viewModel.zoomRatioByMain,
-                                            )
-                                        } else {
-                                            val selectedCamera = state.getCurrentCameraInfo()
-                                            val requestedSensorZoom = selectedCamera?.let {
-                                                it.intrinsicZoomRatio * state.zoomRatio
-                                            } ?: viewModel.zoomRatioByMain
-                                            val selectedPhysicalIntrinsic = selectedCamera?.physicalCameras
-                                                ?.minByOrNull {
-                                                    kotlin.math.abs(it.intrinsicZoomRatio - requestedSensorZoom)
-                                                }
-                                                ?.intrinsicZoomRatio
+                                        viewModel.setTopOffPositionLockActive(
+                                            false,
+                                            displayZoomRatio = viewModel.zoomRatioByMain,
+                                        )
+                                    } else {
+                                        val selectedCamera = state.getCurrentCameraInfo()
+                                        val requestedSensorZoom = selectedCamera?.let {
+                                            it.intrinsicZoomRatio * state.zoomRatio
+                                        } ?: viewModel.zoomRatioByMain
+                                        val selectedPhysicalIntrinsic = selectedCamera?.physicalCameras
+                                            ?.minByOrNull {
+                                                kotlin.math.abs(it.intrinsicZoomRatio - requestedSensorZoom)
+                                            }
+                                            ?.intrinsicZoomRatio
+                                            ?.takeIf { it.isFinite() && it > 0f }
+                                            ?: selectedCamera?.displayIntrinsicZoomRatio
                                                 ?.takeIf { it.isFinite() && it > 0f }
-                                                ?: selectedCamera?.displayIntrinsicZoomRatio
-                                                    ?.takeIf { it.isFinite() && it > 0f }
-                                                    ?: 1f
-                                            val cropZoom = if (
-                                                topOffZoomEnabled && topOffZoomLockedRatio.isFinite()
-                                            ) {
-                                                topOffZoomLockedRatio
-                                            } else {
-                                                viewModel.zoomRatioByMain / selectedPhysicalIntrinsic
+                                                ?: 1f
+                                        val cropZoom = if (
+                                            topOffZoomEnabled && topOffZoomLockedRatio.isFinite()
+                                        ) {
+                                            topOffZoomLockedRatio
+                                        } else {
+                                            viewModel.zoomRatioByMain / selectedPhysicalIntrinsic
+                                        }
+                                        val started = viewModel.setTopOffPositionLockActive(
+                                            true,
+                                            cropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: 1f,
+                                            displayZoomRatio = viewModel.zoomRatioByMain,
+                                        )
+                                        if (!started) {
+                                            val selectedUltraWide = selectedCamera?.let {
+                                                it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                                    (it.lensType == com.hinnka.mycamera.camera.LensType.BACK_ULTRA_WIDE ||
+                                                        (it.intrinsicZoomRatio.isFinite() &&
+                                                            it.intrinsicZoomRatio in 0.2f..0.85f))
+                                            } == true
+                                            if (selectedUltraWide) {
+                                                showPositionLockUltraWideDiagnostics = true
                                             }
-                                            val started = viewModel.setTopOffPositionLockActive(
-                                                true,
-                                                cropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: 1f,
-                                                displayZoomRatio = viewModel.zoomRatioByMain,
-                                            )
-                                            if (!started) {
-                                                val selectedUltraWide = selectedCamera?.let {
-                                                    it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
-                                                        (it.lensType == com.hinnka.mycamera.camera.LensType.BACK_ULTRA_WIDE ||
-                                                            (it.intrinsicZoomRatio.isFinite() &&
-                                                                it.intrinsicZoomRatio in 0.2f..0.85f))
-                                                } == true
-                                                if (selectedUltraWide) {
-                                                    showPositionLockUltraWideDiagnostics = true
-                                                }
-                                                Toast.makeText(
-                                                    context,
-                                                    "Position Lock is not supported by the selected camera or video mode.",
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            }
-                                        }                                },
+                                            Toast.makeText(
+                                                context,
+                                                "Position Lock is not supported by the selected camera or video mode.",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             val positionLockDescription = if (topOffPositionLockActive) {
