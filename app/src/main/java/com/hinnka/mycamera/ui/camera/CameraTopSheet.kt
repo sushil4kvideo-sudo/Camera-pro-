@@ -325,7 +325,8 @@ fun CameraTopSheet(
                                     MeteringMode.SYSTEM_DEFAULT -> MeteringMode.CENTER_WEIGHTED
                                     MeteringMode.CENTER_WEIGHTED -> MeteringMode.AVERAGE
                                     MeteringMode.AVERAGE -> MeteringMode.HIGHLIGHT_PRIORITY
-                                    MeteringMode.HIGHLIGHT_PRIORITY -> MeteringMode.SPOT
+                                    MeteringMode.HIGHLIGHT_PRIORITY -> MeteringMode.ADAPTIVE_BALANCED_PRO
+                                    MeteringMode.ADAPTIVE_BALANCED_PRO -> MeteringMode.SPOT
                                 }
                                 onMeteringModeChange(next)
                             },
@@ -1417,6 +1418,7 @@ private fun photoMeteringModeLabel(mode: MeteringMode): String {
         MeteringMode.SYSTEM_DEFAULT -> stringResource(R.string.metering_system_default)
         MeteringMode.AVERAGE -> stringResource(R.string.metering_average)
         MeteringMode.HIGHLIGHT_PRIORITY -> stringResource(R.string.metering_highlight_priority)
+        MeteringMode.ADAPTIVE_BALANCED_PRO -> stringResource(R.string.metering_adaptive_balanced_pro)
     }
 }
 
@@ -2158,6 +2160,7 @@ private fun MeteringModeQuickSetting(
         MeteringMode.SYSTEM_DEFAULT -> stringResource(R.string.metering_system_default)
         MeteringMode.AVERAGE -> stringResource(R.string.metering_average)
         MeteringMode.HIGHLIGHT_PRIORITY -> stringResource(R.string.metering_highlight_priority)
+        MeteringMode.ADAPTIVE_BALANCED_PRO -> stringResource(R.string.metering_adaptive_balanced_pro)
     }
     QuickSettingValue(
         title = stringResource(R.string.metering_mode),
@@ -2168,7 +2171,8 @@ private fun MeteringModeQuickSetting(
                 MeteringMode.SYSTEM_DEFAULT -> MeteringMode.CENTER_WEIGHTED
                 MeteringMode.CENTER_WEIGHTED -> MeteringMode.AVERAGE
                 MeteringMode.AVERAGE -> MeteringMode.HIGHLIGHT_PRIORITY
-                MeteringMode.HIGHLIGHT_PRIORITY -> MeteringMode.SPOT
+                MeteringMode.HIGHLIGHT_PRIORITY -> MeteringMode.ADAPTIVE_BALANCED_PRO
+                MeteringMode.ADAPTIVE_BALANCED_PRO -> MeteringMode.SPOT
             }
             onMeteringModeChange(next)
         },
