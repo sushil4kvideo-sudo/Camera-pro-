@@ -279,6 +279,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     private var previewPositionLockTransitionCropZoom: Float? = null
     @Volatile
     private var previewPositionLockTransitionReleaseAfterTimestampNs: Long? = null
+    @Volatile
+    private var previewPositionLockTransitionApplyAfterTimestampNs: Long? = null
     private var currentCameraTextureSource = PreviewColorTextureSource.EXTERNAL_OES
     private var currentCameraTextureTarget = GLES11Ext.GL_TEXTURE_EXTERNAL_OES
     private var currentCameraTextureId = 0
@@ -1583,15 +1585,19 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         val stabilized = currentCameraTextureSource == PreviewColorTextureSource.TEXTURE_2D
         val transitionCropZoom = previewPositionLockTransitionCropZoom
             ?.takeIf { it.isFinite() && it >= 1f }
-        val needsEisSafetyCrop = !stabilized && (
+        // On enable, the old frame still carries its hardware zoom. Do not add the
+        // software crop until the first full-sensor frame reaches the viewfinder.
+        val positionLockCropActivationPending =
+            previewPositionLockTransitionApplyAfterTimestampNs != null
+        val needsEisSafetyCrop = !stabilized && !positionLockCropActivationPending && (
             transitionCropZoom != null ||
                 (previewStabilizationUseCase != null &&
                     stabilizationCoordinator?.isCurrentCameraSupported == true)
             )
         val pendingStabilizationCropZoom = when {
-            previewStabilizationUseCase == StabilizationUseCase.POSITION_LOCK ->
-                previewPositionLockCropZoom
-            transitionCropZoom != null -> transitionCropZoom
+            previewStabilizationUseCase == StabilizationUseCase.POSITION_LOCK &&
+                !positionLockCropActivationPending -> previewPositionLockCropZoom
+            transitionCropZoom != null && !positionLockCropActivationPending -> transitionCropZoom
             else -> EIS_OUTPUT_CROP_ZOOM
         }
         val baseMatrix = if (targetWidth == viewportWidth && targetHeight == viewportHeight) {
@@ -1684,6 +1690,15 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             if (frameGeneration != cameraGeneration) return false
             texture.getTransformMatrix(stMatrix)
             val frameTimestampNs = texture.timestamp
+            val applyAfterTimestampNs = previewPositionLockTransitionApplyAfterTimestampNs
+            if (applyAfterTimestampNs != null && applyAfterTimestampNs != Long.MAX_VALUE &&
+                frameTimestampNs >= applyAfterTimestampNs
+            ) {
+                // Activate the software crop on the first matching full-sensor frame, not on
+                // the previous hardware-zoomed frame.
+                previewPositionLockTransitionApplyAfterTimestampNs = null
+                onPositionLockPreviewTransitionFrameApplied?.invoke()
+            }
             val releaseAfterTimestampNs = previewPositionLockTransitionReleaseAfterTimestampNs
             if (releaseAfterTimestampNs != null && frameTimestampNs >= releaseAfterTimestampNs) {
                 // Keep the software crop until the exact replacement-session frame with the
@@ -3144,12 +3159,15 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     fun setPositionLockTransitionCropZoom(
         zoomRatio: Float?,
         releaseAfterTimestampNs: Long? = null,
+        applyAfterTimestampNs: Long? = null,
     ) {
         previewPositionLockTransitionCropZoom = zoomRatio
             ?.takeIf { it.isFinite() }
             ?.coerceIn(1f, 10f)
         previewPositionLockTransitionReleaseAfterTimestampNs =
             releaseAfterTimestampNs?.takeIf { it > 0L }
+        previewPositionLockTransitionApplyAfterTimestampNs =
+            applyAfterTimestampNs?.takeIf { it > 0L }
         onRequestRender?.invoke()
     }
 
