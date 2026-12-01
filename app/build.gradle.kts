@@ -215,6 +215,7 @@ android {
                 arguments += "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384"
                 // Build the JNI library and its dependencies, excluding libjpeg tools/tests.
                 targets += "my-native-lib"
+                targets += "luma_imaging"
             }
         }
 
@@ -300,6 +301,7 @@ android {
         getByName("main") {
             java {
                 srcDir("src/default/java")
+                // Luma Kotlin sources are imported verbatim under src/main/java/com/datarohit/luma.
             }
         }
     }

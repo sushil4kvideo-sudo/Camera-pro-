@@ -56,3 +56,17 @@ target_link_libraries(
     GLESv3
     z
 )
+
+
+# Luma native RAW burst / imaging engine (upstream source is pinned as a submodule).
+set(LUMA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../external/luma")
+set(LUMA_ENGINE_DIR "${LUMA_ROOT}/engine")
+add_subdirectory("${LUMA_ENGINE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/luma_engine")
+
+add_library(luma_imaging SHARED
+    "${LUMA_ROOT}/core/imaging/src/main/cpp/jni_bridge.cpp"
+)
+target_compile_features(luma_imaging PRIVATE cxx_std_20)
+target_compile_options(luma_imaging PRIVATE -Wall -Wextra -Wpedantic -fvisibility=hidden -O3)
+target_link_libraries(luma_imaging PRIVATE luma_engine log jnigraphics)
+target_link_options(luma_imaging PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)

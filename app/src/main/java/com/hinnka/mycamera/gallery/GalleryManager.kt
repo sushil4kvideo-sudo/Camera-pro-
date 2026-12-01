@@ -84,6 +84,7 @@ import com.hinnka.mycamera.utils.PLog
 import com.hinnka.mycamera.utils.RawProcessor
 import com.hinnka.mycamera.utils.SuperResolutionDngWriter
 import com.hinnka.mycamera.utils.YuvProcessor
+import com.hinnka.mycamera.luma.LumaPhotoRenderer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -2126,7 +2127,12 @@ object GalleryManager {
             }
 
 
-            val finalPreview = checkNotNull(previewBitmap)
+            val ungradedPreview = checkNotNull(previewBitmap)
+            val finalPreview = LumaPhotoRenderer.applyIfEnabled(context, ungradedPreview)
+            if (finalPreview !== ungradedPreview) {
+                previewBitmap = finalPreview
+                if (!ungradedPreview.isRecycled) ungradedPreview.recycle()
+            }
             val originalFile = writeInternalOriginalPhoto(photoDir, finalPreview, photoQuality)
                 ?: return@withContext
             saveMetadata(context, photoId, metadata)
@@ -2598,6 +2604,8 @@ object GalleryManager {
                 renderPersistedDng() ?: return@withContext
             }
             var bitmap = rawResult.sdrBitmap
+            // Keep Camera Pro's RAW/DNG/HDR pipeline; apply Luma's look to its final SDR bitmap.
+            bitmap = LumaPhotoRenderer.applyIfEnabled(context, bitmap)
 
             if (updatedMetadata.isMirrored) {
                 bitmap = BitmapUtils.flipHorizontal(bitmap)

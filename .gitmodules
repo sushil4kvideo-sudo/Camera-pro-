@@ -1,3 +1,7 @@
 [submodule "external/PrismalAGSL"]
 	path = external/PrismalAGSL
 	url = https://github.com/styropyr0/PrismalAGSL.git
+
+[submodule "external/luma"]
+	path = external/luma
+	url = https://github.com/DataRohit/luma.git

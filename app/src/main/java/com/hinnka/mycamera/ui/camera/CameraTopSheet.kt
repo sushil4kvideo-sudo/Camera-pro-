@@ -32,6 +32,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import com.hinnka.mycamera.luma.LumaEngineSettings
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -164,6 +166,11 @@ fun CameraTopSheet(
     contentTopPadding: Dp = CameraTopSheetContentTopPadding,
     modifier: Modifier = Modifier,
 ) {
+    val lumaContext = LocalContext.current
+    var lumaSettings by remember(lumaContext) { mutableStateOf(LumaEngineSettings.read(lumaContext)) }
+    fun updateLumaSettings(transform: (LumaEngineSettings) -> LumaEngineSettings) {
+        lumaSettings = LumaEngineSettings.update(lumaContext, transform)
+    }
     var expandedVideoPanel by rememberSaveable { mutableStateOf<VideoSettingPanel?>(null) }
     var showRenderingEngineSheet by rememberSaveable { mutableStateOf(false) }
     var showOppoPipelineSheet by rememberSaveable { mutableStateOf(false) }
@@ -181,6 +188,7 @@ fun CameraTopSheet(
 
     LaunchedEffect(visible) {
         if (!visible) onGlassBoundsChanged(null)
+        lumaSettings = LumaEngineSettings.read(lumaContext)
     }
 
     LaunchedEffect(useRaw) {
@@ -343,6 +351,19 @@ fun CameraTopSheet(
                         )
                         PhotoMenuContentManagementTile(
                             onClick = { showContentManagementOptions = !showContentManagementOptions },
+                            modifier = itemModifier
+                        )
+                        PhotoMenuQuickTile(
+                            title = "LUMA",
+                            subtitle = "PHOTO",
+                            accentTitle = false,
+                            leadingIcon = { tint ->
+                                Icon(AppIcons.Layers, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                            },
+                            selected = lumaSettings.photoEnabled,
+                            checked = lumaSettings.photoEnabled,
+                            showStatusDot = true,
+                            onClick = { updateLumaSettings { it.copy(photoEnabled = !it.photoEnabled) } },
                             modifier = itemModifier
                         )
                         PhotoMenuQuickTile(
@@ -663,6 +684,15 @@ fun CameraTopSheet(
                             checked = spatialVideoEnabled,
                             enabled = true,
                             onClick = onVideoSpatialVideoClick,
+                            modifier = itemModifier
+                        )
+                        VideoMenuToggleTile(
+                            title = "LUMA",
+                            leadingIcon = { tint ->
+                                Icon(AppIcons.Layers, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                            },
+                            checked = lumaSettings.videoEnabled,
+                            onClick = { updateLumaSettings { it.copy(videoEnabled = !it.videoEnabled) } },
                             modifier = itemModifier
                         )
                         VideoMenuActionTile(

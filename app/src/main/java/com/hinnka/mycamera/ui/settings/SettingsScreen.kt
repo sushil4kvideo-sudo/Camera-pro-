@@ -64,6 +64,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Slider
+import com.hinnka.mycamera.luma.LumaEngineSettings
+import com.datarohit.luma.gl.ColorLook
 import androidx.compose.material3.Text
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -183,6 +186,7 @@ private enum class SettingsPage {
     FOCUS_LENS,
     CAPTURE_STORAGE,
     VIDEO,
+    LUMA,
     INTERFACE,
     CONTENT_MANAGEMENT,
     AI_SERVICE,
@@ -314,6 +318,10 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    var lumaSettings by remember(context) { mutableStateOf(LumaEngineSettings.read(context)) }
+    fun updateLumaSettings(transform: (LumaEngineSettings) -> LumaEngineSettings) {
+        lumaSettings = LumaEngineSettings.update(context, transform)
+    }
     val state by viewModel.state.collectAsState()
     val userPreferences by viewModel.userPreferences.collectAsState()
     val showLevelIndicator by viewModel.showLevelIndicator.collectAsState(initial = false)
@@ -977,6 +985,7 @@ fun SettingsScreen(
         SettingsPage.FOCUS_LENS -> stringResource(R.string.settings_section_focus_lens)
         SettingsPage.CAPTURE_STORAGE -> stringResource(R.string.settings_section_capture_storage)
         SettingsPage.VIDEO -> stringResource(R.string.settings_section_video)
+        SettingsPage.LUMA -> "Luma Engine"
         SettingsPage.INTERFACE -> stringResource(R.string.settings_section_interface)
         SettingsPage.CONTENT_MANAGEMENT -> stringResource(R.string.settings_section_management)
         SettingsPage.AI_SERVICE -> stringResource(R.string.ai_service)
@@ -1960,6 +1969,105 @@ fun SettingsScreen(
                     VideoFrameDiagnosticsSettings()
                 }
 
+                SettingsPage.LUMA -> {
+                    SettingsSection(
+                        title = "Luma Engine",
+                        showTitle = false
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = "Luma's colour pipeline for saved photos and SDR video. Camera Pro's capture, RAW/DNG, HDR and encoder lifecycle stay intact.",
+                                color = Color.White.copy(alpha = 0.72f),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(bottom = 12.dp)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Photo processing", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text("Apply Luma after the final still render", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
+                                }
+                                Switch(
+                                    checked = lumaSettings.photoEnabled,
+                                    onCheckedChange = { value -> updateLumaSettings { it.copy(photoEnabled = value) } }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Video processing", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text("Luma GPU pass on SDR recording; LOG and HLG10 are bypassed", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
+                                }
+                                Switch(
+                                    checked = lumaSettings.videoEnabled,
+                                    onCheckedChange = { value -> updateLumaSettings { it.copy(videoEnabled = value) } }
+                                )
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.1f), modifier = Modifier.padding(vertical = 8.dp))
+                            Text("Colour look", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                ColorLook.entries.forEach { look ->
+                                    TextButton(onClick = { updateLumaSettings { it.copy(look = look) } }) {
+                                        Text(
+                                            text = if (lumaSettings.look == look) "✓ ${look.label}" else look.label,
+                                            color = if (lumaSettings.look == look) Color.White else Color.White.copy(alpha = 0.7f),
+                                        )
+                                    }
+                                }
+                            }
+                            Text("LUT strength · ${(lumaSettings.lutMix * 100).toInt()}%", color = Color.White)
+                            Slider(
+                                value = lumaSettings.lutMix,
+                                onValueChange = { value -> updateLumaSettings { it.copy(lutMix = value) } },
+                                valueRange = 0f..1f
+                            )
+                            Text("Exposure · ${"%.1f".format(lumaSettings.exposureEv)} EV", color = Color.White)
+                            Slider(
+                                value = lumaSettings.exposureEv,
+                                onValueChange = { value -> updateLumaSettings { it.copy(exposureEv = value) } },
+                                valueRange = -2f..2f
+                            )
+                            Text("Warmth · ${"%.2f".format(lumaSettings.warmth)}", color = Color.White)
+                            Slider(
+                                value = lumaSettings.warmth,
+                                onValueChange = { value -> updateLumaSettings { it.copy(warmth = value) } },
+                                valueRange = -1f..1f
+                            )
+                            Text("Tint · ${"%.2f".format(lumaSettings.tint)}", color = Color.White)
+                            Slider(
+                                value = lumaSettings.tint,
+                                onValueChange = { value -> updateLumaSettings { it.copy(tint = value) } },
+                                valueRange = -1f..1f
+                            )
+                            Text("Saturation · ${"%.2f".format(lumaSettings.saturation)}", color = Color.White)
+                            Slider(
+                                value = lumaSettings.saturation,
+                                onValueChange = { value -> updateLumaSettings { it.copy(saturation = value) } },
+                                valueRange = 0f..2f
+                            )
+                            Text("Sharpening · ${(lumaSettings.sharpening * 100).toInt()}%", color = Color.White)
+                            Slider(
+                                value = lumaSettings.sharpening,
+                                onValueChange = { value -> updateLumaSettings { it.copy(sharpening = value) } },
+                                valueRange = 0f..1f
+                            )
+                            Text("Film grain · ${(lumaSettings.grain * 1000).toInt() / 10f}", color = Color.White)
+                            Slider(
+                                value = lumaSettings.grain,
+                                onValueChange = { value -> updateLumaSettings { it.copy(grain = value) } },
+                                valueRange = 0f..0.04f
+                            )
+                        }
+                    }
+                }
+
                 SettingsPage.INTERFACE -> {
 
                     // 界面样式
@@ -2678,6 +2786,12 @@ private fun SettingsCategoryOverview(
                 stringResource(R.string.settings_video_lock_white_balance)
             ).joinToString(" · "),
             onClick = { onPageSelected(SettingsPage.VIDEO) }
+        )
+        SettingsCategoryDivider()
+        NavigationSettingItem(
+            title = "Luma Engine",
+            description = "3D colour looks · exposure · warmth/tint · sharpening · film grain",
+            onClick = { onPageSelected(SettingsPage.LUMA) }
         )
     }
 
