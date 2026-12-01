@@ -7,15 +7,15 @@ class StabilizationQueueCapacityTest {
     @Test
     fun imageBufferCoversMaximumSelectableLookaheadAndHeadroom() {
         assertEquals(
-            MAX_VIDEO_STABILIZATION_LOOKAHEAD + STABILIZATION_IMAGE_BUFFER_HEADROOM,
-            MAX_BUFFERED_STABILIZATION_IMAGES,
+            MAX_VIDEO_STABILIZATION_LOOKAHEAD + RealtimeStabilizationCoordinator.STABILIZATION_IMAGE_BUFFER_HEADROOM,
+            RealtimeStabilizationCoordinator.MAX_BUFFERED_STABILIZATION_IMAGES,
         )
     }
 
     @Test
     fun imageReaderCanHoldBufferedImagesAndTwoInFlightLeases() {
         assertEquals(
-            MAX_BUFFERED_STABILIZATION_IMAGES + 2,
+            RealtimeStabilizationCoordinator.MAX_BUFFERED_STABILIZATION_IMAGES + 2,
             RealtimeStabilizationCoordinator.STABILIZATION_IMAGE_READER_MAX_IMAGES,
         )
     }
