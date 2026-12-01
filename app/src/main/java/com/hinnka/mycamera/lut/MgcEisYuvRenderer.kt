@@ -20,9 +20,11 @@ internal class MgcEisYuvRenderer(private val tag: String) {
 
     private val mesh = MgcEisMesh()
     // Preserve the active mode's crop even if an individual timestamp loses pose coverage.
-    private fun droppedFrameHomographies(positionLock: Boolean): FloatArray =
+    private fun droppedFrameHomographies(positionLock: Boolean, cropZoom: Float): FloatArray =
         FloatArray(STABILIZATION_ROW_COUNT * 9).also { values ->
-            val h22 = if (positionLock) 1f / POSITION_LOCK_CROP_ZOOM else 0.9f
+            val safeCropZoom = cropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f)
+                ?: POSITION_LOCK_CROP_ZOOM
+            val h22 = if (positionLock) 1f / safeCropZoom else 0.9f
             repeat(STABILIZATION_ROW_COUNT) { row ->
                 val offset = row * 9
                 values[offset] = 1f
@@ -98,7 +100,8 @@ internal class MgcEisYuvRenderer(private val tag: String) {
             mesh.draw(
                 positionLocation = positionLocation,
                 textureCoordinateLocation = textureCoordinateLocation,
-                rowHomographies = frame.transform?.rowHomographies ?: droppedFrameHomographies(frame.positionLock),
+                rowHomographies = frame.transform?.rowHomographies
+                    ?: droppedFrameHomographies(frame.positionLock, frame.positionLockCropZoom),
             )
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES31.glMemoryBarrier(
