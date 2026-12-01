@@ -120,6 +120,21 @@ internal class MgcEisNativeEngine(cacheDirectory: File) {
     }
 
     @Synchronized
+    fun updatePositionLockCropZoom(zoomRatio: Float): Boolean {
+        if (handle == 0L || !positionLockMode) return false
+        val safeZoom = zoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 10f)
+            ?: POSITION_LOCK_CROP_ZOOM
+        if (kotlin.math.abs(positionLockCropZoomMode - safeZoom) <= 0.0001f) return true
+        val updated = runCatching {
+            MgcEisNativeBridge.updatePositionLockCropZoom(handle, safeZoom)
+        }.onFailure {
+            PLog.e(TAG, "Unable to update native Position Lock crop zoom", it)
+        }.getOrDefault(false)
+        if (updated) positionLockCropZoomMode = safeZoom
+        return updated
+    }
+
+    @Synchronized
     fun stop() {
         diagnosticTrace.stop()
         val current = handle
