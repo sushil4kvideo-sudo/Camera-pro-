@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
@@ -309,6 +310,7 @@ fun CameraScreen(
     val topOffZoomEnabled by viewModel.topOffZoomEnabled.collectAsState()
     val topOffPositionLockActive by viewModel.topOffPositionLockActive.collectAsState()
     val topOffZoomFactor by viewModel.topOffZoomFactor.collectAsState()
+    val positionLockCropZoom by viewModel.positionLockCropZoom.collectAsState()
     val topOffZoomLockedRatio by viewModel.topOffZoomLockedRatio.collectAsState()
     val topOffZoomPanX by viewModel.topOffZoomPanX.collectAsState()
     val topOffZoomPanY by viewModel.topOffZoomPanY.collectAsState()
@@ -1617,21 +1619,114 @@ fun CameraScreen(
 
         val zoomBar = @Composable {
             if (activePanel == ActivePanel.NONE && !isXpan) {
-                ZoomControlBar(
-                    viewModel = viewModel,
-                    zoomRatio = viewModel.zoomRatioByMain,
-                    availableCameras = state.availableCameras,
-                    currentCameraId = state.getCurrentCameraInfo()?.cameraId ?: "0",
-                    onZoomChange = { animateZoomStopTo(it) },
-                    onPreviewZoomChange = viewModel::setZoomRatio,
-                    onZoomStopClick = { animateZoomStopTo(it) },
-                    onLensSwitch = { lensId -> switchToLensWithPreviewTransition(lensId) },
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onGloballyPositioned { coordinates ->
-                            zoomBarBounds = coordinates.boundsInRoot()
+                        .height(CameraControlsLayoutDefaults.ZoomBarHeight),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ZoomControlBar(
+                        viewModel = viewModel,
+                        zoomRatio = viewModel.zoomRatioByMain,
+                        availableCameras = state.availableCameras,
+                        currentCameraId = state.getCurrentCameraInfo()?.cameraId ?: "0",
+                        onZoomChange = { animateZoomStopTo(it) },
+                        onPreviewZoomChange = viewModel::setZoomRatio,
+                        onZoomStopClick = { animateZoomStopTo(it) },
+                        onLensSwitch = { lensId -> switchToLensWithPreviewTransition(lensId) },
+                        enabled = !topOffPositionLockActive,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onGloballyPositioned { coordinates ->
+                                zoomBarBounds = coordinates.boundsInRoot()
+                            }
+                    )
+
+                    if (isVideoMode || topOffPositionLockActive) {
+                        val canTogglePositionLock =
+                            !state.videoRecordingState.isRecording &&
+                                !state.videoRecordingState.isProcessing
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (topOffPositionLockActive) AccentColor
+                                    else Color.White.copy(alpha = 0.14f),
+                                    CircleShape,
+                                )
+                                .border(
+                                    1.dp,
+                                    if (topOffPositionLockActive) AccentColor
+                                    else Color.White.copy(alpha = 0.55f),
+                                    CircleShape,
+                                )
+                                .clickable(
+                                    enabled = canTogglePositionLock,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    if (topOffPositionLockActive) {
+                                        viewModel.setTopOffPositionLockActive(false)
+                                    } else {
+                                        val selectedCamera = state.getCurrentCameraInfo()
+                                        val requestedSensorZoom = selectedCamera?.let {
+                                            it.intrinsicZoomRatio * state.zoomRatio
+                                        } ?: viewModel.zoomRatioByMain
+                                        val selectedPhysicalIntrinsic = selectedCamera?.physicalCameras
+                                            ?.minByOrNull {
+                                                kotlin.math.abs(it.intrinsicZoomRatio - requestedSensorZoom)
+                                            }
+                                            ?.intrinsicZoomRatio
+                                            ?.takeIf { it.isFinite() && it > 0f }
+                                            ?: selectedCamera?.displayIntrinsicZoomRatio
+                                                ?.takeIf { it.isFinite() && it > 0f }
+                                            ?: 1f
+                                        val cropZoom = if (
+                                            topOffZoomEnabled && topOffZoomLockedRatio.isFinite()
+                                        ) {
+                                            topOffZoomLockedRatio
+                                        } else {
+                                            viewModel.zoomRatioByMain / selectedPhysicalIntrinsic
+                                        }
+                                        val started = viewModel.setTopOffPositionLockActive(
+                                            true,
+                                            cropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: 1f,
+                                        )
+                                        if (!started) {
+                                            val selectedUltraWide = selectedCamera?.let {
+                                                it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                                    (it.lensType == com.hinnka.mycamera.camera.LensType.BACK_ULTRA_WIDE ||
+                                                        (it.intrinsicZoomRatio.isFinite() &&
+                                                            it.intrinsicZoomRatio in 0.2f..0.85f))
+                                            } == true
+                                            if (selectedUltraWide) {
+                                                showPositionLockUltraWideDiagnostics = true
+                                            }
+                                            Toast.makeText(
+                                                context,
+                                                "Position Lock is not supported by the selected camera or video mode.",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = if (topOffPositionLockActive) {
+                                    "Disable Position Lock"
+                                } else {
+                                    "Enable Position Lock"
+                                },
+                                tint = if (topOffPositionLockActive) Color.Black else Color.White,
+                                modifier = Modifier.size(17.dp),
+                            )
                         }
-                )
+                    }
+                }
             } else {
                 SideEffect {
                     zoomBarBounds = null
@@ -2137,7 +2232,7 @@ fun CameraScreen(
                                 state.videoConfig.stabilizationMode ==
                                     VideoStabilizationMode.ENHANCED,
                             videoPreviewPositionLockEnabled = topOffPositionLockActive,
-                            videoPreviewPositionLockZoom = topOffZoomFactor,
+                            videoPreviewPositionLockZoom = positionLockCropZoom,
                             videoPreviewStabilizationStrength =
                                 state.videoConfig.enhancedStabilizationStrength,
                             videoPreviewStabilizationLookahead =
@@ -2151,19 +2246,6 @@ fun CameraScreen(
                     }
 
 
-
-                    if (topOffPositionLockActive && state.captureMode == CaptureMode.VIDEO) {
-                        val sensorArray = activeCameraInfo?.activeArraySize
-                        PositionLockSensorCropOverlay(
-                            activeArrayWidth = sensorArray?.width() ?: 0,
-                            activeArrayHeight = sensorArray?.height() ?: 0,
-                            sensorOrientationDegrees = activeCameraInfo?.sensorOrientation ?: 0,
-                            cropBounds = positionLockSensorCropBounds,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(start = 12.dp, top = 12.dp),
-                        )
-                    }
 
                     if (
                         (state.captureMode == CaptureMode.VIDEO || state.captureMode == CaptureMode.PHOTO) &&
@@ -2905,12 +2987,9 @@ fun CameraScreen(
                 onGalleryClick = {
                     onGalleryClick()
                 },
-                showTrackingPad = canShowZoomJoystick,
-                // Keep preset selection reachable, but expose Run only when Top-Off Zoom is enabled.
-                showTopOffPanPresetControls = isVideoMode &&
-                    !spatialVideoEnabled && !dualCaptureEnabled,
-                showTopOffZoomRunButton = isVideoMode && topOffZoomEnabled &&
-                    !spatialVideoEnabled && !dualCaptureEnabled,
+                showTrackingPad = false,
+                showTopOffPanPresetControls = false,
+                showTopOffZoomRunButton = false,
                 aiSubjectTrackingEnabled = aiSubjectTrackingEnabled,
                 onAiSubjectTrackingToggle = {
                     if (!aiSubjectTrackingEnabled) {
