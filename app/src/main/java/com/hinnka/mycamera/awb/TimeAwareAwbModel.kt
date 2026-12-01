@@ -25,6 +25,8 @@ internal class TimeAwareAwbModel(context: Context) {
         FloatArray(bytes.size / Float.SIZE_BYTES) { buffer.float }
     }
 
+    private var weightsOffset = 0
+
     private val conv1W = take(8 * 4 * 3 * 3)
     private val conv1B = take(8)
     private val conv2W = take(8 * 8 * 3 * 3)
@@ -54,7 +56,6 @@ internal class TimeAwareAwbModel(context: Context) {
         }
     }
 
-    private var weightsOffset = 0
     private fun take(count: Int): FloatArray {
         require(weightsOffset + count <= weights.size) { "Truncated Time-Aware AWB model" }
         return weights.copyOfRange(weightsOffset, weightsOffset + count).also {
