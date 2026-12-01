@@ -1976,7 +1976,7 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                text = "Luma's colour pipeline for saved photos and SDR video. Camera Pro's capture, RAW/DNG, HDR and encoder lifecycle stay intact.",
+                                text = "Luma processes saved SDR photo output and new SDR video recordings. It does not change the live viewfinder or sensor DNG; LOG and HLG10 recording profiles bypass the video pass.",
                                 color = Color.White.copy(alpha = 0.72f),
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(bottom = 12.dp)
@@ -1987,7 +1987,7 @@ fun SettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Photo processing", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                    Text("Apply Luma after the final still render", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
+                                    Text("Saved JPEG/HEIC output only; not live preview or exported DNG", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
                                 }
                                 Switch(
                                     checked = lumaSettings.photoEnabled,
@@ -2000,7 +2000,7 @@ fun SettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Video processing", color = Color.White, fontWeight = FontWeight.SemiBold)
-                                    Text("Luma GPU pass on SDR recording; LOG and HLG10 are bypassed", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
+                                    Text("Applied to the next SDR recording; viewfinder is unchanged; LOG/HLG10 are bypassed", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
                                 }
                                 Switch(
                                     checked = lumaSettings.videoEnabled,
@@ -2022,6 +2022,7 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                            Text("Natural is intentionally subtle; choose Cinema/Vivid or raise strength for an obvious A/B difference.", color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
                             Text("LUT strength · ${(lumaSettings.lutMix * 100).toInt()}%", color = Color.White)
                             Slider(
                                 value = lumaSettings.lutMix,

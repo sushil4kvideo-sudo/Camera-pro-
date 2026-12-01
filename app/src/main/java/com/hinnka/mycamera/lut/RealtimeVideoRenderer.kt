@@ -133,10 +133,15 @@ class RealtimeVideoRenderer(
     private val mgcEisHardwareBufferRenderer = MgcEisHardwareBufferRenderer(TAG)
     private val mgcEisYuvRenderer = MgcEisYuvRenderer(TAG)
     private val lumaVideoSettings = LumaEngineSettings.read(appContext)
-    private val lumaVideoEnabled = lumaVideoSettings.videoEnabled &&
-        !videoLogProfile.isEnabled &&
-        encoderColorConfig.pipeline != VideoEncodedColorPipeline.CUSTOM_LOG &&
-        encoderColorConfig.pipeline != VideoEncodedColorPipeline.HLG10
+    private val lumaVideoBypassReason: String? = when {
+        !lumaVideoSettings.videoEnabled -> "disabled-in-settings"
+        videoLogProfile.isEnabled -> "log-profile-${videoLogProfile.name.lowercase()}"
+        encoderColorConfig.pipeline == VideoEncodedColorPipeline.CUSTOM_LOG -> "custom-log-encoder"
+        encoderColorConfig.pipeline == VideoEncodedColorPipeline.HLG10 -> "hlg10-encoder"
+        else -> null
+    }
+    private val lumaVideoEnabled = lumaVideoBypassReason == null
+    private var lumaFirstFrameLogged = false
     private var lumaFrameShader: FrameShader? = null
     private var lumaInputTextureId = 0
     private var lumaInputFboId = 0
@@ -470,6 +475,12 @@ class RealtimeVideoRenderer(
             initializeIntermediateFramebuffer()
         }
         if (lumaVideoEnabled) initializeLumaVideoPipeline()
+        PLog.i(
+            TAG,
+            "LUMA_VIDEO state=${if (lumaVideoEnabled) "ENABLED" else "BYPASSED"} " +
+                "reason=${lumaVideoBypassReason ?: "active"} " +
+                "look=${lumaVideoSettings.look.name} lutMix=${lumaVideoSettings.lutMix}",
+        )
         if (layers.size > 1 && finalFilmGrainEnabled) {
             val finalTarget = createColorFramebuffer("final color")
             finalColorTextureId = finalTarget.first
@@ -1688,6 +1699,11 @@ class RealtimeVideoRenderer(
         check(lumaProfileTextureId != 0 && GLES30.glGetError() == GLES30.GL_NO_ERROR) {
             "Cannot initialize Luma video colour profile"
         }
+        PLog.i(
+            TAG,
+            "LUMA_VIDEO GPU pass ready: ${encoderOutputSize.width}x${encoderOutputSize.height} " +
+                "look=${lumaVideoSettings.look.name} lutMix=${lumaVideoSettings.lutMix}",
+        )
     }
 
     private fun drawLumaVideoPass(sourceTextureId: Int, timestampNs: Long) {
@@ -1711,6 +1727,14 @@ class RealtimeVideoRenderer(
                 seed = ((timestampNs / 1_000_000L) % 100_000L).toFloat(),
             ),
         )
+        if (!lumaFirstFrameLogged) {
+            lumaFirstFrameLogged = true
+            PLog.i(
+                TAG,
+                "LUMA_VIDEO first frame rendered: ${encoderOutputSize.width}x${encoderOutputSize.height} " +
+                    "look=${lumaVideoSettings.look.name}",
+            )
+        }
     }
 
 

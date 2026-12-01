@@ -25,12 +25,41 @@ object LumaPhotoRenderer {
         0f, 1f, 0f, 1f,
     )
 
-    fun applyIfEnabled(context: Context, source: Bitmap): Bitmap {
+    fun applyIfEnabled(
+        context: Context,
+        source: Bitmap,
+        stage: String = "still",
+    ): Bitmap {
         val settings = LumaEngineSettings.read(context)
-        if (!settings.photoEnabled || source.isRecycled) return source
-        return runCatching { apply(source, settings) }
-            .onFailure { Log.e(TAG, "Luma still pass failed; keeping the Camera Pro render", it) }
+        if (!settings.photoEnabled) {
+            Log.d(TAG, "LUMA_PHOTO skipped: stage=$stage reason=disabled")
+            return source
+        }
+        if (source.isRecycled) {
+            Log.w(TAG, "LUMA_PHOTO skipped: stage=$stage reason=source-recycled")
+            return source
+        }
+
+        Log.i(
+            TAG,
+            "LUMA_PHOTO begin: stage=$stage size=${source.width}x${source.height} " +
+                "look=${settings.look.name} lutMix=${settings.lutMix}",
+        )
+        val result = runCatching { apply(source, settings) }
+            .onFailure {
+                Log.e(TAG, "LUMA_PHOTO failed: stage=$stage; keeping the Camera Pro render", it)
+            }
             .getOrDefault(source)
+        if (result === source) {
+            Log.w(TAG, "LUMA_PHOTO produced no replacement bitmap: stage=$stage")
+        } else {
+            Log.i(
+                TAG,
+                "LUMA_PHOTO applied: stage=$stage output=${result.width}x${result.height} " +
+                    "look=${settings.look.name}",
+            )
+        }
+        return result
     }
 
     @Synchronized
@@ -148,5 +177,8 @@ object LumaPhotoRenderer {
         GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        if (target == GLES30.GL_TEXTURE_3D) {
+            GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
+        }
     }
 }
