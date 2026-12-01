@@ -66,6 +66,7 @@ class CameraGLSurfaceView @JvmOverloads constructor(
     var onHighlightPointUpdated: ((Float, Float) -> Unit)? = null
     @Volatile
     var onPositionLockSensorCropUpdated: ((PositionLockSensorCropBounds?) -> Unit)? = null
+    var onPositionLockPreviewTransitionFrameApplied: (() -> Unit)? = null
     var onEyeFocusInputAvailable: ((EyeFocusPreviewFrame) -> Unit)? = null
         set(value) {
             field = value
@@ -127,6 +128,10 @@ class CameraGLSurfaceView @JvmOverloads constructor(
 
         renderer.onPositionLockSensorCropUpdated = { crop ->
             post { onPositionLockSensorCropUpdated?.invoke(crop) }
+        }
+
+        renderer.onPositionLockPreviewTransitionFrameApplied = {
+            post { onPositionLockPreviewTransitionFrameApplied?.invoke() }
         }
 
         renderer.onFirstFrameRendered = {
@@ -276,15 +281,26 @@ class CameraGLSurfaceView @JvmOverloads constructor(
     private var currentPreviewStabilizationLookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
     private var currentPreviewPositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
     private var currentPositionLockTransitionCropZoom: Float? = null
+    private var currentPositionLockTransitionReleaseAfterTimestampNs: Long? = null
 
-    fun setPositionLockTransitionCropZoom(zoomRatio: Float?) {
+    fun setPositionLockTransitionCropZoom(
+        zoomRatio: Float?,
+        releaseAfterTimestampNs: Long? = null,
+    ) {
         val normalized = zoomRatio
             ?.takeIf { it.isFinite() }
             ?.coerceIn(1f, 10f)
-        if (currentPositionLockTransitionCropZoom == normalized) return
+        if (currentPositionLockTransitionCropZoom == normalized &&
+            currentPositionLockTransitionReleaseAfterTimestampNs == releaseAfterTimestampNs
+        ) return
         currentPositionLockTransitionCropZoom = normalized
+        currentPositionLockTransitionReleaseAfterTimestampNs = releaseAfterTimestampNs
+            ?.takeIf { it > 0L }
         queueEvent {
-            renderer.setPositionLockTransitionCropZoom(normalized)
+            renderer.setPositionLockTransitionCropZoom(
+                normalized,
+                currentPositionLockTransitionReleaseAfterTimestampNs,
+            )
             requestRender()
         }
     }
