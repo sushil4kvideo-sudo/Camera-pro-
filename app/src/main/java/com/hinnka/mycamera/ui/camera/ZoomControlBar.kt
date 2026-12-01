@@ -81,15 +81,31 @@ fun ZoomControlBar(
     val customFocalLengths by viewModel.customFocalLengths.collectAsState(initial = emptyList())
     val hiddenFocalLengths by viewModel.hiddenFocalLengths.collectAsState(initial = emptyList())
     val lensZoomStops = viewModel.calculateLensZoomStops(availableCameras, currentCamera)
-    val zoomStops = viewModel.allZoomStops(lensZoomStops, mainCamera, currentCamera, customFocalLengths, hiddenFocalLengths)
+    val zoomStops = viewModel.allZoomStops(
+        lensZoomStops,
+        mainCamera,
+        currentCamera,
+        customFocalLengths,
+        hiddenFocalLengths,
+    ).filter { it >= minZoom - 0.001f && it <= maxZoom + 0.001f }
+        .ifEmpty { listOf(zoomRatio.coerceIn(minZoom, maxZoom)) }
 
     val cameraState by viewModel.state.collectAsState()
-    val minZoom = remember(cameraState.availableCameras) {
-        cameraState.availableCameras.filter { it.lensType != LensType.FRONT }.minOfOrNull { it.minZoom * it.displayIntrinsicZoomRatio } ?: 1f
+    val positionLockActive by viewModel.topOffPositionLockActive.collectAsState()
+    val positionLockMinimumZoom by viewModel.positionLockMinimumDisplayZoomRatio.collectAsState()
+    val positionLockMaximumZoom by viewModel.positionLockMaximumDisplayZoomRatio.collectAsState()
+    val normalMinimumZoom = remember(cameraState.availableCameras) {
+        cameraState.availableCameras.filter { it.lensType != LensType.FRONT }
+            .minOfOrNull { it.minZoom * it.displayIntrinsicZoomRatio } ?: 1f
     }
-    val maxZoom = remember(cameraState.availableCameras) {
-        cameraState.availableCameras.filter { it.lensType != LensType.FRONT }.maxOfOrNull { it.maxZoom * it.displayIntrinsicZoomRatio } ?: 20f
+    val normalMaximumZoom = remember(cameraState.availableCameras) {
+        cameraState.availableCameras.filter { it.lensType != LensType.FRONT }
+            .maxOfOrNull { it.maxZoom * it.displayIntrinsicZoomRatio } ?: 20f
     }
+    // Position Lock cannot switch physical sensors; expose only the crop range
+    // that its currently locked sensor can actually render.
+    val minZoom = if (positionLockActive) positionLockMinimumZoom else normalMinimumZoom
+    val maxZoom = if (positionLockActive) positionLockMaximumZoom else normalMaximumZoom
 
     var isContinuousZooming by remember { mutableStateOf(false) }
     var lastInteractionTime by remember { mutableLongStateOf(0L) }
@@ -218,6 +234,8 @@ fun ZoomControlBar(
             } else {
                 ZoomPresetPill(
                     zoomRatio = internalZoomRatio,
+                    minZoom = minZoom,
+                    maxZoom = maxZoom,
                     enabled = enabled,
                     onPresetClick = { preset ->
                         val matchingLensCameras = availableCameras
@@ -258,12 +276,17 @@ fun ZoomControlBar(
 @Composable
 private fun ZoomPresetPill(
     zoomRatio: Float,
+    minZoom: Float,
+    maxZoom: Float,
     enabled: Boolean,
     onPresetClick: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val basePresets = listOf(0.6f, 1f, 2f, 3f)
-    val visiblePresets = if (zoomRatio >= 3f) basePresets + listOf(5f, 10f) else basePresets
+    val allPresets = if (zoomRatio >= 3f) basePresets + listOf(5f, 10f) else basePresets
+    val visiblePresets = allPresets.filter {
+        it >= minZoom - 0.001f && it <= maxZoom + 0.001f
+    }
     val selectedPreset = visiblePresets.firstOrNull { abs(it - zoomRatio) <= 0.05f }
 
     Row(

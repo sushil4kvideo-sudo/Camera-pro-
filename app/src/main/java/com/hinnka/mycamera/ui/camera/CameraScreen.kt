@@ -832,7 +832,7 @@ fun CameraScreen(
             !targetZoom.isFinite() || targetZoom <= 0f
         ) {
             viewModel.setZoomRatio(targetZoom)
-            onZoomFrame(targetZoom)
+            onZoomFrame(viewModel.zoomRatioByMain.takeIf { it.isFinite() && it > 0f } ?: targetZoom)
             return
         }
         zoomStopAnimationProgress.snapTo(0f)
@@ -845,10 +845,14 @@ fun CameraScreen(
         ) {
             val nextZoom = interpolateZoomRatio(startZoom, targetZoom, value)
             viewModel.setZoomRatio(nextZoom)
-            onZoomFrame(nextZoom)
+            val appliedZoom = viewModel.zoomRatioByMain
+                .takeIf { it.isFinite() && it > 0f } ?: nextZoom
+            onZoomFrame(appliedZoom)
         }
         viewModel.setZoomRatio(targetZoom)
-        onZoomFrame(targetZoom)
+        onZoomFrame(
+            viewModel.zoomRatioByMain.takeIf { it.isFinite() && it > 0f } ?: targetZoom
+        )
     }
 
     fun animateZoomStopTo(targetZoom: Float, requestedCameraId: String? = null) {
@@ -1745,11 +1749,12 @@ fun CameraScreen(
                                     .semantics { contentDescription = positionLockDescription },
                             ) {
                                 val iconColor = if (topOffPositionLockActive) Color.Black else Color.White
-                                val strokeWidth = 1.55.dp.toPx()
-                                val inset = strokeWidth * 0.65f
-                                val arm = size.minDimension * 0.24f
+                                val strokeWidth = 1.45.dp.toPx()
+                                val inset = size.minDimension * 0.08f
+                                val arm = size.minDimension * 0.22f
                                 val right = size.width - inset
                                 val bottom = size.height - inset
+                                // Four crisp corner brackets keep the subject centered.
                                 drawLine(iconColor, Offset(inset, inset + arm), Offset(inset, inset), strokeWidth, StrokeCap.Round)
                                 drawLine(iconColor, Offset(inset, inset), Offset(inset + arm, inset), strokeWidth, StrokeCap.Round)
                                 drawLine(iconColor, Offset(right - arm, inset), Offset(right, inset), strokeWidth, StrokeCap.Round)
@@ -1760,12 +1765,44 @@ fun CameraScreen(
                                 drawLine(iconColor, Offset(right, bottom - arm), Offset(right, bottom), strokeWidth, StrokeCap.Round)
                                 drawCircle(
                                     color = iconColor,
-                                    radius = size.minDimension * 0.205f,
+                                    radius = size.minDimension * 0.19f,
                                     style = Stroke(width = strokeWidth),
+                                )
+                                drawCircle(iconColor, radius = size.minDimension * 0.045f)
+
+                                // Small lock badge communicates that this is a framing lock,
+                                // not a subject-tracking toggle.
+                                val badgeWidth = size.width * 0.34f
+                                val badgeHeight = size.height * 0.30f
+                                val badgeLeft = size.width - badgeWidth - size.width * 0.015f
+                                val badgeTop = size.height - badgeHeight - size.height * 0.015f
+                                val badgeStroke = strokeWidth * 0.9f
+                                drawArc(
+                                    color = iconColor,
+                                    startAngle = 180f,
+                                    sweepAngle = 180f,
+                                    useCenter = false,
+                                    topLeft = Offset(
+                                        badgeLeft + badgeWidth * 0.22f,
+                                        badgeTop - badgeHeight * 0.32f,
+                                    ),
+                                    size = ComposeSize(badgeWidth * 0.56f, badgeHeight * 0.72f),
+                                    style = Stroke(width = badgeStroke, cap = StrokeCap.Round),
+                                )
+                                drawRoundRect(
+                                    color = iconColor,
+                                    topLeft = Offset(badgeLeft, badgeTop),
+                                    size = ComposeSize(badgeWidth, badgeHeight),
+                                    cornerRadius = CornerRadius(badgeWidth * 0.16f),
+                                    style = Stroke(width = badgeStroke),
                                 )
                                 drawCircle(
                                     color = iconColor,
-                                    radius = size.minDimension * 0.055f,
+                                    radius = badgeStroke * 0.75f,
+                                    center = Offset(
+                                        badgeLeft + badgeWidth * 0.5f,
+                                        badgeTop + badgeHeight * 0.42f,
+                                    ),
                                 )
                             }
                         }

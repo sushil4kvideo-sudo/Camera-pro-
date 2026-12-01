@@ -383,9 +383,16 @@ class Camera2Controller(private val context: Context) {
     val topOffPositionLockActiveFlow: StateFlow<Boolean> = _topOffPositionLockActive.asStateFlow()
     private val _positionLockCropZoom = MutableStateFlow(1f)
     val positionLockCropZoomFlow: StateFlow<Float> = _positionLockCropZoom.asStateFlow()
+    private val _positionLockMinimumDisplayZoomRatio = MutableStateFlow(1f)
+    val positionLockMinimumDisplayZoomRatioFlow: StateFlow<Float> =
+        _positionLockMinimumDisplayZoomRatio.asStateFlow()
+    private val _positionLockMaximumDisplayZoomRatio = MutableStateFlow(20f)
+    val positionLockMaximumDisplayZoomRatioFlow: StateFlow<Float> =
+        _positionLockMaximumDisplayZoomRatio.asStateFlow()
     @Volatile private var positionLockAnchorDisplayZoomRatio = 1f
     @Volatile private var positionLockAnchorCropZoom = 1f
     @Volatile private var positionLockMinimumDisplayZoomRatio = 1f
+    @Volatile private var positionLockMaximumDisplayZoomRatio = 20f
     @Volatile
     private var topOffPositionLockCapabilityCacheKey: String? = null
     @Volatile
@@ -5273,6 +5280,13 @@ class Camera2Controller(private val context: Context) {
         state: CameraState = _state.value,
         camera: CameraInfo? = state.getCurrentCameraInfo()
     ): String? {
+        // Position Lock requires one stable physical sensor. Do not let logical
+        // multi-camera zoom take the output back to the logical stream while locked.
+        if (state.captureMode == CaptureMode.VIDEO && _topOffPositionLockActive.value) {
+            return resolveRequestedPhysicalCameraId(state, camera)
+                ?.takeUnless { isPhysicalOutputProfileFailed(it) }
+                ?: activeOutputPhysicalCameraId
+        }
         if (state.videoConfig.shouldLockLens(
                 captureMode = state.captureMode,
                 isRecording = state.videoRecordingState.isRecording
@@ -10947,7 +10961,41 @@ class Camera2Controller(private val context: Context) {
         }
 
         val texture = previewSurfaceTexture
+        val selectedCamera = _state.value.getCurrentCameraInfo()
+        val selectedOpenCameraId = selectedCamera?.let {
+            runCatching { it.getOpenCameraId() }.getOrNull()
+        }
+
+        // A lock toggle changes physical output routing, not the CameraDevice.
+        // Keep the open device alive and replace only its capture session so the
+        // preview does not perform a full close/open cycle or reset the visible zoom.
+        if (texture != null &&
+            cameraDevice != null &&
+            previewSurface != null &&
+            selectedOpenCameraId != null &&
+            selectedOpenCameraId == activeOpenCameraId
+        ) {
+            val currentState = _state.value
+            logicalMultiCameraAutoSwitchActive =
+                !_topOffPositionLockActive.value &&
+                    !spatialVideoEnabled &&
+                    (!normalVideoUltraWideInstantSwitchActive ||
+                        currentState.captureMode == CaptureMode.PHOTO) &&
+                    shouldUseLogicalMultiCameraZoom(currentState, selectedCamera)
+
+            if (recreateSessionForPhysicalZoomIfNeeded(currentState)) {
+                PLog.i(TAG, "Position Lock $reason: physical output changed without reopening CameraDevice")
+                return
+            }
+
+            createPreviewSession(openGeneration = cameraOpenGeneration)
+            PLog.i(TAG, "Position Lock $reason: reused the active CameraDevice")
+            return
+        }
+
         if (texture != null) {
+            // Independent public camera IDs still require a device handoff. Preserve
+            // the state zoom; never reset the displayed zoom as part of this transition.
             openCamera(texture, preserveVideoRecording = false)
         } else if (cameraDevice != null && previewSurface != null) {
             createPreviewSession(openGeneration = cameraOpenGeneration)
@@ -10968,7 +11016,10 @@ class Camera2Controller(private val context: Context) {
             .takeIf { it.isFinite() && it >= 1f } ?: 1f
         val minimum = positionLockMinimumDisplayZoomRatio
             .takeIf { it.isFinite() && it > 0f } ?: (anchorDisplay / anchorCrop)
-        val maximum = (anchorDisplay * (10f / anchorCrop)).coerceAtLeast(minimum)
+        val computedMaximum = (anchorDisplay * (10f / anchorCrop)).coerceAtLeast(minimum)
+        val maximum = positionLockMaximumDisplayZoomRatio
+            .takeIf { it.isFinite() && it >= minimum }
+            ?: computedMaximum
         val safeDisplayZoom = (displayZoomRatio.takeIf { it.isFinite() && it > 0f } ?: anchorDisplay)
             .coerceIn(minimum, maximum)
         val cropZoom = (anchorCrop * (safeDisplayZoom / anchorDisplay)).coerceIn(1f, 10f)
@@ -11024,6 +11075,11 @@ class Camera2Controller(private val context: Context) {
             positionLockAnchorCropZoom = anchorCropZoom
             positionLockMinimumDisplayZoomRatio =
                 (positionLockAnchorDisplayZoomRatio / anchorCropZoom).coerceAtLeast(0.01f)
+            positionLockMaximumDisplayZoomRatio =
+                (positionLockAnchorDisplayZoomRatio * (10f / anchorCropZoom))
+                    .coerceAtLeast(positionLockMinimumDisplayZoomRatio)
+            _positionLockMinimumDisplayZoomRatio.value = positionLockMinimumDisplayZoomRatio
+            _positionLockMaximumDisplayZoomRatio.value = positionLockMaximumDisplayZoomRatio
         } else {
             // Restore the same displayed zoom on the normal Camera2 path. The physical
             // sensor selected for Position Lock remains selected; only its device zoom resumes.
@@ -11044,6 +11100,9 @@ class Camera2Controller(private val context: Context) {
             positionLockAnchorDisplayZoomRatio = restoredDisplayZoom
             positionLockAnchorCropZoom = 1f
             positionLockMinimumDisplayZoomRatio = 1f
+            positionLockMaximumDisplayZoomRatio = 20f
+            _positionLockMinimumDisplayZoomRatio.value = 1f
+            _positionLockMaximumDisplayZoomRatio.value = 20f
         }
 
         _topOffPositionLockActive.value = enabled

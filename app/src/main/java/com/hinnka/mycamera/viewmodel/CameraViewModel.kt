@@ -3611,6 +3611,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val topOffZoomEnabled = cameraController.topOffZoomEnabledFlow
     val topOffPositionLockActive = cameraController.topOffPositionLockActiveFlow
     val positionLockCropZoom = cameraController.positionLockCropZoomFlow
+    val positionLockMinimumDisplayZoomRatio =
+        cameraController.positionLockMinimumDisplayZoomRatioFlow
+    val positionLockMaximumDisplayZoomRatio =
+        cameraController.positionLockMaximumDisplayZoomRatioFlow
     val topOffZoomFactor = cameraController.topOffZoomFactorFlow
     val topOffZoomLockedRatio = cameraController.topOffZoomLockedRatioFlow
     val topOffZoomPanX = cameraController.topOffZoomPanXFlow
