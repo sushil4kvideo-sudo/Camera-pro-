@@ -81,14 +81,13 @@ fun ZoomControlBar(
     val customFocalLengths by viewModel.customFocalLengths.collectAsState(initial = emptyList())
     val hiddenFocalLengths by viewModel.hiddenFocalLengths.collectAsState(initial = emptyList())
     val lensZoomStops = viewModel.calculateLensZoomStops(availableCameras, currentCamera)
-    val zoomStops = viewModel.allZoomStops(
+    val allZoomStops = viewModel.allZoomStops(
         lensZoomStops,
         mainCamera,
         currentCamera,
         customFocalLengths,
         hiddenFocalLengths,
-    ).filter { it >= minZoom - 0.001f && it <= maxZoom + 0.001f }
-        .ifEmpty { listOf(zoomRatio.coerceIn(minZoom, maxZoom)) }
+    )
 
     val cameraState by viewModel.state.collectAsState()
     val positionLockActive by viewModel.topOffPositionLockActive.collectAsState()
@@ -106,6 +105,9 @@ fun ZoomControlBar(
     // that its currently locked sensor can actually render.
     val minZoom = if (positionLockActive) positionLockMinimumZoom else normalMinimumZoom
     val maxZoom = if (positionLockActive) positionLockMaximumZoom else normalMaximumZoom
+    val zoomStops = allZoomStops.filter {
+        it >= minZoom - 0.001f && it <= maxZoom + 0.001f
+    }.ifEmpty { listOf(zoomRatio.coerceIn(minZoom, maxZoom)) }
 
     var isContinuousZooming by remember { mutableStateOf(false) }
     var lastInteractionTime by remember { mutableLongStateOf(0L) }
