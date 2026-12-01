@@ -54,7 +54,7 @@ class RealtimeVideoRenderer(
     private val enhancedStabilizationEnabled: Boolean,
     private val enhancedStabilizationStrength: Float,
     private val enhancedStabilizationLookahead: Int = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD,
-    private val positionLockEnabled: Boolean = false,
+    @Volatile private var positionLockEnabled: Boolean = false,
     positionLockCropZoom: Float = POSITION_LOCK_CROP_ZOOM,
     cameraInputIsHlg10: Boolean = false,
     dualCaptureInputSize: Size? = null,
@@ -215,6 +215,8 @@ class RealtimeVideoRenderer(
     private var stabilizationSession: RealtimeStabilizationCoordinator.Session? = null
     @Volatile
     private var stabilizationSessionStarted = false
+    @Volatile
+    private var stabilizationFrameAvailableCallback: (() -> Unit)? = null
 
     @Volatile private var diagnosticLastSkipReason = "NOT_STARTED"
     private val diagnosticSkipReasons = linkedMapOf<String, Long>()
@@ -247,6 +249,84 @@ class RealtimeVideoRenderer(
         }
         switchableCameraInputActive = active
         PLog.i(TAG, "Recording camera source selected: ${if (active) "0.5x-ultraWide" else "1x-main"}")
+    }
+
+    private fun createStabilizationSession(
+        positionLock: Boolean,
+        cropZoom: Float,
+    ): RealtimeStabilizationCoordinator.Session? {
+        val coordinator = stabilizationCoordinator ?: return null
+        val callback = stabilizationFrameAvailableCallback ?: return null
+        return coordinator.createSession(
+            useCase = if (positionLock) StabilizationUseCase.POSITION_LOCK else StabilizationUseCase.VIDEO,
+            strength = enhancedStabilizationStrength,
+            frameWidth = currentCameraInputSize.width,
+            frameHeight = currentCameraInputSize.height,
+            lookaheadFrames = enhancedStabilizationLookahead,
+            positionLockCropZoom = cropZoom,
+            onFrameAvailable = callback,
+        )
+    }
+
+    /**
+     * Switch the recording's MGC mode without destroying its EGL context, camera SurfaceTexture,
+     * encoder input surface, or the MediaCodec/muxer timeline.
+     */
+    @Synchronized
+    fun setPositionLockStabilizationEnabled(
+        enabled: Boolean,
+        cropZoom: Float,
+        startImmediately: Boolean,
+    ): Boolean {
+        if (!initialized) return false
+        val safeZoom = cropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f)
+            ?: POSITION_LOCK_CROP_ZOOM
+        if (positionLockEnabled == enabled) {
+            if (enabled) updatePositionLockCropZoom(safeZoom)
+            return true
+        }
+
+        val previousSession = stabilizationSession
+        val previousSessionStarted = stabilizationSessionStarted
+        val nextNeedsMgc = enhancedStabilizationEnabled || enabled
+        val nextSession = if (nextNeedsMgc) {
+            createStabilizationSession(enabled, safeZoom)
+        } else {
+            null
+        }
+        if (nextNeedsMgc && nextSession == null) {
+            PLog.e(TAG, "Cannot switch Position Lock: MGC stabilization coordinator is unavailable")
+            return false
+        }
+
+        var nextSessionStarted = false
+        if (startImmediately && nextSession != null) {
+            nextSessionStarted = nextSession.start()
+            if (!nextSessionStarted) {
+                nextSession.stop()
+                // A mode change can retire the previous coordinator registration before the
+                // replacement reports failure. Reacquire the previous session in that case.
+                stabilizationSessionStarted = previousSessionStarted &&
+                    previousSession?.start() == true
+                PLog.e(TAG, "MGC rejected the in-place Position Lock mode transition")
+                return false
+            }
+        }
+
+        previousSession?.stop()
+        stabilizationSession = nextSession
+        stabilizationSessionStarted = nextSessionStarted
+        positionLockEnabled = enabled
+        currentPositionLockCropZoom = safeZoom
+        if (!enabled && !enhancedStabilizationEnabled) {
+            mgcEisPresentationTransform.reset()
+        }
+        PLog.i(
+            TAG,
+            "Recording Position Lock mode switched in-place: enabled=$enabled, " +
+                "cropZoom=$safeZoom, started=$stabilizationSessionStarted",
+        )
+        return true
     }
 
     fun updatePositionLockCropZoom(zoomRatio: Float) {
@@ -363,6 +443,7 @@ class RealtimeVideoRenderer(
         onFrameAvailable: () -> Unit,
     ) {
         check(!initialized) { "Realtime video renderer is already initialized" }
+        stabilizationFrameAvailableCallback = onFrameAvailable
         initializeEgl(encoderSurface)
         check(makeCurrent()) { "Cannot make realtime video EGL context current" }
         diagnosticGpuVendor = GLES30.glGetString(GLES30.GL_VENDOR) ?: "unavailable"
@@ -417,14 +498,9 @@ class RealtimeVideoRenderer(
                 "Camera reported non-cardinal sensor orientation $sensorOrientationDegrees"
             }
             updateCameraTransformGeometry(mgcEisPresentationTransform.matrix)
-            stabilizationSession = stabilizationCoordinator?.createSession(
-                useCase = if (positionLockEnabled) StabilizationUseCase.POSITION_LOCK else StabilizationUseCase.VIDEO,
-                strength = enhancedStabilizationStrength,
-                frameWidth = currentCameraInputSize.width,
-                frameHeight = currentCameraInputSize.height,
-                lookaheadFrames = enhancedStabilizationLookahead,
-                positionLockCropZoom = currentPositionLockCropZoom,
-                onFrameAvailable = onFrameAvailable,
+            stabilizationSession = createStabilizationSession(
+                positionLock = positionLockEnabled,
+                cropZoom = currentPositionLockCropZoom,
             )
         }
         initialized = true
