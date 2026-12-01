@@ -3140,11 +3140,17 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             } else {
                 POSITION_LOCK_CROP_ZOOM
             }
-        if (previewStabilizationUseCase == useCase &&
+        val sameStabilizationPipeline = previewStabilizationUseCase == useCase &&
             abs(previewStabilizationStrength - normalizedStrength) <= 0.0001f &&
-            previewStabilizationLookahead == normalizedLookahead &&
-            abs(previewPositionLockCropZoom - normalizedPositionLockCropZoom) <= 0.0001f
-        ) {
+            previewStabilizationLookahead == normalizedLookahead
+        if (sameStabilizationPipeline) {
+            if (abs(previewPositionLockCropZoom - normalizedPositionLockCropZoom) > 0.0001f) {
+                previewPositionLockCropZoom = normalizedPositionLockCropZoom
+                if (useCase == StabilizationUseCase.POSITION_LOCK) {
+                    stabilizationCoordinator?.updatePositionLockCropZoom(normalizedPositionLockCropZoom)
+                }
+                onRequestRender?.invoke()
+            }
             return
         }
         previewStabilizationUseCase = useCase
