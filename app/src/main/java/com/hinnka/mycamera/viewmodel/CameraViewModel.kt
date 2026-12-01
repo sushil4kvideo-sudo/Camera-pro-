@@ -3610,6 +3610,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val spatialVideoVirtualTelephotoEnabled = cameraController.spatialVideoVirtualTelephotoEnabledFlow
     val topOffZoomEnabled = cameraController.topOffZoomEnabledFlow
     val topOffPositionLockActive = cameraController.topOffPositionLockActiveFlow
+    val positionLockCropZoom = cameraController.positionLockCropZoomFlow
     val topOffZoomFactor = cameraController.topOffZoomFactorFlow
     val topOffZoomLockedRatio = cameraController.topOffZoomLockedRatioFlow
     val topOffZoomPanX = cameraController.topOffZoomPanXFlow
@@ -3686,8 +3687,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun isTopOffPositionLockAvailable(): Boolean = cameraController.isTopOffPositionLockAvailable()
 
-    fun setTopOffPositionLockActive(enabled: Boolean): Boolean =
-        cameraController.setTopOffPositionLockActive(enabled)
+    fun setTopOffPositionLockActive(enabled: Boolean, cropZoom: Float? = null): Boolean =
+        cameraController.setTopOffPositionLockActive(enabled, cropZoom)
 
     fun getTopOffGyroPanOptics(): GyroPanOptics = cameraController.getTopOffGyroPanOptics()
 
@@ -4276,6 +4277,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
      * 设置变焦倍数
      */
     fun setZoomRatio(ratio: Float) {
+        if (topOffPositionLockActive.value) return
         zoomRatioByMain = ratio
         if (ratio <= 2f) cameraController.resetZoomPan()
         val cameraInfo = state.value.getCurrentCameraInfo()
