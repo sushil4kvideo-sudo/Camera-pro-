@@ -139,9 +139,9 @@ class Camera2Controller(private val context: Context) {
         private const val SPOT_AE_REGION_FRACTION = 0.06f
         private const val CENTER_WEIGHTED_AE_REGION_FRACTION = 0.40f
         private const val HIGHLIGHT_AE_REGION_FRACTION = 0.22f
-        private const val DEFAULT_AE_CENTER_REGION_FRACTION = 0.72f
-        private const val DEFAULT_AE_FULL_FRAME_WEIGHT = 250
-        private const val DEFAULT_AE_CENTER_WEIGHT = 750
+        private const val DEFAULT_AE_CENTER_REGION_FRACTION = 0.80f
+        private const val DEFAULT_AE_FULL_FRAME_WEIGHT = 750
+        private const val DEFAULT_AE_CENTER_WEIGHT = 250
         private const val DEFAULT_HYPERFOCAL_FOCAL_LENGTH_MM = 4.0f
         private const val DEFAULT_HYPERFOCAL_APERTURE = 1.8f
         private const val HYPERFOCAL_COC_DIAGONAL_DIVISOR = 1500.0
@@ -8523,9 +8523,9 @@ class Camera2Controller(private val context: Context) {
                         "region=${mapping.visibleRegion}",
                 )
             } else {
-                // Stable default metering: retain a low-weight full-frame region and add a
-                // broad center-weighted region. This avoids allowing a tiny edge highlight to
-                // dominate while preserving some influence from the surrounding scene.
+                // Stable default metering: weight the full scene strongly and add a mild center bias.
+                // The broad overlap prevents a small sun movement near a region edge from causing
+                // a large step change in metering weight.
                 val centerRegion = PreviewMeteringMapper.buildCenteredRegion(
                     mapping,
                     DEFAULT_AE_CENTER_REGION_FRACTION,
