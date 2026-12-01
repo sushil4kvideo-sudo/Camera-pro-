@@ -3969,6 +3969,9 @@ class Camera2Controller(private val context: Context) {
         if (!isManualSensorSupported ||
             !availableAeModes.contains(CaptureRequest.CONTROL_AE_MODE_OFF)
         ) {
+            semiAutoExposureSmoother.reset()
+            semiAutoMeteringContextKey = null
+            lastSemiAutoAdjustmentElapsedMs = 0L
             return
         }
         if (currentState.isFocusLocked || currentState.isCapturing) {
