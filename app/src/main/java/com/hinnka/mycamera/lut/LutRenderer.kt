@@ -540,9 +540,12 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     private var photoCaptureHeight: Int = 0
     private var lastLoggedSpatialEffectScale: Float = -1f
 
-    // 历史高光点记录（用于增加稳定性，减少跳动）
+    // Temporal highlight-target state. Reset it when metering mode changes and fall back
+    // to the preview center when a highlight disappears for several consecutive samples.
     private var lastBestX = -1
     private var lastBestY = -1
+    private var lastHighlightMeteringMode = MeteringMode.SYSTEM_DEFAULT
+    private var highlightDetectionMissFrames = 0
 
     // 预览尺寸
     private var previewWidth: Int = 1920
@@ -4000,6 +4003,13 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     }
 
     private fun calculateMeteringResults(meteringBytes: ByteArray, focus: PointF?, mode: MeteringMode) {
+        if (mode != lastHighlightMeteringMode) {
+            lastHighlightMeteringMode = mode
+            lastBestX = -1
+            lastBestY = -1
+            highlightDetectionMissFrames = 0
+        }
+
         val histogram = IntArray(256)
         var weightedSumLuminance = 0.0
         var totalWeight = 0.0
@@ -4105,11 +4115,18 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                         1.0 / (1.0 + dist * 0.05) // 距离越近权重越高
                     } else 1.0
 
-                    // 引入历史偏置（滞后逻辑）：如果当前点靠近上一帧的高光点，给予额外权重加成
+                    // Hysteresis keeps the same sun/highlight cluster selected while it moves
+                    // slightly between low-resolution metering samples. A genuinely different
+                    // bright object can still take over once it is clearly separated.
                     val historyBias = if (lastBestX != -1 && lastBestY != -1) {
                         val dx = x.toDouble() - lastBestX
                         val dy = y.toDouble() - lastBestY
-                        if (dx * dx + dy * dy < 4.0) 1.2 else 1.0 // 半径 2.0 以内给予 20% 加成
+                        val distanceSquared = dx * dx + dy * dy
+                        when {
+                            distanceSquared < 9.0 -> 1.50
+                            distanceSquared < 25.0 -> 1.25
+                            else -> 1.0
+                        }
                     } else 1.0
 
                     val score = clusterSum * bias * historyBias
@@ -4122,12 +4139,23 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             }
 
             if (bestX != -1) {
+                highlightDetectionMissFrames = 0
                 lastBestX = bestX
                 lastBestY = bestY
-                // 归一化到 0-1，注意 GL 坐标 Y 轴翻转
+                // Normalize to 0-1; GL coordinates have an inverted Y axis.
                 val hx = bestX.toFloat() / METERING_SIZE
                 val hy = 1.0f - (bestY.toFloat() / METERING_SIZE)
                 onHighlightPointUpdated?.invoke(hx, hy)
+            } else {
+                highlightDetectionMissFrames++
+                // Do not leave AE locked on a stale region after the sun/highlight leaves
+                // the frame. Eight 100 ms metering samples provide a short debounce.
+                if (highlightDetectionMissFrames >= 8) {
+                    highlightDetectionMissFrames = 0
+                    lastBestX = -1
+                    lastBestY = -1
+                    onHighlightPointUpdated?.invoke(0.5f, 0.5f)
+                }
             }
         }
     }
