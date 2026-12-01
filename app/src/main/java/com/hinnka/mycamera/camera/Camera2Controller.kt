@@ -82,6 +82,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.Calendar
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -988,6 +989,7 @@ class Camera2Controller(private val context: Context) {
     // Semi-auto mode uses a damped scene-metering signal. Fully automatic exposure remains
     // entirely owned by Camera2 AE to avoid creating a competing software feedback loop.
     private val semiAutoExposureSmoother = SemiAutoExposureSmoother()
+    private val adaptiveBalancedExposureController = AdaptiveBalancedExposureController()
     private var semiAutoMeteringContextKey: String? = null
     private var lastSemiAutoAdjustmentElapsedMs: Long = 0L
 
@@ -3955,6 +3957,36 @@ class Camera2Controller(private val context: Context) {
         }
 
         val currentState = _state.value
+        if (currentState.meteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO &&
+            currentState.isAutoExposure
+        ) {
+            if (currentState.isCapturing || currentState.flashMode == CameraMetadata.FLASH_MODE_TORCH) {
+                return
+            }
+            val measuredLuminance = if (totalWeight > 0.0) weightedSumLuminance / totalWeight else 0.0
+            val histogram = currentState.histogram ?: return
+            val decision = adaptiveBalancedExposureController.update(
+                histogram = histogram,
+                weightedLuminance = measuredLuminance,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+                localHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+                contextKey = "${currentState.currentCameraId}:${currentState.captureMode}:${(currentState.zoomRatio * 20f).roundToInt()}",
+            ) ?: return
+            if (decision.changed) {
+                val builder = previewRequestBuilder ?: return
+                applyExposureSettings(builder, currentState, false)
+                updatePreview()
+                PLog.i(
+                    TAG,
+                    "ABP_EXPOSURE p10=${decision.p10} p18=${decision.p18} " +
+                        "p50=${decision.p50} p98=${decision.p98} " +
+                        "shadowPriority=${decision.shadowPriority} " +
+                        "timePriorEv=${"%.2f".format(decision.timePriorEv)} " +
+                        "biasEv=${"%.2f".format(decision.biasEv)}",
+                )
+            }
+            return
+        }
         val isSemiAuto = !currentState.isAutoExposure &&
             (currentState.isIsoAuto || currentState.isShutterSpeedAuto)
         if (!isSemiAuto) {
@@ -6377,7 +6409,17 @@ class Camera2Controller(private val context: Context) {
 
         // 如果是全自动曝光，设置曝光补偿
         if (state.isIsoAuto && state.isShutterSpeedAuto) {
-            builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, state.exposureCompensation)
+            val evStep = state.getExposureCompensationStep().takeIf { it.isFinite() && it > 0f } ?: 0f
+            val adaptiveSteps = if (
+                state.meteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO && evStep > 0f
+            ) {
+                (adaptiveBalancedExposureController.currentBiasEv() / evStep).roundToInt()
+            } else {
+                0
+            }
+            val effectiveCompensation = (state.exposureCompensation + adaptiveSteps)
+                .coerceIn(state.getExposureCompensationRange().lower, state.getExposureCompensationRange().upper)
+            builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, effectiveCompensation)
         } else {
             // 手动曝光 / 半自动曝光：手动设置 ISO 和快门
             // 只有在支持 MANUAL_SENSOR 的设备上才设置，否则保持自动
@@ -8413,6 +8455,7 @@ class Camera2Controller(private val context: Context) {
             handler.post { setMeteringMode(mode) }
             return
         }
+        adaptiveBalancedExposureController.reset()
         _state.value = _state.value.copy(meteringMode = mode, meteringPoint = null)
         if (mode == MeteringMode.HIGHLIGHT_PRIORITY) {
             highlightPointInitialized = false
@@ -8423,6 +8466,7 @@ class Camera2Controller(private val context: Context) {
         semiAutoExposureSmoother.reset()
         semiAutoMeteringContextKey = null
         lastSemiAutoAdjustmentElapsedMs = 0L
+        previewRequestBuilder?.let { applyExposureSettings(it, _state.value, false) }
         applyMeteringRegions()
         updatePreview()
         PLog.d(TAG, "测光模式: $mode")
@@ -8491,7 +8535,9 @@ class Camera2Controller(private val context: Context) {
         } else {
             selectedMode
         }
-        if (mode == MeteringMode.SYSTEM_DEFAULT) {
+        if (mode == MeteringMode.SYSTEM_DEFAULT ||
+            mode == MeteringMode.ADAPTIVE_BALANCED_PRO
+        ) {
             if (maxAeRegions <= 0) {
                 clearCustomAeRegions(builder)
                 return
@@ -8579,6 +8625,7 @@ class Camera2Controller(private val context: Context) {
                     MeteringMode.SPOT -> SPOT_AE_REGION_FRACTION
                     MeteringMode.CENTER_WEIGHTED -> CENTER_WEIGHTED_AE_REGION_FRACTION
                     MeteringMode.HIGHLIGHT_PRIORITY -> HIGHLIGHT_AE_REGION_FRACTION
+                    MeteringMode.ADAPTIVE_BALANCED_PRO -> return
                     MeteringMode.SYSTEM_DEFAULT -> return
                 }
                 PreviewMeteringMapper.buildCenteredRegion(mapping, fraction)
