@@ -2219,7 +2219,8 @@ fun CameraScreen(
                                 state.captureMode == CaptureMode.PHOTO && !state.useRaw) ||
                                 (autoVideoHdrEnabled && state.captureMode == CaptureMode.VIDEO) ||
                                 (!state.isAutoExposure && (state.isIsoAuto || state.isShutterSpeedAuto)) ||
-                                state.meteringMode == MeteringMode.HIGHLIGHT_PRIORITY,
+                                state.meteringMode == MeteringMode.HIGHLIGHT_PRIORITY ||
+                                state.meteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO,
                             onSurfaceTextureReady = { surfaceTexture ->
                                 previewSurfaceTexture = surfaceTexture
                             },
