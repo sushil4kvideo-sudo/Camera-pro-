@@ -87,6 +87,7 @@ fun CameraPreviewGL(
     livePhotoRecorder: LivePhotoRecorder? = null,
     videoLogProfile: VideoLogProfile = VideoLogProfile.OFF,
     isEyeFocusBusy: Boolean = false,
+    timeAwareAwbOnly: Boolean = false,
     onGLSurfaceViewReady: ((CameraGLSurfaceView) -> Unit)? = null,
     onPreviewBoundsChanged: (Rect) -> Unit = {},
     onPositionLockSensorCropUpdated: ((PositionLockSensorCropBounds?) -> Unit)? = null,
@@ -187,6 +188,7 @@ fun CameraPreviewGL(
                     factory = { ctx ->
                         CameraGLSurfaceView(ctx).apply {
                             glSurfaceViewRef = this
+                            this.timeAwareAwbOnly = timeAwareAwbOnly
                             this.onPositionLockSensorCropUpdated = { crop ->
                                 currentOnPositionLockSensorCropUpdated?.invoke(crop)
                             }
@@ -198,6 +200,7 @@ fun CameraPreviewGL(
                         }
                     },
                     update = { glSurfaceView ->
+                        glSurfaceView.timeAwareAwbOnly = timeAwareAwbOnly
                         // 更新闭包捕获的状态
                         glSurfaceView.onPositionLockSensorCropUpdated = { crop ->
                             currentOnPositionLockSensorCropUpdated?.invoke(crop)
