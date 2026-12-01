@@ -78,8 +78,10 @@ data class StabilizationFrame(
     val transform: AlgorithmicStabilizationTransform?,
     /** Exact Camera2 image whose SENSOR_TIMESTAMP equals [timestampNs]. */
     val image: StabilizationImage,
-    /** True when native MGC holds a fixed virtual-camera pose with a 2.5x crop. */
+    /** True when native MGC holds a fixed virtual-camera pose. */
     val positionLock: Boolean = false,
+    /** Current Position Lock software crop, shared with native output and dropped-frame fallback. */
+    val positionLockCropZoom: Float = POSITION_LOCK_CROP_ZOOM,
     /** Sensor geometry captured with this exact frame's Camera2 metadata. */
     val sensorActiveArray: Rect? = null,
     val sensorCropRegion: Rect? = null,
@@ -798,6 +800,34 @@ class RealtimeStabilizationCoordinator(context: Context) {
         if (buffered.acquiredLeaseCount == 0) buffered.image.close()
     }
 
+    internal fun currentPositionLockCropZoom(): Float = synchronized(lock) {
+        nativePositionLockCropZoom
+    }
+
+    /**
+     * Updates the crop on the running native engine. A crop-only zoom change must not tear down
+     * the gyro queues, pose anchor, buffered images, or active preview/encoder sessions.
+     */
+    internal fun updatePositionLockCropZoom(zoomRatio: Float): Boolean = synchronized(lock) {
+        val safeZoom = zoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 10f)
+            ?: POSITION_LOCK_CROP_ZOOM
+        if (!nativePositionLockEnabled) return@synchronized false
+        if (kotlin.math.abs(nativePositionLockCropZoom - safeZoom) <= 0.0001f) {
+            return@synchronized true
+        }
+        if (activeSessions.isEmpty()) {
+            nativePositionLockCropZoom = safeZoom
+            return@synchronized true
+        }
+        val updated = nativeEngine.updatePositionLockCropZoom(safeZoom)
+        if (updated) {
+            nativePositionLockCropZoom = safeZoom
+        } else {
+            PLog.e(TAG, "Unable to update live Position Lock crop zoom: $safeZoom")
+        }
+        updated
+    }
+
     private fun acquire(
         sessionId: Long,
         onFrameAvailable: (() -> Unit)?,
@@ -820,10 +850,18 @@ class RealtimeStabilizationCoordinator(context: Context) {
             nativeFrameHeight == frameHeight &&
             nativeLookaheadFrames == normalizedLookahead &&
             nativePositionLockEnabled == positionLockEnabled &&
-            kotlin.math.abs(nativePositionLockCropZoom - normalizedPositionLockCropZoom) <= 0.0001f &&
             kotlin.math.abs(nativeStrength - strength) <= 0.0001f
 
         if (sameConfig) {
+            if (positionLockEnabled &&
+                kotlin.math.abs(nativePositionLockCropZoom - normalizedPositionLockCropZoom) > 0.0001f
+            ) {
+                if (!nativeEngine.updatePositionLockCropZoom(normalizedPositionLockCropZoom)) {
+                    PLog.e(TAG, "MGC native engine rejected a crop-only Position Lock update")
+                    return null
+                }
+                nativePositionLockCropZoom = normalizedPositionLockCropZoom
+            }
             activeSessions[sessionId] = onFrameAvailable
             sessionResultCursors[sessionId] = resultSequence
             activeSessionCount = activeSessions.size
@@ -837,6 +875,12 @@ class RealtimeStabilizationCoordinator(context: Context) {
             nativePositionLockEnabled == positionLockEnabled &&
             kotlin.math.abs(nativeStrength - strength) <= 0.0001f
         ) {
+            if (positionLockEnabled &&
+                kotlin.math.abs(nativePositionLockCropZoom - normalizedPositionLockCropZoom) > 0.0001f
+            ) {
+                nativePositionLockCropZoom = normalizedPositionLockCropZoom
+                nativeEngine.updatePositionLockCropZoom(normalizedPositionLockCropZoom)
+            }
             activeSessions[sessionId] = onFrameAvailable
             sessionResultCursors[sessionId] = resultSequence
             activeSessionCount = activeSessions.size
@@ -1541,6 +1585,11 @@ class RealtimeStabilizationCoordinator(context: Context) {
                             transform = null,
                             image = image,
                             positionLock = useCase == StabilizationUseCase.POSITION_LOCK,
+                            positionLockCropZoom = if (useCase == StabilizationUseCase.POSITION_LOCK) {
+                                coordinator.currentPositionLockCropZoom()
+                            } else {
+                                POSITION_LOCK_CROP_ZOOM
+                            },
                             sensorActiveArray = next.activeArray?.let { Rect(it) },
                             sensorCropRegion = next.cropRegion?.let { Rect(it) },
                         )
@@ -1556,6 +1605,11 @@ class RealtimeStabilizationCoordinator(context: Context) {
                         ),
                         image = image,
                         positionLock = useCase == StabilizationUseCase.POSITION_LOCK,
+                        positionLockCropZoom = if (useCase == StabilizationUseCase.POSITION_LOCK) {
+                            coordinator.currentPositionLockCropZoom()
+                        } else {
+                            POSITION_LOCK_CROP_ZOOM
+                        },
                         sensorActiveArray = next.activeArray?.let { Rect(it) },
                         sensorCropRegion = next.cropRegion?.let { Rect(it) },
                     )
