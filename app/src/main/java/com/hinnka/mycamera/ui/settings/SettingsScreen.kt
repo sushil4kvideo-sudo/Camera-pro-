@@ -1907,7 +1907,7 @@ fun SettingsScreen(
 
                         SwitchSettingItem(
                             title = "Time-aware Auto White Balance",
-                            description = "Use scene colour statistics and time-of-day context to make small, stable AWB corrections. Native Camera2 AWB remains the fallback.",
+                            description = "Experimental model trained on Galaxy S24 Ultra RAW. Uses conservative corrections on other sensors; native Camera2 AWB remains the fallback.",
                             checked = timeAwareAwbEnabled,
                             onCheckedChange = viewModel::setTimeAwareAwbEnabled,
                             enabled = !state.videoRecordingState.isProcessing
