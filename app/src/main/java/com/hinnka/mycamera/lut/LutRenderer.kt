@@ -275,6 +275,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     private var previewStabilizationUseCase: StabilizationUseCase? = null
     private var previewStabilizationStrength = 0f
     private var previewPositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
+    @Volatile
+    private var previewPositionLockTransitionCropZoom: Float? = null
     private var currentCameraTextureSource = PreviewColorTextureSource.EXTERNAL_OES
     private var currentCameraTextureTarget = GLES11Ext.GL_TEXTURE_EXTERNAL_OES
     private var currentCameraTextureId = 0
@@ -1575,12 +1577,19 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         targetHeight: Int = viewportHeight,
     ): FloatArray {
         val stabilized = currentCameraTextureSource == PreviewColorTextureSource.TEXTURE_2D
-        val needsEisSafetyCrop = !stabilized &&
-            previewStabilizationUseCase != null &&
-            stabilizationCoordinator?.isCurrentCameraSupported == true
-        val pendingStabilizationCropZoom = if (
-            previewStabilizationUseCase == StabilizationUseCase.POSITION_LOCK
-        ) previewPositionLockCropZoom else EIS_OUTPUT_CROP_ZOOM
+        val transitionCropZoom = previewPositionLockTransitionCropZoom
+            ?.takeIf { it.isFinite() && it >= 1f }
+        val needsEisSafetyCrop = !stabilized && (
+            transitionCropZoom != null ||
+                (previewStabilizationUseCase != null &&
+                    stabilizationCoordinator?.isCurrentCameraSupported == true)
+            )
+        val pendingStabilizationCropZoom = when {
+            previewStabilizationUseCase == StabilizationUseCase.POSITION_LOCK ->
+                previewPositionLockCropZoom
+            transitionCropZoom != null -> transitionCropZoom
+            else -> EIS_OUTPUT_CROP_ZOOM
+        }
         val baseMatrix = if (targetWidth == viewportWidth && targetHeight == viewportHeight) {
             when {
                 stabilized -> stabilizationMvpMatrix
@@ -3119,6 +3128,13 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     }
 
     private var previewStabilizationLookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
+
+    fun setPositionLockTransitionCropZoom(zoomRatio: Float?) {
+        previewPositionLockTransitionCropZoom = zoomRatio
+            ?.takeIf { it.isFinite() }
+            ?.coerceIn(1f, 10f)
+        onRequestRender?.invoke()
+    }
 
     fun setPreviewStabilization(
         useCase: StabilizationUseCase?,
