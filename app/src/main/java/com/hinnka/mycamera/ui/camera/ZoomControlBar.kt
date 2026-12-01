@@ -64,6 +64,7 @@ fun ZoomControlBar(
     onPreviewZoomChange: (Float) -> Unit = onZoomChange,
     onZoomStopClick: (Float) -> Unit,
     onLensSwitch: (String) -> Unit,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val displayMode by viewModel.zoomDisplayMode.collectAsState()
@@ -121,6 +122,14 @@ fun ZoomControlBar(
         lastInteractionTime = System.currentTimeMillis()
     }
 
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            isDragging = false
+            isContinuousZooming = false
+            internalZoomRatio = zoomRatio
+        }
+    }
+
     // 自动恢复默认 UI 的定时器
     LaunchedEffect(isContinuousZooming, lastInteractionTime, isDragging, viewModel.isZooming) {
         if (isContinuousZooming && !isDragging && !viewModel.isZooming) {
@@ -136,8 +145,8 @@ fun ZoomControlBar(
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .height(CameraControlsLayoutDefaults.ZoomBarHeight)
-            .pointerInput(isCameraReady, minZoom, maxZoom, zoomStops) {
-                if (!isCameraReady) return@pointerInput
+            .pointerInput(isCameraReady, enabled, minZoom, maxZoom, zoomStops) {
+                if (!isCameraReady || !enabled) return@pointerInput
                 var dragAccumulated = 0f
                 detectHorizontalDragGestures(
                     onDragStart = {
@@ -208,6 +217,7 @@ fun ZoomControlBar(
             } else {
                 ZoomPresetPill(
                     zoomRatio = internalZoomRatio,
+                    enabled = enabled,
                     onPresetClick = { preset ->
                         val matchingLensCameras = availableCameras
                             .filter { camera ->
@@ -247,6 +257,7 @@ fun ZoomControlBar(
 @Composable
 private fun ZoomPresetPill(
     zoomRatio: Float,
+    enabled: Boolean,
     onPresetClick: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -266,6 +277,7 @@ private fun ZoomPresetPill(
                     .width(37.dp)
                     .height(29.dp)
                     .clickable(
+                        enabled = enabled,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { onPresetClick(preset) },
