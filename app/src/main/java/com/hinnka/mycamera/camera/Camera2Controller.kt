@@ -10951,9 +10951,42 @@ class Camera2Controller(private val context: Context) {
     }
 
     /**
-     * Reopen Camera2 so logical zoom is disabled and the selected physical sensor is
-     * applied consistently to preview, MGC YUV input, Camera2 metadata and calibration.
+     * Reconfigure the active Camera2 output for Position Lock without reopening a compatible
+     * CameraDevice. A selected physical sensor may have a different advertised ID while still
+     * belonging to the already-open logical camera; that is a session/output change, not a
+     * CameraDevice handoff.
      */
+    private fun canReuseActiveCameraDeviceForPositionLock(
+        selectedCamera: CameraInfo?,
+        selectedOpenCameraId: String?,
+    ): Boolean {
+        val device = cameraDevice ?: return false
+        val activeId = activeOpenCameraId.takeIf { it.isNotBlank() } ?: device.id
+        if (device.id != activeId) return false
+        if (selectedOpenCameraId == activeId) return true
+
+        val activePhysicalIds = getCameraCharacteristicsOrNull(
+            activeId,
+            "Position Lock active-device compatibility",
+        )?.physicalCameraIds.orEmpty()
+        if (activePhysicalIds.isEmpty()) return false
+
+        val selectedSensorIds = buildList {
+            selectedCamera?.cameraId?.let(::add)
+            selectedCamera?.outputPhysicalCameraId?.let(::add)
+            selectedCamera?.baseCameraId?.let(::add)
+            selectedCamera?.physicalCameras?.forEach { add(it.cameraId) }
+        }
+        val compatible = selectedSensorIds.any { it in activePhysicalIds }
+        PLog.i(
+            TAG,
+            "Position Lock CameraDevice reuse check: active=$activeId, " +
+                "selectedOpen=$selectedOpenCameraId, selectedSensors=$selectedSensorIds, " +
+                "activePhysicalIds=$activePhysicalIds, compatible=$compatible",
+        )
+        return compatible
+    }
+
     private fun reconfigureCameraForPositionLockModeChange(reason: String) {
         if (_topOffPositionLockActive.value && normalVideoUltraWideInstantSwitchActive) {
             clearNormalVideoUltraWideInstantSwitchRuntime(
@@ -10974,9 +11007,9 @@ class Camera2Controller(private val context: Context) {
         val recordingActive = _state.value.videoRecordingState.isRecording &&
             videoRecorder.isRecording()
         if (recordingActive && _topOffPositionLockActive.value) {
-            // Stop the old repeating request before releasing its SurfaceTexture.
-            // The encoder, muxer and audio track remain alive while the renderer is
-            // recreated with the timestamp-matched MGC YUV input.
+            // Stop old requests before changing the recording input topology. The live
+            // renderer/EGL context and encoder timeline remain intact; only the Camera2
+            // capture session is replaced to attach the timestamp-matched MGC YUV reader.
             captureSession?.let { session ->
                 runCatching { session.stopRepeating() }
                     .onFailure {
@@ -11006,8 +11039,7 @@ class Camera2Controller(private val context: Context) {
         if (texture != null &&
             cameraDevice != null &&
             previewSurface != null &&
-            selectedOpenCameraId != null &&
-            selectedOpenCameraId == activeOpenCameraId
+            canReuseActiveCameraDeviceForPositionLock(selectedCamera, selectedOpenCameraId)
         ) {
             val currentState = _state.value
             logicalMultiCameraAutoSwitchActive =
