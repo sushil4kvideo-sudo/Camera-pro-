@@ -138,7 +138,10 @@ class Camera2Controller(private val context: Context) {
         private const val AF_REGION_HEIGHT_FRACTION = 0.10f
         private const val SPOT_AE_REGION_FRACTION = 0.06f
         private const val CENTER_WEIGHTED_AE_REGION_FRACTION = 0.40f
-        private const val HIGHLIGHT_AE_REGION_FRACTION = 0.16f
+        private const val HIGHLIGHT_AE_REGION_FRACTION = 0.22f
+        private const val DEFAULT_AE_CENTER_REGION_FRACTION = 0.72f
+        private const val DEFAULT_AE_FULL_FRAME_WEIGHT = 250
+        private const val DEFAULT_AE_CENTER_WEIGHT = 750
         private const val DEFAULT_HYPERFOCAL_FOCAL_LENGTH_MM = 4.0f
         private const val DEFAULT_HYPERFOCAL_APERTURE = 1.8f
         private const val HYPERFOCAL_COC_DIAGONAL_DIVISOR = 1500.0
@@ -979,6 +982,13 @@ class Camera2Controller(private val context: Context) {
     private var highlightPointInitialized = false
     private var lastSentHighlightPointX: Float = -1f
     private var lastSentHighlightPointY: Float = -1f
+    private var highlightPointLastRegionUpdateElapsedMs: Long = 0L
+
+    // Semi-auto mode uses a damped scene-metering signal. Fully automatic exposure remains
+    // entirely owned by Camera2 AE to avoid creating a competing software feedback loop.
+    private val semiAutoExposureSmoother = SemiAutoExposureSmoother()
+    private var semiAutoMeteringContextKey: String? = null
+    private var lastSemiAutoAdjustmentElapsedMs: Long = 0L
 
     // 图片拍摄回调（携带 CaptureInfo, CameraCharacteristics 和 CaptureResult 用于 RAW 处理）
     var onImageCaptured: ((SafeImage, CaptureInfo, CameraCharacteristics?, CaptureResult?, CapturedFrameMetadata?) -> Unit)? = null
@@ -3909,116 +3919,128 @@ class Camera2Controller(private val context: Context) {
             handler.post { calculateAutoMetering(totalWeight, weightedSumLuminance) }
             return
         }
+
         val currentState = _state.value
-        if (!currentState.isAutoExposure && (currentState.isIsoAuto || currentState.isShutterSpeedAuto)) {
+        val isSemiAuto = !currentState.isAutoExposure &&
+            (currentState.isIsoAuto || currentState.isShutterSpeedAuto)
+        if (!isSemiAuto) {
+            semiAutoExposureSmoother.reset()
+            semiAutoMeteringContextKey = null
+            lastSemiAutoAdjustmentElapsedMs = 0L
+            return
+        }
 
-            // --- 1. 计算亮度 ---
-            val rawAvgLuminance = if (totalWeight > 0) weightedSumLuminance / totalWeight else 0.0
+        // Manual/half-manual exposure can only be controlled by this loop when the sensor
+        // really supports MANUAL_SENSOR. Otherwise Camera2 AE remains the sole controller.
+        if (!isManualSensorSupported ||
+            !availableAeModes.contains(CaptureRequest.CONTROL_AE_MODE_OFF) ||
+            currentState.isFocusLocked ||
+            currentState.isCapturing
+        ) {
+            return
+        }
 
-            // 保护：如果画面全黑，避免除以0或Log错误
-            if (rawAvgLuminance < 1.0) return
+        val rawAvgLuminance = if (totalWeight > 0.0) weightedSumLuminance / totalWeight else 0.0
+        if (!rawAvgLuminance.isFinite() || rawAvgLuminance < 1.0) return
 
-            // --- 2. 按自动调整的参数选择测光域 ---
-            val currentShutter = currentState.shutterSpeed
-            val clampedPreviewTime = currentShutter.coerceAtMost(getMaxPreviewExposureTime(currentState))
-            // 手动快门、自动 ISO：以实际预览亮度为目标。超过预览快门上限后，
-            // 不能用拍摄快门放大测光亮度，否则会持续降低 ISO，反而压暗取景器。
-            // 手动 ISO、自动快门：仍需换算拍摄亮度，才能在预览曝光不再变化时
-            // 求出正确的长曝光快门，而不是一直增加到传感器上限。
-            val exposureRatio = if (currentState.isShutterSpeedAuto) {
-                currentShutter.toDouble() / clampedPreviewTime.toDouble()
-            } else {
-                1.0
+        val currentShutter = currentState.shutterSpeed
+        val clampedPreviewTime = currentShutter.coerceAtMost(getMaxPreviewExposureTime(currentState))
+        if (clampedPreviewTime <= 0L) return
+
+        // ISO-auto + manual shutter is metered from the actual preview brightness.
+        // Manual-ISO + auto shutter maps the capped preview time back to the selected capture time.
+        val exposureRatio = if (currentState.isShutterSpeedAuto) {
+            currentShutter.toDouble() / clampedPreviewTime.toDouble()
+        } else {
+            1.0
+        }
+        val measuredLuminance = rawAvgLuminance * exposureRatio
+        if (!measuredLuminance.isFinite() || measuredLuminance <= 0.0) return
+
+        // Reset the filter after camera/mode/zoom/metering changes so a previous scene cannot
+        // bias the first exposure decision of the new composition.
+        val contextKey = "${currentState.currentCameraId}:${currentState.captureMode}:" +
+            "${(currentState.zoomRatio * 20f).roundToInt()}:" +
+            "${currentState.isIsoAuto}:${currentState.isShutterSpeedAuto}:" +
+            "${currentState.effectiveMeteringMode}"
+        if (semiAutoMeteringContextKey != contextKey) {
+            semiAutoExposureSmoother.reset()
+            semiAutoMeteringContextKey = contextKey
+            lastSemiAutoAdjustmentElapsedMs = 0L
+        }
+        val filteredLuminance = semiAutoExposureSmoother.update(measuredLuminance) ?: return
+
+        val targetLuminance = 128.0
+        val evErrorStops = ln(targetLuminance / filteredLuminance) / ln(2.0)
+        if (!evErrorStops.isFinite() || abs(evErrorStops) < 0.20) return
+
+        // Do not issue sensor changes at the 10 Hz metering-sample rate. The bounded EV step
+        // and minimum interval create a smooth ramp while still responding to real scene changes.
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        if (lastSemiAutoAdjustmentElapsedMs > 0L &&
+            nowElapsedMs - lastSemiAutoAdjustmentElapsedMs < 160L
+        ) {
+            return
+        }
+        val correctionEv = (evErrorStops * 0.20).coerceIn(-0.15, 0.15)
+        val correctionFactor = 2.0.pow(correctionEv)
+
+        var newIso = currentState.iso
+        var newShutter = currentState.shutterSpeed
+        var needsUpdate = false
+
+        if (currentState.isIsoAuto) {
+            val calculatedIso = (currentState.iso * correctionFactor).roundToInt()
+            val range = currentState.getIsoRange()
+            val clampedIso = calculatedIso.coerceIn(range.lower, range.upper)
+            if (abs(clampedIso - currentState.iso).toDouble() >= currentState.iso * 0.02) {
+                newIso = clampedIso
+                needsUpdate = true
             }
-            val meteredLuminance = rawAvgLuminance * exposureRatio
-
-            val targetLuminance = 128.0 // Target (Gamma Corrected 18% Gray)
-
-            // --- 3. 计算 EV 误差 ---
-            // 使用 Log2 计算差了多少档光圈 (Stops)
-            // 这是一个更符合人眼和相机光学的度量方式
-            val evErrorStops = ln(targetLuminance / meteredLuminance) / ln(2.0)
-
-            // --- 4. 稳定性控制 (Deadband) ---
-            // 如果误差在 +/- 0.3 EV (约 1/3 档) 以内，认为曝光准确，不调整
-            // 这能极大减少画面“呼吸感”
-            if (abs(evErrorStops) < 0.3) {
-                return
-            }
-
-            // --- 5. 计算修正系数 (P控制 + 阻尼) ---
-            // 阻尼系数 0.2 ~ 0.5 比较合适，太小收敛慢，太大容易震荡
-            val damping = 0.3
-            // 限制单次最大调整幅度，防止突变 (例如限制在 +/- 1 EV 内)
-            val limitedEvError = evErrorStops.coerceIn(-1.0, 1.0)
-            val correctionFactor = 2.0.pow(limitedEvError * damping)
-
-            // --- 6. 应用调整 ---
-            var newIso = currentState.iso
-            var newShutter = currentState.shutterSpeed
-            var needsUpdate = false
-
-            if (currentState.isIsoAuto) {
-                // 快门优先模式：快门固定，调 ISO
-                val calculatedIso = (currentState.iso * correctionFactor).toInt()
-                val range = currentState.getIsoRange()
-                val clampedIso = calculatedIso.coerceIn(range.lower, range.upper)
-
-                // 只有变化量超过一定阈值才应用（防止 ISO 在 100 和 101 之间跳动）
-                if (abs(clampedIso - currentState.iso) > currentState.iso * 0.05) {
-                    newIso = clampedIso
-                    needsUpdate = true
-                }
-            } else {
-                // ISO 优先模式：ISO 固定，调快门
-                val calculatedShutter = (currentState.shutterSpeed * correctionFactor).toLong()
-                val range = currentState.getManualShutterSpeedRange()
-                val clampedShutter = calculatedShutter.coerceIn(range.lower, range.upper)
-
-                if (abs(clampedShutter - currentState.shutterSpeed) > currentState.shutterSpeed * 0.05) {
-                    newShutter = clampedShutter
-                    needsUpdate = true
-                }
-            }
-
-            // --- 7. 下发指令 ---
-            if (needsUpdate) {
-                PLog.d(
-                    TAG,
-                    "SEMI_AUTO_METERING isoAuto=${currentState.isIsoAuto} " +
-                        "previewLuma=$rawAvgLuminance meteredLuma=$meteredLuminance " +
-                        "exposureRatio=$exposureRatio evError=$evErrorStops " +
-                        "previewShutterNs=$clampedPreviewTime " +
-                        "captureShutterNs=$currentShutter->$newShutter " +
-                        "iso=${currentState.iso}->$newIso",
-                )
-                // 更新状态
-                _state.value = currentState.copy(iso = newIso, shutterSpeed = newShutter)
-
-                // 关键修复：检查相机和会话是否仍然有效
-                val device = cameraDevice
-                val session = captureSession
-                val builder = previewRequestBuilder
-
-                if (device == null || session == null || builder == null) {
-                    PLog.v(TAG, "calculateAutoMetering: camera not ready, skipping update")
-                    return
-                }
-
-                try {
-                    applyExposureSettings(builder, _state.value, false)
-                    submitRepeatingPreviewRequest(session, builder)
-                } catch (e: CameraAccessException) {
-                    PLog.e(TAG, "Failed to update exposure: ${e.message}")
-                } catch (e: IllegalStateException) {
-                    PLog.w(TAG, "Failed to update exposure - camera closed: ${e.message}")
-                } catch (e: Exception) {
-                    PLog.e(TAG, "Failed to update exposure: ${e.message}")
-                }
+        } else {
+            val calculatedShutter = (currentState.shutterSpeed * correctionFactor).roundToLong()
+            val range = currentState.getManualShutterSpeedRange()
+            val clampedShutter = calculatedShutter.coerceIn(range.lower, range.upper)
+            if (abs(clampedShutter - currentState.shutterSpeed).toDouble() >=
+                currentState.shutterSpeed * 0.02
+            ) {
+                newShutter = clampedShutter
+                needsUpdate = true
             }
         }
-    }
 
+        if (!needsUpdate) return
+
+        val device = cameraDevice
+        val session = captureSession
+        val builder = previewRequestBuilder
+        if (device == null || session == null || builder == null) {
+            PLog.v(TAG, "calculateAutoMetering: camera not ready, skipping update")
+            return
+        }
+
+        val updatedState = currentState.copy(iso = newIso, shutterSpeed = newShutter)
+        _state.value = updatedState
+        try {
+            applyExposureSettings(builder, updatedState, false)
+            submitRepeatingPreviewRequest(session, builder)
+            lastSemiAutoAdjustmentElapsedMs = nowElapsedMs
+            PLog.d(
+                TAG,
+                "SEMI_AUTO_AE_STABLE isoAuto=${currentState.isIsoAuto} " +
+                    "rawLuma=${"%.1f".format(rawAvgLuminance)} " +
+                    "filteredLuma=${"%.1f".format(filteredLuminance)} " +
+                    "evError=${"%.2f".format(evErrorStops)} correctionEv=${"%.2f".format(correctionEv)} " +
+                    "iso=${currentState.iso}->$newIso shutterNs=${currentState.shutterSpeed}->$newShutter",
+            )
+        } catch (e: CameraAccessException) {
+            PLog.e(TAG, "Failed to update semi-auto exposure: ${e.message}")
+        } catch (e: IllegalStateException) {
+            PLog.w(TAG, "Failed to update semi-auto exposure - camera closed: ${e.message}")
+        } catch (e: Exception) {
+            PLog.e(TAG, "Failed to update semi-auto exposure: ${e.message}")
+        }
+    }
 
     /**
      * Resolve the rear ultra-wide physical sensor belonging to the currently-open logical
@@ -8355,7 +8377,11 @@ class Camera2Controller(private val context: Context) {
             highlightPointInitialized = false
             lastSentHighlightPointX = -1f
             lastSentHighlightPointY = -1f
+            highlightPointLastRegionUpdateElapsedMs = 0L
         }
+        semiAutoExposureSmoother.reset()
+        semiAutoMeteringContextKey = null
+        lastSemiAutoAdjustmentElapsedMs = 0L
         applyMeteringRegions()
         updatePreview()
         PLog.d(TAG, "测光模式: $mode")
@@ -8371,30 +8397,34 @@ class Camera2Controller(private val context: Context) {
             handler.post { updateHighlightPoint(x, y) }
             return
         }
-        highlightPointX = x
-        highlightPointY = y
+        if (!x.isFinite() || !y.isFinite()) return
+
+        highlightPointX = x.coerceIn(0f, 1f)
+        highlightPointY = y.coerceIn(0f, 1f)
         if (!highlightPointInitialized) {
-            highlightPointSmoothedX = x
-            highlightPointSmoothedY = y
+            highlightPointSmoothedX = highlightPointX
+            highlightPointSmoothedY = highlightPointY
             highlightPointInitialized = true
         } else {
-            val alpha = 0.1 // 降低平滑系数，增加稳定性
-            highlightPointSmoothedX = (alpha * x + (1 - alpha) * highlightPointSmoothedX).toFloat()
-            highlightPointSmoothedY = (alpha * y + (1 - alpha) * highlightPointSmoothedY).toFloat()
+            val alpha = 0.18f
+            highlightPointSmoothedX =
+                alpha * highlightPointX + (1f - alpha) * highlightPointSmoothedX
+            highlightPointSmoothedY =
+                alpha * highlightPointY + (1f - alpha) * highlightPointSmoothedY
         }
+
         if (_state.value.effectiveMeteringMode == MeteringMode.HIGHLIGHT_PRIORITY) {
-            // 计算当前平滑点与上次发送点的位移距离
             val dist = hypot(
                 highlightPointSmoothedX.toDouble() - lastSentHighlightPointX,
-                highlightPointSmoothedY.toDouble() - lastSentHighlightPointY
+                highlightPointSmoothedY.toDouble() - lastSentHighlightPointY,
             )
-            
-            // 只有位移超过 8% (0.08) 或者这是初始化后的第一帧，才更新测光区域并触发预览
-            // 这样可以避免微小的坐标抖动导致 AE 系统频繁重算测光
-            if (dist > 0.08 || lastSentHighlightPointX < 0) {
+            val now = SystemClock.elapsedRealtime()
+            val firstUpdate = lastSentHighlightPointX < 0f
+            val updateIntervalElapsed = now - highlightPointLastRegionUpdateElapsedMs >= 220L
+            if (firstUpdate || (dist > 0.055 && updateIntervalElapsed)) {
                 lastSentHighlightPointX = highlightPointSmoothedX
                 lastSentHighlightPointY = highlightPointSmoothedY
-                
+                highlightPointLastRegionUpdateElapsedMs = now
                 applyMeteringRegions()
                 updatePreview()
             }
@@ -8422,38 +8452,72 @@ class Camera2Controller(private val context: Context) {
             selectedMode
         }
         if (mode == MeteringMode.SYSTEM_DEFAULT) {
+            if (maxAeRegions <= 0) {
+                clearCustomAeRegions(builder)
+                return
+            }
+
             val positionLockCropActive = currentState.captureMode == CaptureMode.VIDEO &&
                 _topOffPositionLockActive.value
             val tapOffZoomCropActive = isTopOffZoomSoftwareCropActive(currentState)
-            if ((positionLockCropActive || tapOffZoomCropActive) && maxAeRegions > 0) {
-                // Camera2 intentionally receives the full sensor for Top-Off Zoom because
-                // framing is applied by the preview/encoder renderer. Constrain AE to the
-                // exact software-visible crop so bright/dark content outside the frame cannot
-                // bias exposure. Position Lock uses the same visible-frame metering path.
-                val visiblePreview = mapPreviewMeteringPoint(0.5f, 0.5f, null)
-                    ?.visibleRegion
-                if (visiblePreview != null) {
-                    builder.set(
-                        CaptureRequest.CONTROL_AE_REGIONS,
-                        arrayOf(
-                            MeteringRectangle(
-                                visiblePreview.toAndroidRect(),
-                                MeteringRectangle.METERING_WEIGHT_MAX,
-                            )
+            val mapping = mapPreviewMeteringPoint(0.5f, 0.5f, null)
+            if (mapping == null) {
+                clearCustomAeRegions(builder)
+                PLog.w(TAG, "Default AE mapping unavailable; falling back to HAL metering")
+                return
+            }
+
+            if (positionLockCropActive || tapOffZoomCropActive) {
+                // Software zoom is applied after Camera2. Meter only the exact visible frame,
+                // never the hidden sensor area outside the recorded/viewfinder crop.
+                builder.set(
+                    CaptureRequest.CONTROL_AE_REGIONS,
+                    arrayOf(
+                        MeteringRectangle(
+                            mapping.visibleRegion.toAndroidRect(),
+                            MeteringRectangle.METERING_WEIGHT_MAX,
+                        )
+                    ),
+                )
+                PLog.d(
+                    TAG,
+                    "Software-cropped default AE: " +
+                        "mode=${if (positionLockCropActive) "POSITION_LOCK" else "TAP_OFF_ZOOM"} " +
+                        "region=${mapping.visibleRegion}",
+                )
+            } else {
+                // Stable default metering: retain a low-weight full-frame region and add a
+                // broad center-weighted region. This avoids allowing a tiny edge highlight to
+                // dominate while preserving some influence from the surrounding scene.
+                val centerRegion = PreviewMeteringMapper.buildCenteredRegion(
+                    mapping,
+                    DEFAULT_AE_CENTER_REGION_FRACTION,
+                )
+                val regions = if (maxAeRegions >= 2) {
+                    arrayOf(
+                        MeteringRectangle(
+                            mapping.visibleRegion.toAndroidRect(),
+                            DEFAULT_AE_FULL_FRAME_WEIGHT,
+                        ),
+                        MeteringRectangle(
+                            centerRegion.toAndroidRect(),
+                            DEFAULT_AE_CENTER_WEIGHT,
                         ),
                     )
-                    PLog.d(
-                        TAG,
-                        "Software-cropped preview default AE: " +
-                            "mode=${if (positionLockCropActive) "POSITION_LOCK" else "TAP_OFF_ZOOM"} " +
-                            "region=$visiblePreview",
-                    )
                 } else {
-                    clearCustomAeRegions(builder)
-                    PLog.w(TAG, "Software-cropped preview AE region unavailable; falling back to HAL default")
+                    arrayOf(
+                        MeteringRectangle(
+                            centerRegion.toAndroidRect(),
+                            MeteringRectangle.METERING_WEIGHT_MAX,
+                        )
+                    )
                 }
-            } else {
-                clearCustomAeRegions(builder)
+                builder.set(CaptureRequest.CONTROL_AE_REGIONS, regions)
+                PLog.d(
+                    TAG,
+                    "Stable default AE metering: full=${mapping.visibleRegion} " +
+                        "center=$centerRegion regions=${regions.size}",
+                )
             }
             return
         }
