@@ -129,7 +129,7 @@ internal class AdaptiveBalancedExposureController(
                 } else if (localHour in GOLDEN_HOUR_START..GOLDEN_HOUR_END) {
                     delta = delta.coerceIn(-0.06, 0.06)
                 }
-                if (shadowPriority && delta < 0f) delta = 0f
+                if (shadowPriority && delta < 0.0) delta = 0.0
                 val timeLimitedMaxBias = when {
                     localHour in NIGHT_START_HOUR..23 || localHour in 0..NIGHT_END_HOUR -> 0.08f
                     localHour in GOLDEN_HOUR_START..GOLDEN_HOUR_END -> 0.18f
