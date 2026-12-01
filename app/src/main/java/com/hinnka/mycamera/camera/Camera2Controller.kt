@@ -4000,7 +4000,7 @@ class Camera2Controller(private val context: Context) {
         }
 
         val currentState = _state.value
-        if (currentState.meteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO &&
+        if (currentState.effectiveMeteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO &&
             currentState.isAutoExposure
         ) {
             if (currentState.isCapturing || currentState.flashMode == CameraMetadata.FLASH_MODE_TORCH) {
@@ -6454,7 +6454,7 @@ class Camera2Controller(private val context: Context) {
         if (state.isIsoAuto && state.isShutterSpeedAuto) {
             val evStep = state.getExposureCompensationStep().takeIf { it.isFinite() && it > 0f } ?: 0f
             val adaptiveSteps = if (
-                state.meteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO && evStep > 0f
+                state.effectiveMeteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO && evStep > 0f
             ) {
                 (adaptiveBalancedExposureController.currentBiasEv() / evStep).roundToInt()
             } else {
@@ -6779,7 +6779,7 @@ class Camera2Controller(private val context: Context) {
             CameraMetadata.CONTROL_AWB_MODE_AUTO
         }
         builder.set(CaptureRequest.CONTROL_AWB_MODE, awbMode)
-        val adaptiveVideoAwbLock = state.meteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO &&
+        val adaptiveVideoAwbLock = state.effectiveMeteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO &&
             state.captureMode == CaptureMode.VIDEO &&
             state.videoRecordingState.isRecording &&
             state.awbMode == CameraMetadata.CONTROL_AWB_MODE_AUTO &&
