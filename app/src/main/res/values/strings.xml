@@ -1162,6 +1162,7 @@
     <string name="metering_system_default">System Default</string>
     <string name="metering_average">Average</string>
     <string name="metering_highlight_priority">Highlight</string>
+    <string name="metering_adaptive_balanced_pro">ABP Pro</string>
     <string name="frame_editor_text_type_filter_name">Filter Name</string>
 
     <!-- Film Detail -->
