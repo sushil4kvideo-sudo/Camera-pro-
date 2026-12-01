@@ -277,6 +277,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     private var previewPositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
     @Volatile
     private var previewPositionLockTransitionCropZoom: Float? = null
+    @Volatile
+    private var previewPositionLockTransitionReleaseAfterTimestampNs: Long? = null
     private var currentCameraTextureSource = PreviewColorTextureSource.EXTERNAL_OES
     private var currentCameraTextureTarget = GLES11Ext.GL_TEXTURE_EXTERNAL_OES
     private var currentCameraTextureId = 0
@@ -566,6 +568,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     var onHighlightPointUpdated: ((Float, Float) -> Unit)? = null
     @Volatile
     var onPositionLockSensorCropUpdated: ((PositionLockSensorCropBounds?) -> Unit)? = null
+    @Volatile
+    var onPositionLockPreviewTransitionFrameApplied: (() -> Unit)? = null
     private var lastPositionLockSensorCropCallbackAtMs = 0L
     var onFirstFrameRendered: (() -> Unit)? = null
     // 仅在有等待者时安装；时间戳属于已经完成所有预览 pass 的画面。
@@ -1680,6 +1684,14 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             if (frameGeneration != cameraGeneration) return false
             texture.getTransformMatrix(stMatrix)
             val frameTimestampNs = texture.timestamp
+            val releaseAfterTimestampNs = previewPositionLockTransitionReleaseAfterTimestampNs
+            if (releaseAfterTimestampNs != null && frameTimestampNs >= releaseAfterTimestampNs) {
+                // Keep the software crop until the exact replacement-session frame with the
+                // restored Camera2 zoom reaches the preview SurfaceTexture.
+                previewPositionLockTransitionReleaseAfterTimestampNs = null
+                previewPositionLockTransitionCropZoom = null
+                onPositionLockPreviewTransitionFrameApplied?.invoke()
+            }
             if (delayedStabilizationEnabled &&
                 frameGeneration == cameraGeneration &&
                 frameTimestampNs > 0L &&
@@ -3129,10 +3141,15 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
 
     private var previewStabilizationLookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
 
-    fun setPositionLockTransitionCropZoom(zoomRatio: Float?) {
+    fun setPositionLockTransitionCropZoom(
+        zoomRatio: Float?,
+        releaseAfterTimestampNs: Long? = null,
+    ) {
         previewPositionLockTransitionCropZoom = zoomRatio
             ?.takeIf { it.isFinite() }
             ?.coerceIn(1f, 10f)
+        previewPositionLockTransitionReleaseAfterTimestampNs =
+            releaseAfterTimestampNs?.takeIf { it > 0L }
         onRequestRender?.invoke()
     }
 
