@@ -6753,10 +6753,15 @@ class Camera2Controller(private val context: Context) {
             timeAwareAwbBaseGains = null
             timeAwareAwbGains = null
         }
+        val videoWhiteBalanceMustLock = state.videoConfig.shouldLockWhiteBalance(
+            captureMode = state.captureMode,
+            isRecording = state.videoRecordingState.isRecording
+        )
         val intelligentGains = timeAwareAwbGains.takeIf {
             timeAwareAwbEnabled &&
                 requestedMode != CameraMetadata.CONTROL_AWB_MODE_OFF &&
                 manualWhiteBalanceAnchor == null &&
+                !videoWhiteBalanceMustLock &&
                 supportsManualMatrixWhiteBalance()
         }
         val intelligentTransform = intelligentGains?.let(::buildColorMatrixWhiteBalanceTransform)
