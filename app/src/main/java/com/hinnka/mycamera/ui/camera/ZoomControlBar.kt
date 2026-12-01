@@ -65,6 +65,7 @@ fun ZoomControlBar(
     onZoomStopClick: (Float) -> Unit,
     onLensSwitch: (String) -> Unit,
     enabled: Boolean = true,
+    allowLensSwitch: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val displayMode by viewModel.zoomDisplayMode.collectAsState()
@@ -241,7 +242,7 @@ fun ZoomControlBar(
                             else -> matchingLensCameras.first().cameraId
                         }
 
-                        if (targetCameraId != null && targetCameraId != currentCameraId) {
+                        if (allowLensSwitch && targetCameraId != null && targetCameraId != currentCameraId) {
                             onLensSwitch(targetCameraId)
                         } else {
                             onZoomStopClick(preset)
