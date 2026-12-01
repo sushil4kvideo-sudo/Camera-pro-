@@ -68,9 +68,10 @@ val exportTimeAwareAwbModel by tasks.registering {
                 output.delete()
                 logger.warn("Time-Aware AWB weights were not exported; Camera2 native AWB fallback will be used. Install Python 3 + PyTorch to package the model.")
             }
-        } catch (error) {
+        } catch (error: Exception) {
             output.delete()
-            logger.warn("Time-Aware AWB exporter unavailable (\${error.message}); native Camera2 AWB fallback remains active.")
+            logger.warn("Time-Aware AWB exporter unavailable (${error.message}); native Camera2 AWB fallback remains active.")
+
         }
     }
 }
