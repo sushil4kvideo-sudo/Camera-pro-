@@ -162,7 +162,7 @@ class VideoRecorder(
     private var requestedColorLayers: List<VideoColorEffectLayer> = emptyList()
     private var requestedEnhancedStabilization = false
     private var requestedPositionLockStabilization = false
-    private var requestedPositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
+    @Volatile private var requestedPositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
     private var requestedEnhancedStabilizationStrength = DEFAULT_VIDEO_STABILIZATION_STRENGTH
     private var requestedEnhancedStabilizationLookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
     private var requestedDualCaptureInputSize: Size? = null
@@ -752,6 +752,16 @@ class VideoRecorder(
         renderer?.resumeStabilization()
         isPaused = false
         PLog.d(TAG, "Video recording resumed")
+    }
+
+    fun updatePositionLockCropZoom(zoomRatio: Float) {
+        if (!requestedPositionLockStabilization) return
+        val safeZoom = zoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 10f)
+            ?: POSITION_LOCK_CROP_ZOOM
+        requestedPositionLockCropZoom = safeZoom
+        if (isRecording && !stopRequested) {
+            renderer?.updatePositionLockCropZoom(safeZoom)
+        }
     }
 
     fun updateCameraInputCrop(
