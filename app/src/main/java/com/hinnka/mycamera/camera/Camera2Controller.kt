@@ -777,6 +777,7 @@ class Camera2Controller(private val context: Context) {
     private var awbColorTemperatureRange: Range<Int>? = null
     private var lastWhiteBalanceResult: WhiteBalanceResultSnapshot? = null
     private var manualWhiteBalanceAnchor: ManualWhiteBalanceAnchor? = null
+    @Volatile
     private var timeAwareAwbEnabled = false
     private var timeAwareAwbBaseGains: RggbChannelVector? = null
     private var timeAwareAwbGains: RggbChannelVector? = null
@@ -6746,6 +6747,12 @@ class Camera2Controller(private val context: Context) {
         isCapture: Boolean
     ) {
         val requestedMode = state.awbMode
+        val activeCameraKey = activeOutputPhysicalCameraId ?: state.currentCameraId
+        if (timeAwareAwbCameraKey != activeCameraKey) {
+            timeAwareAwbCameraKey = activeCameraKey
+            timeAwareAwbBaseGains = null
+            timeAwareAwbGains = null
+        }
         val intelligentGains = timeAwareAwbGains.takeIf {
             timeAwareAwbEnabled &&
                 requestedMode != CameraMetadata.CONTROL_AWB_MODE_OFF &&
@@ -10332,7 +10339,13 @@ class Camera2Controller(private val context: Context) {
         val blueGain = (base.blue * (1f + (blueCorrection - 1f) * blend))
             .coerceIn(base.blue * 0.88f, base.blue * 1.12f)
         val target = RggbChannelVector(redGain, base.greenEven, base.greenOdd, blueGain)
-        if (timeAwareAwbGains == target) return
+        val previous = timeAwareAwbGains
+        if (previous != null &&
+            abs(previous.red - target.red) < 0.002f &&
+            abs(previous.greenEven - target.greenEven) < 0.002f &&
+            abs(previous.greenOdd - target.greenOdd) < 0.002f &&
+            abs(previous.blue - target.blue) < 0.002f
+        ) return
         if (buildColorMatrixWhiteBalanceTransform(target) == null) return
 
         timeAwareAwbGains = target
