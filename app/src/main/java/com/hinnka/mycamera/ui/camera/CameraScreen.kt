@@ -2212,10 +2212,13 @@ fun CameraScreen(
                             isFocusing = state.isFocusing,
                             focusSuccess = state.focusSuccess,
                             meteringMode = state.effectiveMeteringMode,
-                            // Auto HDR plans its bracket from this histogram: sample the raw scene, not the styled look.
+                            // Exposure control and highlight detection must sample the camera scene,
+                            // not a creative LUT or grading pass that can change measured luminance.
                             meteringFromSceneFrame = (state.autoHdrEnabled &&
                                 state.captureMode == CaptureMode.PHOTO && !state.useRaw) ||
-                                (autoVideoHdrEnabled && state.captureMode == CaptureMode.VIDEO),
+                                (autoVideoHdrEnabled && state.captureMode == CaptureMode.VIDEO) ||
+                                (!state.isAutoExposure && (state.isIsoAuto || state.isShutterSpeedAuto)) ||
+                                state.meteringMode == MeteringMode.HIGHLIGHT_PRIORITY,
                             onSurfaceTextureReady = { surfaceTexture ->
                                 previewSurfaceTexture = surfaceTexture
                             },
