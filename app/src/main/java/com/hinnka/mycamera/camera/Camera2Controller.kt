@@ -381,6 +381,8 @@ class Camera2Controller(private val context: Context) {
     val topOffZoomEnabledFlow: StateFlow<Boolean> = _topOffZoomEnabled.asStateFlow()
     private val _topOffPositionLockActive = MutableStateFlow(false)
     val topOffPositionLockActiveFlow: StateFlow<Boolean> = _topOffPositionLockActive.asStateFlow()
+    private val _positionLockCropZoom = MutableStateFlow(1f)
+    val positionLockCropZoomFlow: StateFlow<Float> = _positionLockCropZoom.asStateFlow()
     @Volatile
     private var topOffPositionLockCapabilityCacheKey: String? = null
     @Volatile
@@ -6839,13 +6841,18 @@ class Camera2Controller(private val context: Context) {
             val minZoom = zoomRatioRange?.lower ?: 1f
             val maxSupportedZoom = zoomRatioRange?.upper ?: maxZoom
             val cameraInfo = state.getCurrentCameraInfo()
-            val logicalAutoSwitch = shouldUseLogicalMultiCameraZoom(state, cameraInfo)
+            val logicalAutoSwitch = !_topOffPositionLockActive.value &&
+                shouldUseLogicalMultiCameraZoom(state, cameraInfo)
             val requestedDeviceZoomRatio = if (logicalAutoSwitch) {
                 getTargetZoomRatioByMain(state, cameraInfo)
             } else {
                 state.zoomRatio
             }
-            val userZoomRatio = requestedDeviceZoomRatio.coerceIn(minZoom, maxSupportedZoom)
+            val userZoomRatio = if (_topOffPositionLockActive.value) {
+                1f
+            } else {
+                requestedDeviceZoomRatio.coerceIn(minZoom, maxSupportedZoom)
+            }
             val topOffZoomActive = state.captureMode == CaptureMode.VIDEO &&
                 _topOffZoomEnabled.value &&
                 !_topOffPositionLockActive.value &&
@@ -8467,7 +8474,7 @@ class Camera2Controller(private val context: Context) {
             _topOffPositionLockActive.value
         val tapOffZoomCropActive = isTopOffZoomSoftwareCropActive(currentState)
         val previewCropZoom = when {
-            positionLockCropActive -> _topOffZoomFactor.value
+            positionLockCropActive -> _positionLockCropZoom.value
             tapOffZoomCropActive -> resolveTopOffZoomLockedRatio(currentState.zoomRatio)
             else -> 1f
         }
@@ -10947,7 +10954,7 @@ class Camera2Controller(private val context: Context) {
     }
 
     /** Activates MGC's fixed-reference pose renderer for the live preview. */
-    fun setTopOffPositionLockActive(enabled: Boolean): Boolean {
+    fun setTopOffPositionLockActive(enabled: Boolean, cropZoom: Float? = null): Boolean {
         if (enabled && !isTopOffPositionLockAvailable()) {
             val selectedCamera = _state.value.getCurrentCameraInfo()
             val selectedUltraWide = selectedCamera?.let {
@@ -10967,6 +10974,11 @@ class Camera2Controller(private val context: Context) {
             return false
         }
         if (_topOffPositionLockActive.value == enabled) return true
+        if (enabled) {
+            val requestedCropZoom = cropZoom ?: _topOffZoomFactor.value
+            _positionLockCropZoom.value = requestedCropZoom
+                .takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: 1f
+        }
 
         _topOffPositionLockActive.value = enabled
         PLog.i(
@@ -13140,7 +13152,7 @@ class Camera2Controller(private val context: Context) {
             flipEncodedFrame = shouldFlipEncodedFrame,
             enhancedStabilization = useMgcStabilization,
             positionLockStabilization = positionLockStabilization,
-            positionLockCropZoom = _topOffZoomFactor.value,
+            positionLockCropZoom = _positionLockCropZoom.value,
             enhancedStabilizationStrength =
                 _state.value.videoConfig.enhancedStabilizationStrength,
             enhancedStabilizationLookahead =
