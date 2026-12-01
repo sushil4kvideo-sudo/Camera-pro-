@@ -281,6 +281,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     private var previewPositionLockTransitionReleaseAfterTimestampNs: Long? = null
     @Volatile
     private var previewPositionLockTransitionApplyAfterTimestampNs: Long? = null
+    @Volatile
+    private var positionLockPreviewActivationPending = false
     private var currentCameraTextureSource = PreviewColorTextureSource.EXTERNAL_OES
     private var currentCameraTextureTarget = GLES11Ext.GL_TEXTURE_EXTERNAL_OES
     private var currentCameraTextureId = 0
@@ -1588,7 +1590,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         // On enable, the old frame still carries its hardware zoom. Do not add the
         // software crop until the first full-sensor frame reaches the viewfinder.
         val positionLockCropActivationPending =
-            previewPositionLockTransitionApplyAfterTimestampNs != null
+            positionLockPreviewActivationPending ||
+                previewPositionLockTransitionApplyAfterTimestampNs != null
         val needsEisSafetyCrop = !stabilized && !positionLockCropActivationPending && (
             transitionCropZoom != null ||
                 (previewStabilizationUseCase != null &&
@@ -1697,6 +1700,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                 // Activate the software crop on the first matching full-sensor frame, not on
                 // the previous hardware-zoomed frame.
                 previewPositionLockTransitionApplyAfterTimestampNs = null
+                positionLockPreviewActivationPending = false
                 onPositionLockPreviewTransitionFrameApplied?.invoke()
             }
             val releaseAfterTimestampNs = previewPositionLockTransitionReleaseAfterTimestampNs
@@ -3168,6 +3172,9 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             releaseAfterTimestampNs?.takeIf { it > 0L }
         previewPositionLockTransitionApplyAfterTimestampNs =
             applyAfterTimestampNs?.takeIf { it > 0L }
+        if (applyAfterTimestampNs != null) {
+            positionLockPreviewActivationPending = true
+        }
         onRequestRender?.invoke()
     }
 
@@ -3204,7 +3211,16 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             }
             return
         }
+        val enteringPositionLock = useCase == StabilizationUseCase.POSITION_LOCK &&
+            previewStabilizationUseCase != StabilizationUseCase.POSITION_LOCK
         previewStabilizationUseCase = useCase
+        if (enteringPositionLock) {
+            // The current OES texture is still zoomed by Camera2. Do not apply the new
+            // software crop until a full-sensor frame from the replacement request arrives.
+            positionLockPreviewActivationPending = true
+        } else if (useCase != StabilizationUseCase.POSITION_LOCK) {
+            positionLockPreviewActivationPending = false
+        }
         previewStabilizationStrength = normalizedStrength
         previewStabilizationLookahead = normalizedLookahead
         previewPositionLockCropZoom = normalizedPositionLockCropZoom
