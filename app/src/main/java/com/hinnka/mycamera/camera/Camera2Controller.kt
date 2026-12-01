@@ -8542,9 +8542,11 @@ class Camera2Controller(private val context: Context) {
                         ),
                     )
                 } else {
+                    // A single-region HAL cannot express a center/full-frame blend. Prefer a
+                    // full-frame measurement over a hard center boundary that a moving sun can cross.
                     arrayOf(
                         MeteringRectangle(
-                            centerRegion.toAndroidRect(),
+                            mapping.visibleRegion.toAndroidRect(),
                             MeteringRectangle.METERING_WEIGHT_MAX,
                         )
                     )
