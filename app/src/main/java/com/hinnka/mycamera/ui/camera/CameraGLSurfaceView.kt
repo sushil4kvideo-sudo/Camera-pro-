@@ -67,6 +67,13 @@ class CameraGLSurfaceView @JvmOverloads constructor(
     @Volatile
     var onPositionLockSensorCropUpdated: ((PositionLockSensorCropBounds?) -> Unit)? = null
     var onPositionLockPreviewTransitionFrameApplied: (() -> Unit)? = null
+    @Volatile
+    var timeAwareAwbOnly: Boolean = false
+        set(value) {
+            field = value
+            renderer.timeAwareAwbOnly = value
+        }
+
     var onEyeFocusInputAvailable: ((EyeFocusPreviewFrame) -> Unit)? = null
         set(value) {
             field = value
