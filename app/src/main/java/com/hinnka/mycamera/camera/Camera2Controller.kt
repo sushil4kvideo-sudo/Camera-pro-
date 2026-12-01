@@ -383,6 +383,9 @@ class Camera2Controller(private val context: Context) {
     val topOffPositionLockActiveFlow: StateFlow<Boolean> = _topOffPositionLockActive.asStateFlow()
     private val _positionLockCropZoom = MutableStateFlow(1f)
     val positionLockCropZoomFlow: StateFlow<Float> = _positionLockCropZoom.asStateFlow()
+    @Volatile private var positionLockAnchorDisplayZoomRatio = 1f
+    @Volatile private var positionLockAnchorCropZoom = 1f
+    @Volatile private var positionLockMinimumDisplayZoomRatio = 1f
     @Volatile
     private var topOffPositionLockCapabilityCacheKey: String? = null
     @Volatile
@@ -10953,8 +10956,42 @@ class Camera2Controller(private val context: Context) {
         }
     }
 
+    /**
+     * Applies user zoom as a crop inside the fixed Position Lock sensor stream.
+     * Camera2 stays at 1x on the selected physical lens, so this never restarts the camera session.
+     */
+    fun setPositionLockZoomRatio(displayZoomRatio: Float): Float {
+        if (!_topOffPositionLockActive.value) return displayZoomRatio
+        val anchorDisplay = positionLockAnchorDisplayZoomRatio
+            .takeIf { it.isFinite() && it > 0f } ?: 1f
+        val anchorCrop = positionLockAnchorCropZoom
+            .takeIf { it.isFinite() && it >= 1f } ?: 1f
+        val minimum = positionLockMinimumDisplayZoomRatio
+            .takeIf { it.isFinite() && it > 0f } ?: (anchorDisplay / anchorCrop)
+        val maximum = (anchorDisplay * (10f / anchorCrop)).coerceAtLeast(minimum)
+        val safeDisplayZoom = (displayZoomRatio.takeIf { it.isFinite() && it > 0f } ?: anchorDisplay)
+            .coerceIn(minimum, maximum)
+        val cropZoom = (anchorCrop * (safeDisplayZoom / anchorDisplay)).coerceIn(1f, 10f)
+        val previousCropZoom = _positionLockCropZoom.value
+        if (kotlin.math.abs(previousCropZoom - cropZoom) > 0.0001f) {
+            _positionLockCropZoom.value = cropZoom
+            val nativeUpdated = realtimeStabilizationCoordinator.updatePositionLockCropZoom(cropZoom)
+            videoRecorder.updatePositionLockCropZoom(cropZoom)
+            PLog.d(
+                TAG,
+                "Position Lock zoom updated: display=$safeDisplayZoom, crop=$cropZoom, " +
+                    "nativeUpdated=$nativeUpdated",
+            )
+        }
+        return safeDisplayZoom
+    }
+
     /** Activates MGC's fixed-reference pose renderer for the live preview. */
-    fun setTopOffPositionLockActive(enabled: Boolean, cropZoom: Float? = null): Boolean {
+    fun setTopOffPositionLockActive(
+        enabled: Boolean,
+        cropZoom: Float? = null,
+        displayZoomRatio: Float? = null,
+    ): Boolean {
         if (enabled && !isTopOffPositionLockAvailable()) {
             val selectedCamera = _state.value.getCurrentCameraInfo()
             val selectedUltraWide = selectedCamera?.let {
@@ -10975,9 +11012,38 @@ class Camera2Controller(private val context: Context) {
         }
         if (_topOffPositionLockActive.value == enabled) return true
         if (enabled) {
+            val currentCamera = _state.value.getCurrentCameraInfo()
+            val requestedDisplayZoom = displayZoomRatio
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?: (_state.value.zoomRatio * (currentCamera?.displayIntrinsicZoomRatio ?: 1f))
             val requestedCropZoom = cropZoom ?: _topOffZoomFactor.value
-            _positionLockCropZoom.value = requestedCropZoom
+            val anchorCropZoom = requestedCropZoom
                 .takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: 1f
+            _positionLockCropZoom.value = anchorCropZoom
+            positionLockAnchorDisplayZoomRatio = requestedDisplayZoom.coerceAtLeast(0.01f)
+            positionLockAnchorCropZoom = anchorCropZoom
+            positionLockMinimumDisplayZoomRatio =
+                (positionLockAnchorDisplayZoomRatio / anchorCropZoom).coerceAtLeast(0.01f)
+        } else {
+            // Restore the same displayed zoom on the normal Camera2 path. The physical
+            // sensor selected for Position Lock remains selected; only its device zoom resumes.
+            val restoredDisplayZoom = displayZoomRatio
+                ?.takeIf { it.isFinite() && it > 0f }
+                ?: positionLockAnchorDisplayZoomRatio
+            val displayIntrinsic = _state.value.getCurrentCameraInfo()
+                ?.displayIntrinsicZoomRatio
+                ?.takeIf { it.isFinite() && it > 0f } ?: 1f
+            val restoredDeviceZoom = sanitizeZoomRatio(restoredDisplayZoom / displayIntrinsic)
+            _state.value = _state.value.copy(
+                zoomRatio = restoredDeviceZoom,
+                zoomPanX = if (restoredDeviceZoom <= 1.001f) 0f else _state.value.zoomPanX,
+                zoomPanY = if (restoredDeviceZoom <= 1.001f) 0f else _state.value.zoomPanY,
+                zoomPanEnabled = restoredDeviceZoom > 1.001f && _state.value.zoomPanEnabled,
+            )
+            _positionLockCropZoom.value = 1f
+            positionLockAnchorDisplayZoomRatio = restoredDisplayZoom
+            positionLockAnchorCropZoom = 1f
+            positionLockMinimumDisplayZoomRatio = 1f
         }
 
         _topOffPositionLockActive.value = enabled
