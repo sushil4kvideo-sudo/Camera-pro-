@@ -101,6 +101,24 @@ Java_com_hinnka_mycamera_stabilization_MgcEisNativeBridge_release(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_hinnka_mycamera_stabilization_MgcEisNativeBridge_updatePositionLockCropZoom(
+    JNIEnv *, jobject, jlong handle, jfloat crop_zoom) {
+  Handle *state = fromJlong(handle);
+  if (!state || !std::isfinite(static_cast<double>(crop_zoom))) {
+    return JNI_FALSE;
+  }
+  try {
+    return state->engine.setPositionLockCropZoom(
+               std::clamp(static_cast<double>(crop_zoom), 1.0, 10.0))
+               ? JNI_TRUE
+               : JNI_FALSE;
+  } catch (const std::exception &error) {
+    logFailure("updatePositionLockCropZoom", error);
+    return JNI_FALSE;
+  }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_hinnka_mycamera_stabilization_MgcEisNativeBridge_processGyro(
     JNIEnv *, jobject, jlong handle, jfloat x, jfloat y, jfloat z,
     jlong timestamp_ns) {
