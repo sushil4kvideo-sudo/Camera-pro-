@@ -648,17 +648,7 @@ class CameraGLSurfaceView @JvmOverloads constructor(
     fun setCaptureMode(mode: CaptureMode) {
         if (currentCaptureMode == mode) return
         currentCaptureMode = mode
-        queueEvent {
-            renderer.setCaptureMode(mode)
-            requestRender()
-        }
-    }
-
-    fun refreshLumaPreview() {
-        queueEvent {
-            renderer.refreshLumaPreviewSettings()
-            requestRender()
-        }
+        requestRender()
     }
 
     override fun onPause() {

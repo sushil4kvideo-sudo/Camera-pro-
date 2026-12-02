@@ -930,7 +930,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         view?.let {
             it.setCaptureMode(state.value.captureMode)
             it.setVideoLogProfile(state.value.videoConfig.logProfile)
-            it.refreshLumaPreview()
         }
     }
 

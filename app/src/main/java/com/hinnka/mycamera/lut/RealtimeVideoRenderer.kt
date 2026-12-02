@@ -25,10 +25,6 @@ import com.hinnka.mycamera.video.DualCaptureLayout
 import com.hinnka.mycamera.video.VideoEncoderColorConfig
 import com.hinnka.mycamera.video.VideoEncodedColorPipeline
 import com.hinnka.mycamera.video.VideoLogProfile
-import com.hinnka.mycamera.luma.LumaEngineSettings
-import com.datarohit.luma.gl.ColorProfiles
-import com.datarohit.luma.gl.FrameShader
-import com.datarohit.luma.gl.Lut3d
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -132,21 +128,6 @@ class RealtimeVideoRenderer(
     private val filmGrainGl = FilmGrainGl(TAG)
     private val mgcEisHardwareBufferRenderer = MgcEisHardwareBufferRenderer(TAG)
     private val mgcEisYuvRenderer = MgcEisYuvRenderer(TAG)
-    private val lumaVideoSettings = LumaEngineSettings.read(appContext)
-    private val lumaVideoBypassReason: String? = when {
-        !lumaVideoSettings.videoEnabled -> "disabled-in-settings"
-        videoLogProfile.isEnabled -> "log-profile-${videoLogProfile.name.lowercase()}"
-        encoderColorConfig.pipeline == VideoEncodedColorPipeline.CUSTOM_LOG -> "custom-log-encoder"
-        encoderColorConfig.pipeline == VideoEncodedColorPipeline.HLG10 -> "hlg10-encoder"
-        else -> null
-    }
-    private val lumaVideoEnabled = lumaVideoBypassReason == null
-    private var lumaFirstFrameLogged = false
-    private var lumaFrameShader: FrameShader? = null
-    private var lumaInputTextureId = 0
-    private var lumaInputFboId = 0
-    private var lumaProfileTextureId = 0
-    private val lumaIdentityGeometry = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
     private val filmGrainAmount: Float
         get() = layers.lastOrNull { it.params.filmGrain > 0.001f }?.params?.filmGrain ?: 0f
     private val finalFilmGrainEnabled: Boolean
@@ -471,16 +452,9 @@ class RealtimeVideoRenderer(
         initializeGeometry()
         initializeLayerTextures()
         initializeWatermarkOverlay()
-        if (layers.size > 1 || finalFilmGrainEnabled || lumaVideoEnabled) {
+        if (layers.size > 1 || finalFilmGrainEnabled) {
             initializeIntermediateFramebuffer()
         }
-        if (lumaVideoEnabled) initializeLumaVideoPipeline()
-        PLog.i(
-            TAG,
-            "LUMA_VIDEO state=${if (lumaVideoEnabled) "ENABLED" else "BYPASSED"} " +
-                "reason=${lumaVideoBypassReason ?: "active"} " +
-                "look=${lumaVideoSettings.look.name} lutMix=${lumaVideoSettings.lutMix}",
-        )
         if (layers.size > 1 && finalFilmGrainEnabled) {
             val finalTarget = createColorFramebuffer("final color")
             finalColorTextureId = finalTarget.first
@@ -690,7 +664,7 @@ class RealtimeVideoRenderer(
 
         val firstLayer = layers.first()
         val grainEnabled = finalFilmGrainEnabled
-        val firstTargetFbo = if (layers.size > 1 || grainEnabled || lumaVideoEnabled) intermediateFboId else 0
+        val firstTargetFbo = if (layers.size > 1 || grainEnabled) intermediateFboId else 0
         drawLayer(
             layer = firstLayer,
             targetFboId = firstTargetFbo,
@@ -714,12 +688,10 @@ class RealtimeVideoRenderer(
                 val isLast = index == layers.lastIndex - 1
                 drawLayer(
                     layer = layer,
-                    targetFboId = if (isLast) {
-                        when {
-                            grainEnabled -> finalColorFboId
-                            lumaVideoEnabled -> lumaInputFboId
-                            else -> 0
-                        }
+                    targetFboId = if (isLast && grainEnabled) {
+                        finalColorFboId
+                    } else if (isLast) {
+                        0
                     } else {
                         intermediateFboId
                     },
@@ -739,7 +711,7 @@ class RealtimeVideoRenderer(
             val grainSourceTextureId = if (layers.size > 1) finalColorTextureId else intermediateTextureId
             check(
                 filmGrainGl.drawToFramebuffer(
-                    targetFramebufferId = if (lumaVideoEnabled) lumaInputFboId else 0,
+                    targetFramebufferId = 0,
                     sourceTextureId = grainSourceTextureId,
                     width = encoderOutputSize.width,
                     height = encoderOutputSize.height,
@@ -750,14 +722,6 @@ class RealtimeVideoRenderer(
             ) {
                 "Realtime video film grain pass failed"
             }
-        }
-        if (lumaVideoEnabled) {
-            val lumaSourceTexture = if (grainEnabled || layers.size > 1) {
-                lumaInputTextureId
-            } else {
-                intermediateTextureId
-            }
-            drawLumaVideoPass(lumaSourceTexture, timestampNs)
         }
         drawDualCaptureOverlay()
         drawWatermarkOverlay()
@@ -1670,75 +1634,6 @@ class RealtimeVideoRenderer(
         intermediateTextureId = target.first
         intermediateFboId = target.second
     }
-    private fun initializeLumaVideoPipeline() {
-        val target = createColorFramebuffer("Luma input")
-        lumaInputTextureId = target.first
-        lumaInputFboId = target.second
-        lumaFrameShader = FrameShader(external = false)
-
-        val lut: Lut3d = ColorProfiles.build(lumaVideoSettings.look)
-        val bytes = ByteBuffer.allocateDirect(lut.data.size).order(ByteOrder.nativeOrder())
-        lut.data.forEach { bytes.put((it * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()) }
-        bytes.rewind()
-        val texture = IntArray(1)
-        GLES30.glGenTextures(1, texture, 0)
-        lumaProfileTextureId = texture[0]
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lumaProfileTextureId)
-        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
-        GLES30.glTexImage3D(
-            GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGB8,
-            lut.size, lut.size, lut.size, 0,
-            GLES30.GL_RGB, GLES30.GL_UNSIGNED_BYTE, bytes,
-        )
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_WRAP_R, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, 0)
-        check(lumaProfileTextureId != 0 && GLES30.glGetError() == GLES30.GL_NO_ERROR) {
-            "Cannot initialize Luma video colour profile"
-        }
-        PLog.i(
-            TAG,
-            "LUMA_VIDEO GPU pass ready: ${encoderOutputSize.width}x${encoderOutputSize.height} " +
-                "look=${lumaVideoSettings.look.name} lutMix=${lumaVideoSettings.lutMix}",
-        )
-    }
-
-    private fun drawLumaVideoPass(sourceTextureId: Int, timestampNs: Long) {
-        val shader = lumaFrameShader ?: return
-        if (sourceTextureId == 0 || lumaProfileTextureId == 0) return
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glViewport(0, 0, encoderOutputSize.width, encoderOutputSize.height)
-        GLES30.glClearColor(0f, 0f, 0f, 1f)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        shader.draw(
-            texture = sourceTextureId,
-            texMatrix = identityMatrix,
-            geom = lumaIdentityGeometry,
-            outW = encoderOutputSize.width,
-            outH = encoderOutputSize.height,
-            p = lumaVideoSettings.shadeParams(),
-            lutTexture = lumaProfileTextureId,
-            lutSize = ColorProfiles.SIZE,
-            monitors = false,
-            engine = lumaVideoSettings.engineStage(
-                seed = ((timestampNs / 1_000_000L) % 100_000L).toFloat(),
-            ),
-        )
-        if (!lumaFirstFrameLogged) {
-            lumaFirstFrameLogged = true
-            PLog.i(
-                TAG,
-                "LUMA_VIDEO first frame rendered: ${encoderOutputSize.width}x${encoderOutputSize.height} " +
-                    "look=${lumaVideoSettings.look.name}",
-            )
-        }
-    }
-
-
-
     private fun createColorFramebuffer(label: String): Pair<Int, Int> {
         val maxTextureSize = IntArray(1)
         GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, maxTextureSize, 0)
@@ -1983,20 +1878,6 @@ class RealtimeVideoRenderer(
             GLES30.glDeleteFramebuffers(1, intArrayOf(intermediateFboId), 0)
             intermediateFboId = 0
         }
-        if (lumaInputTextureId != 0) {
-            GLES30.glDeleteTextures(1, intArrayOf(lumaInputTextureId), 0)
-            lumaInputTextureId = 0
-        }
-        if (lumaInputFboId != 0) {
-            GLES30.glDeleteFramebuffers(1, intArrayOf(lumaInputFboId), 0)
-            lumaInputFboId = 0
-        }
-        if (lumaProfileTextureId != 0) {
-            GLES30.glDeleteTextures(1, intArrayOf(lumaProfileTextureId), 0)
-            lumaProfileTextureId = 0
-        }
-        lumaFrameShader?.release()
-        lumaFrameShader = null
         if (finalColorTextureId != 0) {
             GLES30.glDeleteTextures(1, intArrayOf(finalColorTextureId), 0)
             finalColorTextureId = 0

@@ -84,7 +84,6 @@ import com.hinnka.mycamera.utils.PLog
 import com.hinnka.mycamera.utils.RawProcessor
 import com.hinnka.mycamera.utils.SuperResolutionDngWriter
 import com.hinnka.mycamera.utils.YuvProcessor
-import com.hinnka.mycamera.luma.LumaPhotoRenderer
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -2127,12 +2126,7 @@ object GalleryManager {
             }
 
 
-            val ungradedPreview = checkNotNull(previewBitmap)
-            val finalPreview = LumaPhotoRenderer.applyIfEnabled(context, ungradedPreview, "saveYuvPhoto")
-            if (finalPreview !== ungradedPreview) {
-                previewBitmap = finalPreview
-                if (!ungradedPreview.isRecycled) ungradedPreview.recycle()
-            }
+            val finalPreview = checkNotNull(previewBitmap)
             val originalFile = writeInternalOriginalPhoto(photoDir, finalPreview, photoQuality)
                 ?: return@withContext
             saveMetadata(context, photoId, metadata)
@@ -2604,8 +2598,6 @@ object GalleryManager {
                 renderPersistedDng() ?: return@withContext
             }
             var bitmap = rawResult.sdrBitmap
-            // Keep Camera Pro's RAW/DNG/HDR pipeline; apply Luma's look to its final SDR bitmap.
-            bitmap = LumaPhotoRenderer.applyIfEnabled(context, bitmap, "saveRawPhoto")
 
             if (updatedMetadata.isMirrored) {
                 bitmap = BitmapUtils.flipHorizontal(bitmap)
@@ -2806,14 +2798,12 @@ object GalleryManager {
         chromaNoiseReductionValue: Float,
         photoQuality: Int = 95
     ) = withContext(Dispatchers.IO) {
-        var lumaOutputBitmap: Bitmap? = null
         try {
             val photoDir = getPhotoDir(context, photoId, true)
             val photoFile = File(photoDir, PHOTO_FILE)
             val tempFile = File(photoDir, "temp.jpg")
             val metadata = loadMetadata(context, photoId) ?: return@withContext
-            val finalBitmap = LumaPhotoRenderer.applyIfEnabled(context, bitmap, "saveBitmapPhoto")
-            lumaOutputBitmap = finalBitmap.takeIf { it !== bitmap }
+            val finalBitmap = bitmap
 
             val jpegWritten = FileOutputStream(tempFile).use { outputStream ->
                 writeFinalJpeg(finalBitmap, outputStream, photoQuality)
@@ -2849,8 +2839,6 @@ object GalleryManager {
             }
         } catch (e: Exception) {
             PLog.e(TAG, "Failed to save bitmap photo", e)
-        } finally {
-            lumaOutputBitmap?.takeIf { !it.isRecycled }?.recycle()
         }
     }
 
@@ -3473,12 +3461,6 @@ object GalleryManager {
 
             if (metadata.isMirrored) {
                 result = BitmapUtils.flipHorizontal(result)
-            }
-
-            val lumaResult = LumaPhotoRenderer.applyIfEnabled(context, result, "saveYuvStackedPhoto")
-            if (lumaResult !== result) {
-                result.recycle()
-                result = lumaResult
             }
 
             val originalFile = writeInternalOriginalPhoto(photoDir, result, photoQuality)
@@ -4224,19 +4206,6 @@ object GalleryManager {
             var bitmap = rawResult.sdrBitmap
             if (updatedMetadata.isMirrored) {
                 bitmap = BitmapUtils.flipHorizontal(bitmap)
-            }
-            val ungradedStackBitmap = bitmap
-            val lumaStackBitmap = LumaPhotoRenderer.applyIfEnabled(
-                context,
-                ungradedStackBitmap,
-                "saveRawStackedPhoto",
-            )
-            if (lumaStackBitmap !== ungradedStackBitmap) {
-                // Keep rawResult.sdrBitmap alive until the Ultra HDR source has been prepared.
-                if (ungradedStackBitmap !== rawResult.sdrBitmap && !ungradedStackBitmap.isRecycled) {
-                    ungradedStackBitmap.recycle()
-                }
-                bitmap = lumaStackBitmap
             }
             updatedMetadata = updatedMetadata.copy(
                 width = bitmap.width,
