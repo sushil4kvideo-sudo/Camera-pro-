@@ -4031,6 +4031,9 @@ class Camera2Controller(private val context: Context) {
                 nowElapsedMs = SystemClock.elapsedRealtime(),
                 localHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
                 contextKey = "${currentState.currentCameraId}:${currentState.captureMode}:${(currentState.zoomRatio * 20f).roundToInt()}",
+                exposureCompensationStepEv = currentState.getExposureCompensationStep()
+                    .takeIf { it.isFinite() && it > 0f }
+                    ?.toDouble() ?: (1.0 / 6.0),
             ) ?: return
             if (decision.changed) {
                 val builder = previewRequestBuilder ?: return
@@ -4039,8 +4042,10 @@ class Camera2Controller(private val context: Context) {
                 PLog.i(
                     TAG,
                     "ABP_EXPOSURE p10=${decision.p10} p18=${decision.p18} " +
-                        "p50=${decision.p50} p98=${decision.p98} " +
+                        "p50=${decision.p50} p95=${decision.p95} p98=${decision.p98} " +
                         "shadowPriority=${decision.shadowPriority} " +
+                        "highlightCoverage=${"%.2f".format(decision.highlightCoverage)} " +
+                        "urgentHighlights=${decision.urgentHighlightResponse} " +
                         "timePriorEv=${"%.2f".format(decision.timePriorEv)} " +
                         "biasEv=${"%.2f".format(decision.biasEv)}",
                 )
