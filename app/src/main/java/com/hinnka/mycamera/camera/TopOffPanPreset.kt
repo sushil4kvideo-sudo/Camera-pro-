@@ -17,11 +17,13 @@ data class TopOffPanWaypoint(
     val panX: Float,
     val panY: Float,
     val zoomRatio: Float,
+    val rollDegrees: Float = 0f,
 ) {
     fun normalized(): TopOffPanWaypoint = copy(
         panX = panX.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f,
         panY = panY.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f,
         zoomRatio = zoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, TopOffPanPreset.MAX_ZOOM_RATIO) ?: 2f,
+        rollDegrees = rollDegrees.takeIf { it.isFinite() }?.coerceIn(-360f, 360f) ?: 0f,
     )
 }
 
@@ -51,6 +53,12 @@ data class TopOffPanPreset(
         const val BUILTIN_UP_DOWN_ID = "builtin_up_down"
         const val BUILTIN_GYRO_POSITION_LOCK_ID = "builtin_gyro_position_lock"
         const val BUILTIN_AI_SUBJECT_TRACKING_ID = "builtin_ai_subject_tracking"
+        const val BUILTIN_INCEPTION_ROLL_ID = "builtin_inception_roll_360"
+        const val BUILTIN_CINEMATIC_PAN_ID = "builtin_cinematic_slow_pan"
+        const val BUILTIN_CINEMATIC_TILT_ID = "builtin_cinematic_tilt_reveal"
+        const val BUILTIN_CINEMATIC_DIAGONAL_ID = "builtin_cinematic_diagonal_reveal"
+        const val BUILTIN_CINEMATIC_DUTCH_ID = "builtin_cinematic_dutch_sweep"
+        const val BUILTIN_CINEMATIC_DRIFT_ID = "builtin_cinematic_drift"
 
         private fun gyroPreset(id: String, name: String, mode: GyroPanMode) = TopOffPanPreset(
             id = id,
@@ -90,6 +98,61 @@ data class TopOffPanPreset(
                 segmentDurationMs = 0L,
                 aiSubjectTracking = true,
             ),
+            TopOffPanPreset(
+                id = BUILTIN_INCEPTION_ROLL_ID,
+                name = "Inception · 360° Roll",
+                points = listOf(
+                    TopOffPanWaypoint(0f, 0f, 2f, rollDegrees = 0f),
+                    TopOffPanWaypoint(0f, 0f, 2f, rollDegrees = 360f),
+                ),
+                segmentDurationMs = 7_000L,
+            ),
+            TopOffPanPreset(
+                id = BUILTIN_CINEMATIC_PAN_ID,
+                name = "Cinematic Slow Pan",
+                points = listOf(
+                    TopOffPanWaypoint(-0.72f, 0.08f, 2f),
+                    TopOffPanWaypoint(0.72f, -0.04f, 2f),
+                ),
+                segmentDurationMs = 7_000L,
+            ),
+            TopOffPanPreset(
+                id = BUILTIN_CINEMATIC_TILT_ID,
+                name = "Slow Tilt Reveal",
+                points = listOf(
+                    TopOffPanWaypoint(0.05f, 0.72f, 2f),
+                    TopOffPanWaypoint(-0.04f, -0.68f, 2f),
+                ),
+                segmentDurationMs = 6_500L,
+            ),
+            TopOffPanPreset(
+                id = BUILTIN_CINEMATIC_DIAGONAL_ID,
+                name = "Diagonal Hero Reveal",
+                points = listOf(
+                    TopOffPanWaypoint(-0.55f, 0.48f, 2f),
+                    TopOffPanWaypoint(0.52f, -0.42f, 2f),
+                ),
+                segmentDurationMs = 8_000L,
+            ),
+            TopOffPanPreset(
+                id = BUILTIN_CINEMATIC_DUTCH_ID,
+                name = "Dutch Angle Sweep",
+                points = listOf(
+                    TopOffPanWaypoint(-0.34f, 0.14f, 2f, rollDegrees = -8f),
+                    TopOffPanWaypoint(0.34f, -0.12f, 2f, rollDegrees = 8f),
+                ),
+                segmentDurationMs = 7_500L,
+            ),
+            TopOffPanPreset(
+                id = BUILTIN_CINEMATIC_DRIFT_ID,
+                name = "Cinematic Drift",
+                points = listOf(
+                    TopOffPanWaypoint(-0.58f, 0.16f, 2f),
+                    TopOffPanWaypoint(0f, -0.12f, 2f),
+                    TopOffPanWaypoint(0.58f, 0.12f, 2f),
+                ),
+                segmentDurationMs = 3_500L,
+            ),
         )
     }
 }
@@ -106,6 +169,7 @@ object TopOffPanPresetCodec {
                         .put("panX", point.panX.toDouble())
                         .put("panY", point.panY.toDouble())
                         .put("zoomRatio", point.zoomRatio.toDouble())
+                        .put("rollDegrees", point.rollDegrees.toDouble())
                 )
             }
             array.put(
@@ -148,6 +212,7 @@ object TopOffPanPresetCodec {
                                     panX = point.optDouble("panX", 0.0).toFloat(),
                                     panY = point.optDouble("panY", 0.0).toFloat(),
                                     zoomRatio = point.optDouble("zoomRatio", 2.0).toFloat(),
+                                    rollDegrees = point.optDouble("rollDegrees", 0.0).toFloat(),
                                 ).normalized()
                             )
                         }

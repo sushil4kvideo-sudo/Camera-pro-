@@ -11800,7 +11800,12 @@ class Camera2Controller(private val context: Context) {
      * the active video encoder receives the same crop directly so waypoint playback continues
      * in the saved recording without rebuilding the Camera2 session.
      */
-    fun setTopOffZoomPresetPoint(zoomRatio: Float, panX: Float, panY: Float) {
+    fun setTopOffZoomPresetPoint(
+        zoomRatio: Float,
+        panX: Float,
+        panY: Float,
+        rollDegrees: Float = 0f,
+    ) {
         val requestedAtNs = SystemClock.elapsedRealtimeNanos()
         if (_topOffPositionLockActive.value || !_topOffZoomEnabled.value) return
 
@@ -11819,11 +11824,12 @@ class Camera2Controller(private val context: Context) {
         val safeFactor = (requestedZoom / baseZoom).coerceIn(1f, TopOffPanPreset.MAX_ZOOM_RATIO)
         val safePanX = panX.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
         val safePanY = panY.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+        val safeRoll = rollDegrees.takeIf { it.isFinite() }?.coerceIn(-360f, 360f) ?: 0f
         _topOffZoomFactor.value = safeFactor
         _topOffZoomLockedRatio.value = baseZoom * safeFactor
         _topOffZoomPanX.value = safePanX
         _topOffZoomPanY.value = safePanY
-        _topOffZoomRollDegrees.value = 0f
+        _topOffZoomRollDegrees.value = safeRoll
 
         val recording = current.videoRecordingState.isRecording || videoRecorder.isRecording()
         val canApplySoftwareCrop = _topOffZoomEnabled.value &&
@@ -11832,10 +11838,10 @@ class Camera2Controller(private val context: Context) {
         if (recording && canApplySoftwareCrop) {
             val encoderZoom = _topOffZoomLockedRatio.value.coerceIn(1f, 20f)
             if (videoRecorder.isRecording()) {
-                videoRecorder.updateCameraInputCrop(encoderZoom, safePanX, safePanY, 0f)
+                videoRecorder.updateCameraInputCrop(encoderZoom, safePanX, safePanY, safeRoll)
             }
             if (dualAspectRecordingActive && spatialVideoRecorder.isRecording()) {
-                spatialVideoRecorder.updateCameraInputCrop(encoderZoom, safePanX, safePanY, 0f)
+                spatialVideoRecorder.updateCameraInputCrop(encoderZoom, safePanX, safePanY, safeRoll)
             }
         }
         scheduleTopOffZoomAeMeteringUpdate()

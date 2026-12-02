@@ -21,6 +21,27 @@ class TopOffPanPresetTest {
     }
 
     @Test
+    fun inceptionRollCompletesOneFullRotationInExactlySevenSeconds() {
+        val preset = TopOffPanPreset.builtInPresets().first {
+            it.id == TopOffPanPreset.BUILTIN_INCEPTION_ROLL_ID
+        }
+        assertEquals(7_000L, preset.segmentDurationMs)
+        assertEquals(0f, preset.points.first().rollDegrees, 0.001f)
+        assertEquals(360f, preset.points.last().rollDegrees, 0.001f)
+        val decoded = TopOffPanPresetCodec.decode(TopOffPanPresetCodec.encode(listOf(preset)))
+        assertEquals(360f, decoded.single().points.last().rollDegrees, 0.001f)
+    }
+
+    @Test
+    fun cinematicPresetsUseSlowCameraMovementDurations() {
+        val presets = TopOffPanPreset.builtInPresets().filter {
+            it.id.startsWith("builtin_cinematic_")
+        }
+        assertEquals(5, presets.size)
+        assertTrue(presets.all { it.segmentDurationMs >= 3_500L })
+    }
+
+    @Test
     fun antiShakeIsRemovedFromBuiltInPresets() {
         assertFalse(
             TopOffPanPreset.builtInPresets().any { it.id == "builtin_gyro_anti_shake" }

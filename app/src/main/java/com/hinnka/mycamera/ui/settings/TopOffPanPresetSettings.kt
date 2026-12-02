@@ -273,6 +273,18 @@ internal fun TopOffPanPresetSettings(
                 },
                 valueRange = 1f..TopOffPanPreset.MAX_ZOOM_RATIO,
             )
+            Text(
+                text = "Roll · ${point.rollDegrees.roundToInt()}°",
+                color = Color.White,
+                fontWeight = FontWeight.Medium,
+            )
+            Slider(
+                value = point.rollDegrees,
+                onValueChange = { roll ->
+                    updateSelectedPoint { it.copy(rollDegrees = roll) }
+                },
+                valueRange = -360f..360f,
+            )
             TextButton(
                 onClick = {
                     points = points.filterIndexed { index, _ -> index != selectedPointIndex }

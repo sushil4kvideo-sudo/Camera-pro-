@@ -1667,7 +1667,7 @@ fun CameraScreen(
                             }
                     )
 
-                    if (isVideoMode || topOffPositionLockActive) {
+                    if ((isVideoMode || topOffPositionLockActive) && !topOffZoomEnabled) {
                         val canTogglePositionLock = canTogglePositionLockDuringRecording(
                             isRecording = state.videoRecordingState.isRecording,
                             isProcessing = state.videoRecordingState.isProcessing,
@@ -3096,9 +3096,12 @@ fun CameraScreen(
                 onGalleryClick = {
                     onGalleryClick()
                 },
-                showTrackingPad = false,
-                showTopOffPanPresetControls = false,
-                showTopOffZoomRunButton = false,
+                showTrackingPad = topOffZoomEnabled && isVideoMode && topOffZoomAvailable &&
+                    !spatialVideoEnabled && !dualCaptureEnabled,
+                showTopOffPanPresetControls = topOffZoomEnabled && isVideoMode && topOffZoomAvailable &&
+                    !spatialVideoEnabled && !dualCaptureEnabled,
+                showTopOffZoomRunButton = topOffZoomEnabled && isVideoMode && topOffZoomAvailable &&
+                    !spatialVideoEnabled && !dualCaptureEnabled,
                 aiSubjectTrackingEnabled = aiSubjectTrackingEnabled,
                 onAiSubjectTrackingToggle = {
                     if (!aiSubjectTrackingEnabled) {
@@ -3968,6 +3971,7 @@ private fun Controls(
                     menuZoomRatio,
                     initialPoint.panX,
                     initialPoint.panY,
+                    initialPoint.rollDegrees,
                 )
             }
             val initialOptics = viewModel.getTopOffGyroPanOptics()
@@ -4030,7 +4034,9 @@ private fun Controls(
             if (points.size < 2) return@LaunchedEffect
 
             val speed = topOffJoystickSpeed.coerceIn(0.25f, 4f)
-            val durationNs = (preset.segmentDurationMs.toDouble() / speed * 1_000_000.0)
+            // Keep the Inception signature move at exactly seven seconds; other presets use the speed control.
+            val playbackSpeed = if (preset.id == TopOffPanPreset.BUILTIN_INCEPTION_ROLL_ID) 1f else speed
+            val durationNs = (preset.segmentDurationMs.toDouble() / playbackSpeed * 1_000_000.0)
                 .toLong()
                 .coerceAtLeast(0L)
             val first = points.first()
@@ -4045,7 +4051,9 @@ private fun Controls(
                 val start = points[pointIndex - 1]
                 val end = points[pointIndex]
                 if (durationNs == 0L) {
-                    viewModel.setTopOffZoomPresetPoint(menuZoomRatio(), end.panX, end.panY)
+                    viewModel.setTopOffZoomPresetPoint(
+                        menuZoomRatio(), end.panX, end.panY, end.rollDegrees
+                    )
                     continue
                 }
 
@@ -4058,8 +4066,10 @@ private fun Controls(
                     val easedProgress = linearProgress * linearProgress * (3f - 2f * linearProgress)
                     val panX = start.panX + (end.panX - start.panX) * easedProgress
                     val panY = start.panY + (end.panY - start.panY) * easedProgress
-                    // Historical preset waypoint zoom (fixed at 2x) no longer overrides the menu.
-                    viewModel.setTopOffZoomPresetPoint(menuZoomRatio(), panX, panY)
+                    val rollDegrees = start.rollDegrees +
+                        (end.rollDegrees - start.rollDegrees) * easedProgress
+                    // Keep selected crop magnification while animating pan and roll together.
+                    viewModel.setTopOffZoomPresetPoint(menuZoomRatio(), panX, panY, rollDegrees)
                     if (linearProgress >= 1f) break
                 }
             }

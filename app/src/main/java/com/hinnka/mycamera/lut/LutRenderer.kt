@@ -3590,7 +3590,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         val safeZoom = zoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 20f) ?: 1f
         val safePanX = panX.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
         val safePanY = panY.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
-        val safeRoll = rollDegrees.takeIf { it.isFinite() }?.coerceIn(-20f, 20f) ?: 0f
+        val safeRoll = rollDegrees.takeIf { it.isFinite() }?.coerceIn(-360f, 360f) ?: 0f
         if (topOffZoomCropEnabled == enabled &&
             kotlin.math.abs(topOffZoomCropRatio - safeZoom) <= 0.0001f &&
             kotlin.math.abs(topOffZoomCropPanX - safePanX) <= 0.000001f &&

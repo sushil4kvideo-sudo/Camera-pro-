@@ -175,7 +175,7 @@ class RealtimeVideoRenderer(
     @Volatile private var currentCameraInputPanY =
         cameraInputPanY.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
     @Volatile private var currentCameraInputRollDegrees =
-        cameraInputRollDegrees.takeIf { it.isFinite() }?.coerceIn(-20f, 20f) ?: 0f
+        cameraInputRollDegrees.takeIf { it.isFinite() }?.coerceIn(-360f, 360f) ?: 0f
     @Volatile private var cameraTransformAxesSwapped: Boolean? = null
     @Volatile private var currentCameraSensorOrientationDegrees = sensorOrientationDegrees
     @Volatile private var currentPositionLockCropZoom = positionLockCropZoom
@@ -362,7 +362,7 @@ class RealtimeVideoRenderer(
         currentCameraInputZoomRatio = zoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 20f) ?: 1f
         currentCameraInputPanX = panX.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
         currentCameraInputPanY = panY.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
-        currentCameraInputRollDegrees = rollDegrees.takeIf { it.isFinite() }?.coerceIn(-20f, 20f) ?: 0f
+        currentCameraInputRollDegrees = rollDegrees.takeIf { it.isFinite() }?.coerceIn(-360f, 360f) ?: 0f
         PLog.d(
             TAG,
             "Live software crop updated: zoom=$currentCameraInputZoomRatio, " +

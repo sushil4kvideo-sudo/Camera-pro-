@@ -3762,8 +3762,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun setTopOffZoomPan(panX: Float, panY: Float) =
         cameraController.setTopOffZoomPan(panX, panY)
 
-    fun setTopOffZoomPresetPoint(zoomRatio: Float, panX: Float, panY: Float) =
-        cameraController.setTopOffZoomPresetPoint(zoomRatio, panX, panY)
+    fun setTopOffZoomPresetPoint(
+        zoomRatio: Float,
+        panX: Float,
+        panY: Float,
+        rollDegrees: Float = 0f,
+    ) = cameraController.setTopOffZoomPresetPoint(zoomRatio, panX, panY, rollDegrees)
 
     fun finishTopOffPanPresetPlayback() =
         cameraController.finishTopOffPanPresetPlayback()
