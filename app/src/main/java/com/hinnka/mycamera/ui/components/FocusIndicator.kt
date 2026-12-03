@@ -52,6 +52,10 @@ fun FocusIndicator(
     isFocusLocked: Boolean = false,
     isFocusing: Boolean,
     focusSuccess: Boolean?,
+    exposureCompensation: Int = 0,
+    exposureCompensationRange: IntRange = 0..0,
+    isExposureAdjustmentEnabled: Boolean = false,
+    onExposureCompensationChange: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var visible by remember { mutableStateOf(position != null) }
@@ -62,6 +66,9 @@ fun FocusIndicator(
     val currentOnMeteringPointMove by rememberUpdatedState(onMeteringPointMove)
     val currentOnFocusPointMove by rememberUpdatedState(onFocusPointMove)
     val currentOnMeteringPointMerge by rememberUpdatedState(onMeteringPointMerge)
+    val currentExposureCompensationRange by rememberUpdatedState(exposureCompensationRange)
+    val currentIsExposureAdjustmentEnabled by rememberUpdatedState(isExposureAdjustmentEnabled)
+    val currentOnExposureCompensationChange by rememberUpdatedState(onExposureCompensationChange)
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = TextStyle(
         color = Color.White,
@@ -123,21 +130,78 @@ fun FocusIndicator(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             Canvas(
                 modifier = Modifier.fillMaxSize()
-                    .pointerInput(canMoveMeteringPoint, source, position != null) {
-                        if (!canMoveMeteringPoint || source != FocusPointSource.MANUAL || position == null) {
+                    .pointerInput(
+                        canMoveMeteringPoint,
+                        source,
+                        position != null,
+                        isExposureAdjustmentEnabled,
+                        exposureCompensationRange,
+                    ) {
+                        val density = this
+                        val exposureRange = currentExposureCompensationRange
+                        val hasExposureSlider = currentIsExposureAdjustmentEnabled &&
+                            exposureRange.first < exposureRange.last
+                        if (
+                            position == null ||
+                            source != FocusPointSource.MANUAL ||
+                            (!canMoveMeteringPoint && !hasExposureSlider)
+                        ) {
                             return@pointerInput
                         }
+
                         val hitRadius = 24.dp.toPx()
                         val circleRadius = 11.dp.toPx()
                         val focusHalfSize = 30.dp.toPx()
                         val focusHitHalfSize = 38.dp.toPx()
                         val mergeRadius = 16.dp.toPx()
+                        val sliderSideOffset = 50.dp.toPx()
+                        val sliderHalfTrack = 52.dp.toPx()
+                        val sliderHitRadius = 25.dp.toPx()
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val point = currentMeteringPosition ?: return@awaitEachGesture
                             val focus = currentFocusPosition ?: return@awaitEachGesture
-                            val meteringCenter = Offset(point.first * size.width, point.second * size.height)
                             val focusCenter = Offset(focus.first * size.width, focus.second * size.height)
+
+                            // The EV rail sits just outside the focus brackets. Keep it inside
+                            // the preview and mirror it to the left when the subject is near an edge.
+                            val sliderSide = if (
+                                focusCenter.x + sliderSideOffset <= size.width - 18.dp.toPx()
+                            ) 1f else -1f
+                            val sliderCenterX = (focusCenter.x + sliderSide * sliderSideOffset)
+                                .coerceIn(18.dp.toPx(), (size.width - 18.dp.toPx()).coerceAtLeast(18.dp.toPx()))
+                            val sliderTop = (focusCenter.y - sliderHalfTrack).coerceAtLeast(12.dp.toPx())
+                            val sliderBottom = (focusCenter.y + sliderHalfTrack)
+                                .coerceAtMost((size.height - 12.dp.toPx()).coerceAtLeast(12.dp.toPx()))
+                            val hitsExposureSlider = hasExposureSlider &&
+                                sliderBottom > sliderTop &&
+                                abs(down.position.x - sliderCenterX) <= sliderHitRadius &&
+                                down.position.y >= sliderTop - 16.dp.toPx() &&
+                                down.position.y <= sliderBottom + 16.dp.toPx()
+
+                            if (hitsExposureSlider) {
+                                val range = currentExposureCompensationRange
+                                fun updateExposure(pointerY: Float) {
+                                    val height = (sliderBottom - sliderTop).coerceAtLeast(1f)
+                                    val progress = ((sliderBottom - pointerY) / height).coerceIn(0f, 1f)
+                                    val value = (
+                                        range.first + progress * (range.last - range.first)
+                                    ).roundToInt().coerceIn(range.first, range.last)
+                                    currentOnExposureCompensationChange(value)
+                                }
+                                down.consume()
+                                updateExposure(down.position.y)
+                                drag(down.id) { change ->
+                                    if (change.pressed) {
+                                        change.consume()
+                                        updateExposure(change.position.y)
+                                    }
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            if (!canMoveMeteringPoint) return@awaitEachGesture
+                            val point = currentMeteringPosition ?: return@awaitEachGesture
+                            val meteringCenter = Offset(point.first * size.width, point.second * size.height)
                             val meteringDistance = (down.position - meteringCenter).getDistance()
                             val focusDelta = down.position - focusCenter
                             val hitsMetering = meteringDistance <= hitRadius
@@ -268,6 +332,82 @@ fun FocusIndicator(
                     end = Offset(x + halfSize, y + halfSize - cornerLength),
                     strokeWidth = strokeWidth
                 )
+
+                if (
+                    source == FocusPointSource.MANUAL &&
+                    isExposureAdjustmentEnabled &&
+                    exposureCompensationRange.first < exposureCompensationRange.last
+                ) {
+                    val sliderSide = if (x + 50.dp.toPx() <= size.width - 18.dp.toPx()) 1f else -1f
+                    val sliderX = (x + sliderSide * 50.dp.toPx())
+                        .coerceIn(18.dp.toPx(), (size.width - 18.dp.toPx()).coerceAtLeast(18.dp.toPx()))
+                    val trackTop = (y - 52.dp.toPx()).coerceAtLeast(12.dp.toPx())
+                    val trackBottom = (y + 52.dp.toPx())
+                        .coerceAtMost((size.height - 12.dp.toPx()).coerceAtLeast(12.dp.toPx()))
+                    if (trackBottom > trackTop) {
+                        val range = exposureCompensationRange
+                        val progress = (
+                            (exposureCompensation - range.first).toFloat() /
+                                (range.last - range.first).toFloat()
+                            ).coerceIn(0f, 1f)
+                        val thumbY = trackBottom - progress * (trackBottom - trackTop)
+                        val railColor = Color.White.copy(alpha = 0.72f * alpha)
+                        val thumbRadius = 14.dp.toPx()
+                        val thumbGap = thumbRadius + 2.dp.toPx()
+                        if (thumbY - thumbGap > trackTop) {
+                            drawLine(
+                                color = railColor,
+                                start = Offset(sliderX, trackTop),
+                                end = Offset(sliderX, thumbY - thumbGap),
+                                strokeWidth = 2.dp.toPx(),
+                            )
+                        }
+                        if (thumbY + thumbGap < trackBottom) {
+                            drawLine(
+                                color = railColor,
+                                start = Offset(sliderX, thumbY + thumbGap),
+                                end = Offset(sliderX, trackBottom),
+                                strokeWidth = 2.dp.toPx(),
+                            )
+                        }
+                        drawCircle(
+                            color = Color.Black.copy(alpha = 0.72f * alpha),
+                            radius = thumbRadius,
+                            center = Offset(sliderX, thumbY),
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = alpha),
+                            radius = thumbRadius,
+                            center = Offset(sliderX, thumbY),
+                            style = Stroke(width = 1.5.dp.toPx()),
+                        )
+                        val sunCenter = Offset(sliderX, thumbY)
+                        val rayInner = 8.dp.toPx()
+                        val rayOuter = 11.dp.toPx()
+                        for (ray in 0 until 8) {
+                            val angle = Math.PI * ray / 4.0
+                            val directionX = kotlin.math.cos(angle).toFloat()
+                            val directionY = kotlin.math.sin(angle).toFloat()
+                            drawLine(
+                                color = Color.White.copy(alpha = alpha),
+                                start = Offset(
+                                    sunCenter.x + directionX * rayInner,
+                                    sunCenter.y + directionY * rayInner,
+                                ),
+                                end = Offset(
+                                    sunCenter.x + directionX * rayOuter,
+                                    sunCenter.y + directionY * rayOuter,
+                                ),
+                                strokeWidth = 1.7.dp.toPx(),
+                            )
+                        }
+                        drawCircle(
+                            color = Color.White.copy(alpha = alpha),
+                            radius = 5.dp.toPx(),
+                            center = sunCenter,
+                        )
+                    }
+                }
 
                 if (source == FocusPointSource.MANUAL && (canMoveMeteringPoint || isSeparated)) {
                     val point = meteringPosition ?: displayPosition
