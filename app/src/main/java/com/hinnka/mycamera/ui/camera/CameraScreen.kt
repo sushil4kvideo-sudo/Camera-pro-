@@ -2203,6 +2203,10 @@ fun CameraScreen(
                             baselineColorRecipeParams = currentBaselineRecipeParams,
                             colorRecipeParams = effectiveRecipeParams,
                             focusPoint = state.focusPoint,
+                            exposureCompensation = state.exposureCompensation,
+                            exposureCompensationRange = state.getExposureCompensationRange().let { it.lower..it.upper },
+                            isExposureAdjustmentEnabled = state.isAutoExposure,
+                            onExposureCompensationChange = viewModel::setExposureCompensation,
                             meteringPoint = state.meteringPoint,
                             canMoveMeteringPoint = state.supportsPointMetering &&
                                 !state.isCapturing && activePanel == ActivePanel.NONE,
@@ -2245,11 +2249,9 @@ fun CameraScreen(
                                             normalizedY = y / h.toFloat(),
                                         )
                                     }
-                                    if (state.isFocusLocked) {
-                                        viewModel.unlockFocus()
-                                    } else {
-                                        viewModel.focusOnPoint(x, y, w, h)
-                                    }
+                                    // A fresh tap always replaces the previous AF point and
+                                    // clears any long-press AE/AF lock in the same Camera2 request.
+                                    viewModel.focusOnPoint(x, y, w, h)
                                 }
                             },
                             onLongPress = { x, y, w, h ->
