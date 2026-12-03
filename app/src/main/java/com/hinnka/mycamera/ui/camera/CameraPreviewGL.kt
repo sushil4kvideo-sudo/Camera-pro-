@@ -71,6 +71,10 @@ fun CameraPreviewGL(
     isFocusLocked: Boolean = false,
     isFocusing: Boolean,
     focusSuccess: Boolean?,
+    exposureCompensation: Int = 0,
+    exposureCompensationRange: IntRange = 0..0,
+    isExposureAdjustmentEnabled: Boolean = false,
+    onExposureCompensationChange: (Int) -> Unit = {},
     meteringMode: MeteringMode = MeteringMode.SYSTEM_DEFAULT,
     meteringFromSceneFrame: Boolean = false,
     onSurfaceTextureReady: (SurfaceTexture) -> Unit,
@@ -392,6 +396,10 @@ fun CameraPreviewGL(
                 isFocusLocked = isFocusLocked,
                 isFocusing = isFocusing,
                 focusSuccess = focusSuccess,
+                exposureCompensation = exposureCompensation,
+                exposureCompensationRange = exposureCompensationRange,
+                isExposureAdjustmentEnabled = isExposureAdjustmentEnabled,
+                onExposureCompensationChange = onExposureCompensationChange,
                 modifier = Modifier.fillMaxSize()
             )
 
