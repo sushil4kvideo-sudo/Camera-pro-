@@ -1766,7 +1766,14 @@ class RealtimeVideoRenderer(
     }
 
     @Synchronized
-    fun beginStabilizationDrain(): Long? = stabilizationSession?.beginDrain()
+    fun canDrainStabilizationSession(): Boolean =
+        !switchableCameraInputActive && stabilizationSessionOperational()
+
+    @Synchronized
+    fun beginStabilizationDrain(): Long? {
+        if (switchableCameraInputActive) return null
+        return stabilizationSession?.beginDrain()
+    }
 
     @Synchronized
     fun finishStabilizationDrain(targetSequence: Long? = null) {
