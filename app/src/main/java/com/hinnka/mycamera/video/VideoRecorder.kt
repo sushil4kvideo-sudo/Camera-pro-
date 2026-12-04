@@ -71,6 +71,8 @@ class VideoRecorder(
         private const val SPECIAL_VIDEO_TAIL_WINDOW_US = 2_000_000L
         private const val SPECIAL_VIDEO_MIN_TAIL_BYTES = 4L * 1024L * 1024L
         private const val SPECIAL_VIDEO_MAX_TAIL_BYTES = 48L * 1024L * 1024L
+        private const val EIS_STOP_DRAIN_TIMEOUT_MS = 1_500L
+        private const val EIS_STOP_DRAIN_POLL_INTERVAL_MS = 8L
     }
 
     private data class VideoEncoderCandidate(
@@ -193,6 +195,12 @@ class VideoRecorder(
     private var sharedTimelineStreamName: String? = null
     private var sharedTimelineDrainDurationMs: Long = 0L
     @Volatile private var acceptStopDrainFrames = false
+    @Volatile private var acceptPauseDrainFrames = false
+    @Volatile private var pauseDrainInProgress = false
+    @Volatile private var resumeAfterPauseDrain = false
+    @Volatile private var lastStabilizationDrainTargetSequence: Long? = null
+    @Volatile private var lastStabilizationDrainConsumedSequence: Long? = null
+    private var pauseDrainJob: Job? = null
     private var sharedVideoTailSamples = java.util.ArrayDeque<EncodedSample>()
     private var sharedAudioTailSamples = java.util.ArrayDeque<EncodedSample>()
     private var sharedTailBytes = 0L
@@ -405,6 +413,12 @@ class VideoRecorder(
         this.sharedTimelineStreamName = sharedTimelineStreamName
         this.sharedTimelineDrainDurationMs = sharedTimelineDrainDurationMs.coerceAtLeast(0L)
         this.acceptStopDrainFrames = false
+        this.acceptPauseDrainFrames = false
+        this.pauseDrainInProgress = false
+        this.resumeAfterPauseDrain = false
+        this.lastStabilizationDrainTargetSequence = null
+        this.lastStabilizationDrainConsumedSequence = null
+        this.pauseDrainJob = null
         this.sharedTailByteLimit = (
             requestedBitrateMbps.toLong() * 1_000_000L / 8L * 3L
         ).coerceIn(SPECIAL_VIDEO_MIN_TAIL_BYTES, SPECIAL_VIDEO_MAX_TAIL_BYTES)
@@ -617,29 +631,67 @@ class VideoRecorder(
 
     fun stopRecording() {
         if (!isRecording || stopRequested) return
-        stopRequested = true
-        acceptStopDrainFrames = sharedTimelineVideoEndReporter != null
+
+        val wasPausedAtStop = isPaused
+        val pauseDrainToJoin = if (pauseDrainInProgress) pauseDrainJob else null
+        val nowBoottimeUs = SystemClock.elapsedRealtimeNanos() / 1_000L
+        val activePauseBoundaryUs = if (wasPausedAtStop) {
+            synchronized(timelineLock) {
+                activePauseStartTimeUs.takeIf { it != UNSET_TIMESTAMP }
+            }
+        } else {
+            null
+        }
+        val diagnosticStopTimeUs = activePauseBoundaryUs ?: nowBoottimeUs
         val sharedStopTimeUs = sharedTimelineStopTimeProvider?.invoke()
+        val needsEisDrain = needsStabilizationDrain()
+        stopRequested = true
+        acceptStopDrainFrames = sharedTimelineVideoEndReporter != null || needsEisDrain
+        val stopDrainTargetSequence = if (
+            needsEisDrain && !wasPausedAtStop && pauseDrainToJoin == null
+        ) {
+            renderer?.beginStabilizationDrain()
+        } else {
+            null
+        }
+        if (stopDrainTargetSequence != null) {
+            lastStabilizationDrainTargetSequence = stopDrainTargetSequence
+            lastStabilizationDrainConsumedSequence = renderer?.stabilizationDrainConsumedSequence()
+        }
         if (sharedStopTimeUs != null) {
             synchronized(timelineLock) {
                 sharedTimelineStopTimeUs = sharedStopTimeUs
             }
             PLog.i(TAG, "Recorder captured shared stop cutoff: stopTimeUs=$sharedStopTimeUs")
         }
+        val stopTimeForDiagnosticsUs = sharedStopTimeUs ?: diagnosticStopTimeUs
         val completion = finishCallback
         scope.launch {
             var publishedUri: Uri? = null
             var sharedEndReported = false
             try {
                 audioRecordJob?.join()
+                pauseDrainToJoin?.join()
+
+                if (stopDrainTargetSequence != null) {
+                    awaitStabilizationDrain(
+                        targetSequence = stopDrainTargetSequence,
+                        allowWhenPaused = false,
+                        reason = "stop",
+                    )
+                }
+                lastStabilizationDrainConsumedSequence = renderer?.stabilizationDrainConsumedSequence()
+
                 withContext(renderDispatcher) {
-                    drainRealtimeFrames(allowWhenStopping = true)
+                    drainRealtimeFrames(
+                        allowWhenStopping = true,
+                        allowWhenPaused = wasPausedAtStop,
+                    )
                 }
 
                 if (sharedTimelineVideoEndReporter != null) {
                     if (sharedTimelineDrainAwaiter != null) {
-                        // The secondary camera remains live until the primary EIS+ lookahead
-                        // drain completes, so a shared logical Camera2 session cannot back up.
+                        // Keep the paired camera live until the primary EIS+ target is consumed.
                         sharedTimelineDrainAwaiter?.invoke()
                     } else {
                         delay(sharedTimelineDrainDurationMs.coerceAtLeast(1L))
@@ -652,8 +704,17 @@ class VideoRecorder(
                 }
 
                 acceptStopDrainFrames = false
+                acceptPauseDrainFrames = false
                 withContext(renderDispatcher) {
-                    drainRealtimeFrames(allowWhenStopping = true)
+                    drainRealtimeFrames(
+                        allowWhenStopping = true,
+                        allowWhenPaused = wasPausedAtStop,
+                    )
+                    frameDiagnostics?.recordStopDrain(
+                        targetSequence = lastStabilizationDrainTargetSequence,
+                        consumedSequence = lastStabilizationDrainConsumedSequence,
+                        stopTimeBoottimeUs = stopTimeForDiagnosticsUs,
+                    )
                     // Snapshot camera/EIS and renderer counters before pause tears down
                     // their live queues. Encoder and muxer counters are finalized only after EOS.
                     snapshotVideoDiagnostics()
@@ -708,6 +769,7 @@ class VideoRecorder(
                 sharedTimelineDrainCompleter?.invoke()
             } finally {
                 acceptStopDrainFrames = false
+                acceptPauseDrainFrames = false
                 cleanup()
                 completion?.invoke(publishedUri)
             }
@@ -734,13 +796,98 @@ class VideoRecorder(
         synchronized(timelineLock) {
             activePauseStartTimeUs = nowUs
         }
+
+        val needsEisDrain = needsStabilizationDrain()
+        if (!needsEisDrain) {
+            isPaused = true
+            renderer?.pauseStabilization()
+            PLog.d(TAG, "Video recording paused")
+            return
+        }
+
+        // Open the callback gate before pausing consumption. The sequence target is captured
+        // from the native coordinator and includes only the in-flight pre-pause lookahead.
+        acceptPauseDrainFrames = true
         isPaused = true
-        renderer?.pauseStabilization()
-        PLog.d(TAG, "Video recording paused")
+        val targetSequence = renderer?.beginStabilizationDrain()
+        if (targetSequence == null) {
+            acceptPauseDrainFrames = false
+            renderer?.pauseStabilization()
+            PLog.w(TAG, "EIS pause drain could not start; pausing the stabilization session")
+            return
+        }
+
+        lastStabilizationDrainTargetSequence = targetSequence
+        lastStabilizationDrainConsumedSequence = renderer?.stabilizationDrainConsumedSequence()
+        pauseDrainInProgress = true
+        resumeAfterPauseDrain = false
+        pauseDrainJob = scope.launch {
+            var drainCompleted = false
+            try {
+                drainCompleted = awaitStabilizationDrain(
+                    targetSequence = targetSequence,
+                    allowWhenPaused = true,
+                    reason = "pause",
+                )
+                withContext(renderDispatcher) {
+                    drainRealtimeFrames(
+                        allowWhenStopping = stopRequested,
+                        allowWhenPaused = true,
+                    )
+                    lastStabilizationDrainConsumedSequence =
+                        renderer?.stabilizationDrainConsumedSequence()
+                    renderer?.finishStabilizationDrain(targetSequence)
+                    if (!(resumeAfterPauseDrain && !stopRequested && isRecording)) {
+                        renderer?.pauseStabilization()
+                    }
+                }
+
+                acceptPauseDrainFrames = false
+                if (resumeAfterPauseDrain && !stopRequested && isRecording) {
+                    val resumedAtUs = SystemClock.elapsedRealtimeNanos() / 1_000L
+                    synchronized(timelineLock) {
+                        val pauseStartUs = activePauseStartTimeUs
+                        if (pauseStartUs != UNSET_TIMESTAMP && resumedAtUs > pauseStartUs) {
+                            pauseIntervals += PauseInterval(pauseStartUs, resumedAtUs)
+                        }
+                        activePauseStartTimeUs = UNSET_TIMESTAMP
+                    }
+                    isPaused = false
+                    withContext(renderDispatcher) {
+                        renderer?.resumeStabilization()
+                    }
+                    PLog.d(TAG, "Video recording resumed after the pause drain")
+                }
+            } catch (error: Exception) {
+                PLog.e(TAG, "EIS pause drain failed; pausing stabilization", error)
+                acceptPauseDrainFrames = false
+                runCatching {
+                    withContext(renderDispatcher) {
+                        renderer?.finishStabilizationDrain(targetSequence)
+                        renderer?.pauseStabilization()
+                    }
+                }
+            } finally {
+                acceptPauseDrainFrames = false
+                pauseDrainInProgress = false
+                pauseDrainJob = null
+                PLog.i(
+                    TAG,
+                    "EIS pause drain finished: target=$targetSequence, " +
+                        "consumed=${lastStabilizationDrainConsumedSequence}, completed=$drainCompleted",
+                )
+            }
+        }
+        PLog.d(TAG, "Video recording pause requested; draining EIS lookahead")
     }
 
     fun resumeRecording() {
         if (!isRecording || !isPaused || stopRequested) return
+        if (pauseDrainInProgress) {
+            resumeAfterPauseDrain = true
+            PLog.d(TAG, "Resume requested while EIS pause drain is active")
+            return
+        }
         val nowUs = SystemClock.elapsedRealtimeNanos() / 1_000L
         synchronized(timelineLock) {
             val pauseStartUs = activePauseStartTimeUs
@@ -947,7 +1094,9 @@ class VideoRecorder(
         // Special Video keeps consuming camera buffers briefly after Stop so EIS+ can
         // emit its delayed frames and the companion SurfaceTexture cannot stall a shared
         // logical Camera2 session. Samples beyond the shared stop cutoff are discarded.
-        if (!isRecording || (stopRequested && !acceptStopDrainFrames) || isPaused || !cameraInputStarted) return
+        if (!isRecording || (stopRequested && !acceptStopDrainFrames) ||
+            (isPaused && !acceptPauseDrainFrames) || !cameraInputStarted
+        ) return
         statsIncomingFrames += 1
         frameDiagnostics?.recordRenderWakeCallback(SystemClock.elapsedRealtimeNanos())
         synchronized(realtimeFrameLock) {
@@ -966,7 +1115,10 @@ class VideoRecorder(
             if (!renderLoopRunning) {
                 renderLoopRunning = true
                 scope.launch(renderDispatcher) {
-                    drainRealtimeFrames(allowWhenStopping = stopRequested)
+                    drainRealtimeFrames(
+                        allowWhenStopping = stopRequested,
+                        allowWhenPaused = acceptPauseDrainFrames,
+                    )
                 }
             }
         }
@@ -1693,7 +1845,10 @@ class VideoRecorder(
         return timelineOriginUs
     }
 
-    private fun drainRealtimeFrames(allowWhenStopping: Boolean) {
+    private fun drainRealtimeFrames(
+        allowWhenStopping: Boolean,
+        allowWhenPaused: Boolean = false,
+    ) {
         while (true) {
             val hasFrame = synchronized(realtimeFrameLock) {
                 if (pendingRealtimeFrameCount <= 0) {
@@ -1707,7 +1862,7 @@ class VideoRecorder(
             if (!hasFrame ||
                 !isRecording ||
                 (stopRequested && !allowWhenStopping) ||
-                isPaused
+                (isPaused && !allowWhenPaused)
             ) {
                 continue
             }
@@ -1748,6 +1903,73 @@ class VideoRecorder(
                 return
             }
         }
+    }
+
+    private fun needsStabilizationDrain(): Boolean =
+        (requestedEnhancedStabilization || requestedPositionLockStabilization) &&
+            renderer?.stabilizationSessionOperational() == true
+
+    /**
+     * Consume native EIS results only through the sequence captured at Stop/Pause. The
+     * ImageReader and repeating request remain live until this bounded target is consumed.
+     */
+    private suspend fun awaitStabilizationDrain(
+        targetSequence: Long,
+        allowWhenPaused: Boolean,
+        reason: String,
+    ): Boolean {
+        val startedAtMs = SystemClock.elapsedRealtime()
+        var completed = false
+        var sessionOperational = true
+        while (SystemClock.elapsedRealtime() - startedAtMs < EIS_STOP_DRAIN_TIMEOUT_MS) {
+            withContext(renderDispatcher) {
+                drainRealtimeFrames(
+                    allowWhenStopping = stopRequested,
+                    allowWhenPaused = allowWhenPaused,
+                )
+            }
+            val state = withContext(renderDispatcher) {
+                renderer?.stabilizationDrainConsumedSequence() ?: 0L to
+                    (renderer?.stabilizationSessionOperational() == true)
+            }
+            val consumedSequence = state.first
+            sessionOperational = state.second
+            lastStabilizationDrainConsumedSequence = consumedSequence
+            if (consumedSequence >= targetSequence) {
+                completed = true
+                break
+            }
+            if (!sessionOperational) break
+            delay(EIS_STOP_DRAIN_POLL_INTERVAL_MS)
+        }
+
+        if (!completed) {
+            withContext(renderDispatcher) {
+                drainRealtimeFrames(
+                    allowWhenStopping = stopRequested,
+                    allowWhenPaused = allowWhenPaused,
+                )
+            }
+            val tailState = withContext(renderDispatcher) {
+                renderer?.stabilizationDrainState(targetSequence) ?:
+                    "stabilization-session-unavailable"
+            }
+            PLog.w(
+                TAG,
+                "EIS $reason drain stopped at failsafe: target=$targetSequence, " +
+                    "consumed=$lastStabilizationDrainConsumedSequence, " +
+                    "operational=$sessionOperational, elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs}, " +
+                    "tailState=$tailState",
+            )
+        } else {
+            PLog.i(
+                TAG,
+                "EIS $reason drain complete: target=$targetSequence, " +
+                    "consumed=$lastStabilizationDrainConsumedSequence, " +
+                    "elapsedMs=${SystemClock.elapsedRealtime() - startedAtMs}",
+            )
+        }
+        return completed
     }
 
     private fun logRenderStatsIfNeeded() {
@@ -2526,7 +2748,11 @@ class VideoRecorder(
             pendingRealtimeFrameCount = 0
             renderLoopRunning = false
             acceptStopDrainFrames = false
+            acceptPauseDrainFrames = false
         }
+        pauseDrainInProgress = false
+        resumeAfterPauseDrain = false
+        pauseDrainJob = null
     }
 
     private fun cleanupPreparedStart() {
