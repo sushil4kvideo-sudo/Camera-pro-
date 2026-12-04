@@ -39,6 +39,12 @@ fun normalizeStabilizationStrength(strength: Float): Float =
 fun normalizeStabilizationLookahead(lookahead: Int): Int =
     lookahead.coerceIn(MIN_VIDEO_STABILIZATION_LOOKAHEAD, MAX_VIDEO_STABILIZATION_LOOKAHEAD)
 
+/** Last native output associated with the source frame at the stop boundary. */
+internal fun stabilizationDrainTargetSequence(
+    resultSequenceSnapshot: Long,
+    lookaheadFrames: Int,
+): Long = resultSequenceSnapshot + normalizeStabilizationLookahead(lookaheadFrames) + 1L
+
 /** Oldest result can be released only after every active session has consumed it. */
 internal fun minimumConsumedNativeResultSequence(sessionCursors: Collection<Long>): Long? =
     sessionCursors.minOrNull()
@@ -1418,6 +1424,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
 
     private fun currentResultSequence(): Long = synchronized(lock) { resultSequence }
 
+    internal fun resultSequenceSnapshot(): Long = currentResultSequence()
+
     private fun acquireImageForSession(
         sessionId: Long,
         timestampNs: Long,
@@ -1490,6 +1498,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
         @Volatile
         private var active = false
         private var lastConsumedSequence = 0L
+        private var drainTargetSequence: Long? = null
 
         val isPoseSourceReady: Boolean
             get() = active && coordinator.isPoseSourceReady
@@ -1502,6 +1511,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
             if (active && coordinator.isSessionActive(sessionId)) return true
             active = false
             lastConsumedSequence = 0L
+            drainTargetSequence = null
             val startSequence = coordinator.acquire(
                 sessionId = sessionId,
                 onFrameAvailable = onFrameAvailable,
@@ -1524,18 +1534,47 @@ class RealtimeStabilizationCoordinator(context: Context) {
             if (!active) return
             active = false
             lastConsumedSequence = 0L
+            drainTargetSequence = null
             coordinator.release(sessionId)
         }
 
+        /** Snapshot the native result sequence plus its lookahead tail for a bounded stop/pause. */
         @Synchronized
-        fun dequeueFrame(): StabilizationFrame? = dequeueFrameThrough(Long.MAX_VALUE)
+        fun beginDrain(): Long? {
+            if (!active || !isOperational) return null
+            val target = stabilizationDrainTargetSequence(
+                resultSequenceSnapshot = coordinator.resultSequenceSnapshot(),
+                lookaheadFrames = lookaheadFrames,
+            )
+            drainTargetSequence = target
+            return target
+        }
+
+        @Synchronized
+        fun endDrain(targetSequence: Long? = null) {
+            if (targetSequence == null || drainTargetSequence == targetSequence) {
+                drainTargetSequence = null
+            }
+        }
+
+        @Synchronized
+        fun consumedResultSequence(): Long = lastConsumedSequence
+
+        @Synchronized
+        fun drainState(targetSequence: Long): String =
+            "active=$active, operational=$isOperational, target=$targetSequence, " +
+                "consumed=$lastConsumedSequence, pending=${coordinator.pendingNativeResultCount(lastConsumedSequence)}"
+
+        @Synchronized
+        fun dequeueFrame(): StabilizationFrame? =
+            dequeueFrameThrough(drainTargetSequence ?: Long.MAX_VALUE)
 
         /** Photo preview presents the freshest pose; recording keeps the sequential API. */
         @Synchronized
         fun dequeueLatestFrame(): StabilizationFrame? {
             if (!active) return null
             // Bound the drain to a snapshot so a producing camera cannot keep this GL call busy.
-            val throughSequence = coordinator.currentResultSequence()
+            val throughSequence = drainTargetSequence ?: coordinator.currentResultSequence()
             var latest: StabilizationFrame? = null
             while (true) {
                 val next = dequeueFrameThrough(throughSequence) ?: return latest
