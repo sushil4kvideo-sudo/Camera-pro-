@@ -1929,7 +1929,7 @@ class VideoRecorder(
                 )
             }
             val state = withContext(renderDispatcher) {
-                renderer?.stabilizationDrainConsumedSequence() ?: 0L to
+                (renderer?.stabilizationDrainConsumedSequence() ?: 0L) to
                     (renderer?.stabilizationSessionOperational() == true)
             }
             val consumedSequence = state.first
