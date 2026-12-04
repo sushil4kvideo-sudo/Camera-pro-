@@ -977,6 +977,9 @@ class Camera2Controller(private val context: Context) {
     private var focusLockedReferenceDistance: Float = 0f
     private var focusLockSettleFrames = 0       // 对焦锁定后等待镜头稳定的帧数
     private var sceneChangeFrameCount = 0
+    // Timestamp of the most recent deliberate EV change. During AE convergence,
+    // don't interpret the resulting ISO/shutter shift as a changed scene.
+    private var lastUserExposureCompensationChangeElapsedMs = 0L
     private var eyeTargetLastSeenElapsedMs = 0L
     private var pendingPointExposureLock = false
     private var pendingPointExposureLockStartedElapsedMs = 0L
@@ -1764,8 +1767,18 @@ class Camera2Controller(private val context: Context) {
                     val currentFocusDistance = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f
                     var sceneChanged = false
 
-                    // 1. 曝光变化检测
-                    if (focusLockedReferenceIso > 0 && focusLockedReferenceExposureNs > 0 &&
+                    // 1. 曝光变化检测。用户主动拖动 EV 时，AE 会按补偿值改变 ISO/快门；
+                    // 这不是场景变化。调整及 AE 收敛期间只更新曝光参考值，不覆盖焦距参考值。
+                    val exposureCompensationAdjusting =
+                        lastUserExposureCompensationChangeElapsedMs > 0L &&
+                            SystemClock.elapsedRealtime() - lastUserExposureCompensationChangeElapsedMs < 1_500L
+                    if (exposureCompensationAdjusting) {
+                        if (currentIso > 0 && currentExposure > 0L) {
+                            focusLockedReferenceIso = currentIso
+                            focusLockedReferenceExposureNs = currentExposure
+                        }
+                        sceneChangeFrameCount = 0
+                    } else if (focusLockedReferenceIso > 0 && focusLockedReferenceExposureNs > 0 &&
                         currentIso > 0 && currentExposure > 0L
                     ) {
                         val refProduct = focusLockedReferenceIso.toDouble() * focusLockedReferenceExposureNs.toDouble()
@@ -8279,11 +8292,16 @@ class Camera2Controller(private val context: Context) {
      * 设置曝光补偿
      */
     fun setExposureCompensation(value: Int) {
-        val range = _state.value.getExposureCompensationRange()
-        val evStep = _state.value.getExposureCompensationStep()
+        val currentState = _state.value
+        val range = currentState.getExposureCompensationRange()
+        val evStep = currentState.getExposureCompensationStep()
         val clampedValue = value.coerceIn(range.lower, range.upper)
+        if (clampedValue != currentState.exposureCompensation) {
+            lastUserExposureCompensationChangeElapsedMs = SystemClock.elapsedRealtime()
+            sceneChangeFrameCount = 0
+        }
         val exposureBias = clampedValue * evStep
-        _state.value = _state.value.copy(exposureCompensation = clampedValue, exposureBias = exposureBias)
+        _state.value = currentState.copy(exposureCompensation = clampedValue, exposureBias = exposureBias)
 
         previewRequestBuilder?.apply {
             // 使用统一的曝光设置方法，确保与闪光灯模式正确配合
@@ -9740,6 +9758,7 @@ class Camera2Controller(private val context: Context) {
         pointMeteringViewAspectRatio = null
         isFocusLockedWaitingForSceneChange = false
         sceneChangeFrameCount = 0
+        lastUserExposureCompensationChangeElapsedMs = 0L
         focusLockedReferenceIso = 0
         focusLockedReferenceExposureNs = 0L
         focusLockedReferenceDistance = 0f
