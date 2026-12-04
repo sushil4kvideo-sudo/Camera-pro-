@@ -21,6 +21,7 @@ class StabilizationStopDrainTest {
         val feeder = FakeEisFeeder(lookahead)
         feeder.submitImages(240)
         val resultSequenceAtStop = feeder.resultSequence
+        feeder.drainThrough(resultSequenceAtStop)
         val target = stabilizationDrainTargetSequence(resultSequenceAtStop, lookahead)
 
         // These are lookahead source images arriving after Stop; each resolves one pre-stop result.
@@ -38,7 +39,9 @@ class StabilizationStopDrainTest {
         val lookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
         val feeder = FakeEisFeeder(lookahead)
         feeder.submitImages(240)
-        val target = stabilizationDrainTargetSequence(feeder.resultSequence, lookahead)
+        val resultSequenceAtStop = feeder.resultSequence
+        feeder.drainThrough(resultSequenceAtStop)
+        val target = stabilizationDrainTargetSequence(resultSequenceAtStop, lookahead)
 
         feeder.submitImages(lookahead + 8)
         val encoded = feeder.drainThrough(target)
@@ -54,7 +57,9 @@ class StabilizationStopDrainTest {
         val lookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
         val feeder = FakeEisFeeder(lookahead)
         feeder.submitImages(90)
-        val target = stabilizationDrainTargetSequence(feeder.resultSequence, lookahead)
+        val resultSequenceAtPause = feeder.resultSequence
+        feeder.drainThrough(resultSequenceAtPause)
+        val target = stabilizationDrainTargetSequence(resultSequenceAtPause, lookahead)
 
         feeder.submitImages(lookahead + 1)
         val emittedAtPause = feeder.drainThrough(target)
