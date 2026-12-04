@@ -862,16 +862,9 @@ class VideoRecorder(
                         lastStabilizationDrainConsumedSequence =
                             renderer?.stabilizationDrainConsumedSequence()
                         renderer?.finishStabilizationDrain(targetSequence)
-                        resumeApproved = synchronized(pauseDrainStateLock) {
-                            resumeAfterPauseDrain && !stopRequested && isRecording
-                        }
-                        if (!resumeApproved) renderer?.pauseStabilization()
-                    }
-
-                    acceptPauseDrainFrames = false
-                    if (resumeApproved) {
-                        val mayResume = synchronized(pauseDrainStateLock) {
-                            if (resumeAfterPauseDrain && !stopRequested && isRecording) {
+                        synchronized(pauseDrainStateLock) {
+                            resumeApproved = resumeAfterPauseDrain && !stopRequested && isRecording
+                            if (resumeApproved) {
                                 val resumedAtUs = SystemClock.elapsedRealtimeNanos() / 1_000L
                                 synchronized(timelineLock) {
                                     val pauseStartUs = activePauseStartTimeUs
@@ -882,21 +875,17 @@ class VideoRecorder(
                                 }
                                 isPaused = false
                                 resumeAfterPauseDrain = false
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        withContext(renderDispatcher) {
-                            if (mayResume && !stopRequested) {
                                 renderer?.resumeStabilization()
                             } else {
                                 renderer?.pauseStabilization()
                             }
+                            acceptPauseDrainFrames = false
+                            pauseDrainJob = null
+                            pauseDrainInProgress = false
                         }
-                        if (mayResume) {
-                            PLog.d(TAG, "Video recording resumed after the pause drain")
-                        }
+                    }
+                    if (resumeApproved) {
+                        PLog.d(TAG, "Video recording resumed after the pause drain")
                     }
                 } catch (error: Exception) {
                     PLog.e(TAG, "EIS pause drain failed; pausing stabilization", error)
