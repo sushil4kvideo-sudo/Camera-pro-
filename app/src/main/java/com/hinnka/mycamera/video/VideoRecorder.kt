@@ -705,6 +705,10 @@ class VideoRecorder(
                     )
                     lastStabilizationDrainConsumedSequence =
                         renderer?.stabilizationDrainConsumedSequence()
+                } else if (sharedTimelineVideoEndReporter == null) {
+                    // No operational EIS session means there is no safe bounded EIS tail to
+                    // accept; close the post-stop gate instead of falling back to OES frames.
+                    acceptStopDrainFrames = false
                 }
 
                 withContext(renderDispatcher) {
