@@ -8,22 +8,27 @@ class StabilizationStopDrainTest {
     @Test
     fun steadyStatePipelineRetainsExactlyLookaheadPlusOneImages() {
         val lookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
-        val submittedImages = 300
-        val emittedResults = (submittedImages - lookahead - 1).coerceAtLeast(0)
+        val feeder = FakeEisFeeder(lookahead)
 
-        assertEquals(lookahead + 1, submittedImages - emittedResults)
+        feeder.submitImages(300)
+
+        assertEquals(lookahead + 1, feeder.imageFrames - feeder.resultSequence.toInt())
     }
 
     @Test
     fun stopDrainEmitsEveryInFlightPreStopSequenceExactlyOnce() {
         val lookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
-        val resultSequenceAtStop = 240L
+        val feeder = FakeEisFeeder(lookahead)
+        feeder.submitImages(240)
+        val resultSequenceAtStop = feeder.resultSequence
         val target = stabilizationDrainTargetSequence(resultSequenceAtStop, lookahead)
-        val pendingSequences = (resultSequenceAtStop + 1L..target).toList()
-        val emitted = pendingSequences.filter { it <= target }
+
+        // These are lookahead source images arriving after Stop; each resolves one pre-stop result.
+        feeder.submitImages(lookahead + 1)
+        val emitted = feeder.drainThrough(target)
 
         assertEquals(lookahead + 1, emitted.size)
-        assertEquals(pendingSequences, emitted)
+        assertEquals((resultSequenceAtStop + 1L..target).toList(), emitted)
         assertEquals(emitted.size, emitted.distinct().size)
         assertEquals(target, emitted.last())
     }
@@ -31,25 +36,54 @@ class StabilizationStopDrainTest {
     @Test
     fun stopDrainDoesNotEncodeResultsBeyondCapturedTarget() {
         val lookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
-        val resultSequenceAtStop = 500L
-        val target = stabilizationDrainTargetSequence(resultSequenceAtStop, lookahead)
-        val availableResults = (resultSequenceAtStop + 1L..target + 6L).toList()
-        val encoded = availableResults.filter { it <= target }
+        val feeder = FakeEisFeeder(lookahead)
+        feeder.submitImages(240)
+        val target = stabilizationDrainTargetSequence(feeder.resultSequence, lookahead)
+
+        feeder.submitImages(lookahead + 8)
+        val encoded = feeder.drainThrough(target)
         val postStopEncoded = encoded.count { it > target }
 
         assertTrue(postStopEncoded <= 1)
         assertEquals(target, encoded.last())
+        assertEquals(0, feeder.drainThrough(target).size)
     }
 
     @Test
-    fun pauseDrainUsesTheSameBoundedPrePauseWindow() {
-        val lookahead = 7
-        val resultSequenceAtPause = 90L
-        val target = stabilizationDrainTargetSequence(resultSequenceAtPause, lookahead)
-        var consumed = resultSequenceAtPause
-        while (consumed < target) consumed += 1L
+    fun pauseDrainPreservesThePrePauseInFlightWindow() {
+        val lookahead = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
+        val feeder = FakeEisFeeder(lookahead)
+        feeder.submitImages(90)
+        val target = stabilizationDrainTargetSequence(feeder.resultSequence, lookahead)
 
-        assertEquals(lookahead + 1, (target - resultSequenceAtPause).toInt())
-        assertEquals(target, consumed)
+        feeder.submitImages(lookahead + 1)
+        val emittedAtPause = feeder.drainThrough(target)
+
+        assertEquals(lookahead + 1, emittedAtPause.size)
+        assertEquals(target, emittedAtPause.last())
+    }
+
+    private class FakeEisFeeder(private val lookaheadFrames: Int) {
+        var imageFrames: Int = 0
+            private set
+        var resultSequence: Long = 0L
+            private set
+        private val queuedResults = mutableListOf<Long>()
+
+        fun submitImages(count: Int) {
+            repeat(count) {
+                imageFrames += 1
+                if (imageFrames > lookaheadFrames + 1) {
+                    resultSequence += 1L
+                    queuedResults += resultSequence
+                }
+            }
+        }
+
+        fun drainThrough(targetSequence: Long): List<Long> {
+            val accepted = queuedResults.filter { it <= targetSequence }
+            queuedResults.removeAll(accepted.toSet())
+            return accepted
+        }
     }
 }
