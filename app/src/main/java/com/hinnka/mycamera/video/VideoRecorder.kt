@@ -673,14 +673,28 @@ class VideoRecorder(
                 audioRecordJob?.join()
                 pauseDrainToJoin?.join()
 
-                if (stopDrainTargetSequence != null) {
+                var effectiveStopDrainTargetSequence = stopDrainTargetSequence
+                if (effectiveStopDrainTargetSequence == null && needsStabilizationDrain()) {
+                    // A pause drain may have completed concurrently with Stop and resumed the
+                    // session. Capture a fresh bound after joining it rather than allowing an
+                    // unbounded resumed session to append frames past Stop.
+                    acceptStopDrainFrames = true
+                    effectiveStopDrainTargetSequence = withContext(renderDispatcher) {
+                        renderer?.beginStabilizationDrain()
+                    }
+                    if (effectiveStopDrainTargetSequence != null) {
+                        lastStabilizationDrainTargetSequence = effectiveStopDrainTargetSequence
+                    }
+                }
+                if (effectiveStopDrainTargetSequence != null) {
                     awaitStabilizationDrain(
-                        targetSequence = stopDrainTargetSequence,
-                        allowWhenPaused = false,
+                        targetSequence = effectiveStopDrainTargetSequence,
+                        allowWhenPaused = wasPausedAtStop,
                         reason = "stop",
                     )
+                    lastStabilizationDrainConsumedSequence =
+                        renderer?.stabilizationDrainConsumedSequence()
                 }
-                lastStabilizationDrainConsumedSequence = renderer?.stabilizationDrainConsumedSequence()
 
                 withContext(renderDispatcher) {
                     drainRealtimeFrames(
@@ -869,8 +883,8 @@ class VideoRecorder(
                 }
             } finally {
                 acceptPauseDrainFrames = false
-                pauseDrainInProgress = false
                 pauseDrainJob = null
+                pauseDrainInProgress = false
                 PLog.i(
                     TAG,
                     "EIS pause drain finished: target=$targetSequence, " +
