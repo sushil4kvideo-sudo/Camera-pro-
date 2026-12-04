@@ -92,6 +92,9 @@ internal class VideoFrameDiagnostics(
     private val encodedPtsEstimatedMissing = AtomicLong()
     private val encodedPtsMaxGapUs = AtomicLong()
     private val lastEncodedPtsUs = AtomicLong(Long.MIN_VALUE)
+    private val stopDrainTargetSequence = AtomicLong(Long.MIN_VALUE)
+    private val stopDrainConsumedSequence = AtomicLong(Long.MIN_VALUE)
+    private val stopTimeBoottimeUs = AtomicLong(Long.MIN_VALUE)
 
     private val muxerWrites = AtomicLong()
     private val muxerWriteFailures = AtomicLong()
@@ -178,6 +181,16 @@ internal class VideoFrameDiagnostics(
         }
     }
 
+    fun recordStopDrain(
+        targetSequence: Long?,
+        consumedSequence: Long?,
+        stopTimeBoottimeUs: Long,
+    ) {
+        stopDrainTargetSequence.set(targetSequence ?: Long.MIN_VALUE)
+        stopDrainConsumedSequence.set(consumedSequence ?: Long.MIN_VALUE)
+        this.stopTimeBoottimeUs.set(stopTimeBoottimeUs.takeIf { it > 0L } ?: Long.MIN_VALUE)
+    }
+
     fun recordMuxerWrite(durationNs: Long, succeeded: Boolean) {
         val safe = durationNs.coerceAtLeast(0L)
         muxerWrites.incrementAndGet()
@@ -205,6 +218,13 @@ internal class VideoFrameDiagnostics(
         val eisMissingMetadata = metric(eisSnapshot, "missingMetadata")
         val eisMissingImages = metric(eisSnapshot, "resultImageMissing")
         val eisDroppedResults = metric(eisSnapshot, "eisDroppedResults")
+        val eisImageFrames = metric(eisSnapshot, "imageFrames")
+        val eisNativeStabilized = metric(eisSnapshot, "nativeStabilized")
+        val tailFrames = eisImageFrames - (eisNativeStabilized + eisDroppedResults)
+        val drainTarget = stopDrainTargetSequence.get()
+        val drainConsumed = stopDrainConsumedSequence.get()
+        val stopTimeUs = stopTimeBoottimeUs.get()
+        val encodedPtsUs = lastEncodedPtsUs.get()
         val cameraSupported = metricBoolean(eisSnapshot, "cameraSupported")
         val halStabilizationConflict = metricBoolean(eisSnapshot, "halStabilizationConflict")
         val gyroReady = metricBoolean(eisSnapshot, "gyroReady")
@@ -243,6 +263,29 @@ internal class VideoFrameDiagnostics(
         }
         if (gyroReady == false) {
             diagnosis += "EIS gyro source was not ready at snapshot time. Check sensor availability, event delivery and timestamp alignment."
+        }
+        if (enhancedStabilizationEnabled && tailFrames > lookaheadFrames + 1L) {
+            diagnosis += "EIS tail backlog exceeds the configured in-flight window: tailFrames=$tailFrames, " +
+                "allowed=${lookaheadFrames + 1}, imageFrames=$eisImageFrames, " +
+                "nativeStabilized=$eisNativeStabilized, eisDroppedResults=$eisDroppedResults. " +
+                "Inspect stop/pause sequence consumption and ImageReader delivery."
+        }
+        if (drainTarget != Long.MIN_VALUE && drainConsumed != Long.MIN_VALUE && drainConsumed < drainTarget) {
+            diagnosis += "EIS stop/pause drain did not reach its bounded target: targetSequence=$drainTarget, " +
+                "consumedSequence=$drainConsumed. Check the logged drain timeout/session state."
+        }
+        if (stopTimeUs != Long.MIN_VALUE && encodedPtsUs != Long.MIN_VALUE) {
+            val encodedBeforeStopUs = stopTimeUs - encodedPtsUs
+            if (encodedBeforeStopUs > expectedIntervalUs) {
+                diagnosis += "Last encoded video PTS is more than one frame before the stop boundary: " +
+                    "lastEncodedPtsUs=$encodedPtsUs, stopTimeBoottimeUs=$stopTimeUs, " +
+                    "deltaMs=${String.format(Locale.US, "%.3f", encodedBeforeStopUs / 1000.0)}."
+            }
+            if (encodedPtsUs - stopTimeUs > expectedIntervalUs) {
+                diagnosis += "Last encoded video PTS is more than one frame after the stop boundary: " +
+                    "lastEncodedPtsUs=$encodedPtsUs, stopTimeBoottimeUs=$stopTimeUs. " +
+                    "Inspect the sequence cap and post-stop frame gate."
+            }
         }
         if (eisDroppedResults > 0L) {
             diagnosis += "The EIS pipeline marked " + eisDroppedResults +
@@ -371,6 +414,11 @@ internal class VideoFrameDiagnostics(
             appendLine("encodedPtsGapEvents=" + encodedPtsGapEvents.get())
             appendLine("encodedPtsEstimatedMissing=" + encodedMissing)
             appendLine("encodedPtsMaxGapMs=" + String.format(Locale.US, "%.3f", encodedPtsMaxGapUs.get() / 1000.0))
+            appendLine("lastEncodedPtsUs=" + encodedPtsUs.takeIf { it != Long.MIN_VALUE })
+            appendLine("stopTimeBoottimeUs=" + stopTimeUs.takeIf { it != Long.MIN_VALUE })
+            appendLine("stopDrainTargetSequence=" + drainTarget.takeIf { it != Long.MIN_VALUE })
+            appendLine("stopDrainConsumedSequence=" + drainConsumed.takeIf { it != Long.MIN_VALUE })
+            appendLine("tailFrames=" + tailFrames)
             appendLine()
             appendLine("[MUXER]")
             appendLine("writes=" + muxerWrites.get())
