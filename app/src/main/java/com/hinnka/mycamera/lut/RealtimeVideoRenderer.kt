@@ -1766,6 +1766,26 @@ class RealtimeVideoRenderer(
     }
 
     @Synchronized
+    fun beginStabilizationDrain(): Long? = stabilizationSession?.beginDrain()
+
+    @Synchronized
+    fun finishStabilizationDrain(targetSequence: Long? = null) {
+        stabilizationSession?.endDrain(targetSequence)
+    }
+
+    @Synchronized
+    fun stabilizationDrainConsumedSequence(): Long =
+        stabilizationSession?.consumedResultSequence() ?: 0L
+
+    @Synchronized
+    fun stabilizationSessionOperational(): Boolean =
+        stabilizationSessionStarted && stabilizationSession?.isOperational == true
+
+    @Synchronized
+    fun stabilizationDrainState(targetSequence: Long): String =
+        stabilizationSession?.drainState(targetSequence) ?: "stabilization-session-unavailable"
+
+    @Synchronized
     fun pauseStabilization() {
         stabilizationSession?.stop()
         stabilizationSessionStarted = false
