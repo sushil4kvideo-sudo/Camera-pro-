@@ -59,8 +59,10 @@ fun FocusIndicator(
     modifier: Modifier = Modifier
 ) {
     var visible by remember { mutableStateOf(position != null) }
+    var isExposureSliderDragging by remember { mutableStateOf(false) }
+    var lastKnownFocusPosition by remember { mutableStateOf(position) }
     val isSeparated = source == FocusPointSource.MANUAL && meteringPosition != null
-    val currentFocusPosition by rememberUpdatedState(position)
+    val currentFocusPosition by rememberUpdatedState(position ?: lastKnownFocusPosition)
     val currentIsSeparated by rememberUpdatedState(isSeparated)
     val currentMeteringPosition by rememberUpdatedState(meteringPosition ?: position)
     val currentOnMeteringPointMove by rememberUpdatedState(onMeteringPointMove)
@@ -114,16 +116,19 @@ fun FocusIndicator(
         }
     }
 
-    LaunchedEffect(position) {
+    LaunchedEffect(position, isExposureSliderDragging) {
         if (position != null) {
+            lastKnownFocusPosition = position
             visible = true
-        } else {
+        } else if (!isExposureSliderDragging) {
             delay(200)
-            visible = false
+            if (!isExposureSliderDragging) visible = false
         }
     }
 
-    val displayPosition = position ?: Pair(0f, 0f)
+    // Keep the last reticle anchor while a finger is adjusting EV. A transient AF
+    // state clear must not move the active slider to (0, 0) or cancel its gesture.
+    val displayPosition = position ?: lastKnownFocusPosition ?: Pair(0f, 0f)
     val density = LocalDensity.current
 
     AnimatedVisibility(visible = visible, modifier = modifier.fillMaxSize()) {
@@ -133,7 +138,6 @@ fun FocusIndicator(
                     .pointerInput(
                         canMoveMeteringPoint,
                         source,
-                        position != null,
                         isExposureAdjustmentEnabled,
                         exposureCompensationRange,
                     ) {
@@ -142,7 +146,6 @@ fun FocusIndicator(
                         val hasExposureSlider = currentIsExposureAdjustmentEnabled &&
                             exposureRange.first < exposureRange.last
                         if (
-                            position == null ||
                             source != FocusPointSource.MANUAL ||
                             (!canMoveMeteringPoint && !hasExposureSlider)
                         ) {
@@ -155,7 +158,7 @@ fun FocusIndicator(
                         val focusHitHalfSize = 38.dp.toPx()
                         val mergeRadius = 16.dp.toPx()
                         val sliderSideOffset = 50.dp.toPx()
-                        val sliderHalfTrack = 52.dp.toPx()
+                        val sliderHalfTrack = 47.dp.toPx()
                         val sliderHitRadius = 25.dp.toPx()
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -188,13 +191,18 @@ fun FocusIndicator(
                                     ).roundToInt().coerceIn(range.first, range.last)
                                     currentOnExposureCompensationChange(value)
                                 }
-                                down.consume()
-                                updateExposure(down.position.y)
-                                drag(down.id) { change ->
-                                    if (change.pressed) {
-                                        change.consume()
-                                        updateExposure(change.position.y)
+                                isExposureSliderDragging = true
+                                try {
+                                    down.consume()
+                                    updateExposure(down.position.y)
+                                    drag(down.id) { change ->
+                                        if (change.pressed) {
+                                            change.consume()
+                                            updateExposure(change.position.y)
+                                        }
                                     }
+                                } finally {
+                                    isExposureSliderDragging = false
                                 }
                                 return@awaitEachGesture
                             }
@@ -341,8 +349,8 @@ fun FocusIndicator(
                     val sliderSide = if (x + 50.dp.toPx() <= size.width - 18.dp.toPx()) 1f else -1f
                     val sliderX = (x + sliderSide * 50.dp.toPx())
                         .coerceIn(18.dp.toPx(), (size.width - 18.dp.toPx()).coerceAtLeast(18.dp.toPx()))
-                    val trackTop = (y - 52.dp.toPx()).coerceAtLeast(12.dp.toPx())
-                    val trackBottom = (y + 52.dp.toPx())
+                    val trackTop = (y - 47.dp.toPx()).coerceAtLeast(12.dp.toPx())
+                    val trackBottom = (y + 47.dp.toPx())
                         .coerceAtMost((size.height - 12.dp.toPx()).coerceAtLeast(12.dp.toPx()))
                     if (trackBottom > trackTop) {
                         val range = exposureCompensationRange
@@ -352,7 +360,7 @@ fun FocusIndicator(
                             ).coerceIn(0f, 1f)
                         val thumbY = trackBottom - progress * (trackBottom - trackTop)
                         val railColor = Color.White.copy(alpha = 0.72f * alpha)
-                        val thumbRadius = 14.dp.toPx()
+                        val thumbRadius = 9.dp.toPx()
                         val thumbGap = thumbRadius + 2.dp.toPx()
                         if (thumbY - thumbGap > trackTop) {
                             drawLine(
@@ -382,8 +390,8 @@ fun FocusIndicator(
                             style = Stroke(width = 1.5.dp.toPx()),
                         )
                         val sunCenter = Offset(sliderX, thumbY)
-                        val rayInner = 8.dp.toPx()
-                        val rayOuter = 11.dp.toPx()
+                        val rayInner = 5.5.dp.toPx()
+                        val rayOuter = 8.dp.toPx()
                         for (ray in 0 until 8) {
                             val angle = Math.PI * ray / 4.0
                             val directionX = kotlin.math.cos(angle).toFloat()
@@ -403,7 +411,7 @@ fun FocusIndicator(
                         }
                         drawCircle(
                             color = Color.White.copy(alpha = alpha),
-                            radius = 5.dp.toPx(),
+                            radius = 3.5.dp.toPx(),
                             center = sunCenter,
                         )
                     }
