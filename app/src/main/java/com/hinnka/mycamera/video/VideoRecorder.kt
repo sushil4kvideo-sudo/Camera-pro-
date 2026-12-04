@@ -202,6 +202,7 @@ class VideoRecorder(
     @Volatile private var resumeAfterPauseDrain = false
     @Volatile private var lastStabilizationDrainTargetSequence: Long? = null
     @Volatile private var lastStabilizationDrainConsumedSequence: Long? = null
+    @Volatile private var activeStabilizationDrainTargetSequence: Long? = null
     private var pauseDrainJob: Job? = null
     private var sharedVideoTailSamples = java.util.ArrayDeque<EncodedSample>()
     private var sharedAudioTailSamples = java.util.ArrayDeque<EncodedSample>()
@@ -420,6 +421,7 @@ class VideoRecorder(
         this.resumeAfterPauseDrain = false
         this.lastStabilizationDrainTargetSequence = null
         this.lastStabilizationDrainConsumedSequence = null
+        this.activeStabilizationDrainTargetSequence = null
         this.pauseDrainJob = null
         this.sharedTailByteLimit = (
             requestedBitrateMbps.toLong() * 1_000_000L / 8L * 3L
@@ -662,6 +664,7 @@ class VideoRecorder(
             null
         }
         if (stopDrainTargetSequence != null) {
+            activeStabilizationDrainTargetSequence = stopDrainTargetSequence
             lastStabilizationDrainTargetSequence = stopDrainTargetSequence
             lastStabilizationDrainConsumedSequence = renderer?.stabilizationDrainConsumedSequence()
         }
@@ -690,6 +693,7 @@ class VideoRecorder(
                         renderer?.beginStabilizationDrain()
                     }
                     if (effectiveStopDrainTargetSequence != null) {
+                        activeStabilizationDrainTargetSequence = effectiveStopDrainTargetSequence
                         lastStabilizationDrainTargetSequence = effectiveStopDrainTargetSequence
                     }
                 }
@@ -740,6 +744,7 @@ class VideoRecorder(
                     // their live queues. Encoder and muxer counters are finalized only after EOS.
                     snapshotVideoDiagnostics()
                     renderer?.pauseStabilization()
+                    activeStabilizationDrainTargetSequence = null
                     signalVideoEndOfInputStream()
                 }
                 queueAudioEndOfStream()
@@ -840,6 +845,7 @@ class VideoRecorder(
                 return@synchronized
             }
 
+            activeStabilizationDrainTargetSequence = targetSequence
             lastStabilizationDrainTargetSequence = targetSequence
             lastStabilizationDrainConsumedSequence = renderer?.stabilizationDrainConsumedSequence()
             pauseDrainInProgress = true
@@ -862,6 +868,7 @@ class VideoRecorder(
                         lastStabilizationDrainConsumedSequence =
                             renderer?.stabilizationDrainConsumedSequence()
                         renderer?.finishStabilizationDrain(targetSequence)
+                        activeStabilizationDrainTargetSequence = null
                         synchronized(pauseDrainStateLock) {
                             resumeApproved = resumeAfterPauseDrain && !stopRequested && isRecording
                             if (resumeApproved) {
@@ -894,6 +901,7 @@ class VideoRecorder(
                         withContext(renderDispatcher) {
                             renderer?.finishStabilizationDrain(targetSequence)
                             renderer?.pauseStabilization()
+                            activeStabilizationDrainTargetSequence = null
                         }
                     }
                 } finally {
@@ -1921,6 +1929,13 @@ class VideoRecorder(
 
             try {
                 val videoRenderer = renderer ?: continue
+                if (activeStabilizationDrainTargetSequence != null &&
+                    !videoRenderer.canDrainStabilizationSession()
+                ) {
+                    // Do not fall back to the ordinary OES stream if the bounded EIS drain
+                    // becomes non-operational; that could append unbounded post-stop frames.
+                    continue
+                }
                 val renderStartNs = SystemClock.elapsedRealtimeNanos()
                 val renderedPresentationTimeNs = videoRenderer.renderLatestFrame(
                     mapPresentationTimeNs = { timestampNs, switchableInput ->
@@ -1959,7 +1974,7 @@ class VideoRecorder(
 
     private fun needsStabilizationDrain(): Boolean =
         (requestedEnhancedStabilization || requestedPositionLockStabilization) &&
-            renderer?.stabilizationSessionOperational() == true
+            renderer?.canDrainStabilizationSession() == true
 
     /**
      * Consume native EIS results only through the sequence captured at Stop/Pause. The
@@ -2802,6 +2817,7 @@ class VideoRecorder(
             acceptStopDrainFrames = false
             acceptPauseDrainFrames = false
         }
+        activeStabilizationDrainTargetSequence = null
         pauseDrainInProgress = false
         resumeAfterPauseDrain = false
         pauseDrainJob = null
