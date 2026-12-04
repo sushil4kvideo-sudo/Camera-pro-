@@ -307,6 +307,10 @@ class Camera2Controller(private val context: Context) {
         java.util.IdentityHashMap<CameraDevice, Boolean>()
     )
     private var lifecycleClosingCameraDevice: CameraDevice? = null
+    // A superseded CameraManager.openCamera() request still owns the OPENING slot until
+    // its stale CameraDevice reports onClosed(). Remember that exact device so an unrelated
+    // late close from an already-retired device cannot release a newer opening request.
+    private var openingLifecycleCloseBarrierDevice: CameraDevice? = null
     private var pendingCameraOpenRequest: CameraOpenRequest? = null
     private val captureModeReconfigureGeneration = AtomicInteger()
     @Volatile
@@ -2902,6 +2906,17 @@ class Camera2Controller(private val context: Context) {
         if (blocksLifecycle) {
             lifecycleClosingCameraDevice = camera
             cameraDeviceLifecycle = CameraDeviceLifecycle.CLOSING
+        } else if (
+            cameraDeviceLifecycle == CameraDeviceLifecycle.OPENING &&
+            cameraDevice == null
+        ) {
+            // CameraManager cannot cancel an in-flight open. When a newer request supersedes
+            // it, the replacement must wait for this exact stale device to finish closing.
+            openingLifecycleCloseBarrierDevice = camera
+            PLog.d(
+                TAG,
+                "Stale opening camera ${camera.id} registered as replacement close barrier"
+            )
         }
         closeCameraDeviceSafely(camera, reason)
     }
@@ -2910,6 +2925,10 @@ class Camera2Controller(private val context: Context) {
         val wasActiveDevice = cameraDevice === camera
         val wasRequestedClose = closingCameraDevices.remove(camera)
         val blocksCurrentLifecycle = lifecycleClosingCameraDevice === camera
+        val releasesOpeningLifecycleBarrier = openingLifecycleCloseBarrierDevice === camera
+        if (releasesOpeningLifecycleBarrier) {
+            openingLifecycleCloseBarrierDevice = null
+        }
         if (!wasActiveDevice && !wasRequestedClose) {
             PLog.d(TAG, "Ignoring close callback from an unowned camera device: ${camera.id}")
             return
@@ -2919,13 +2938,30 @@ class Camera2Controller(private val context: Context) {
             cameraDevice = null
         }
 
-        // Retired devices closed after a warm handoff only release their own bookkeeping.
-        // They cannot mark the replacement camera CLOSED or trigger another open.
+        // A stale device from a superseded OPENING request is different from a device
+        // retired after a successful handoff: it is the barrier preventing the queued
+        // replacement from opening. Release the slot only when that exact device closes.
         if (!wasActiveDevice && !blocksCurrentLifecycle) {
-            PLog.d(
-                TAG,
-                "Retired camera ${camera.id} closed after handoff; active lifecycle remains $cameraDeviceLifecycle"
-            )
+            if (
+                releasesOpeningLifecycleBarrier &&
+                cameraDeviceLifecycle == CameraDeviceLifecycle.OPENING &&
+                cameraDevice == null
+            ) {
+                cameraDeviceLifecycle = CameraDeviceLifecycle.CLOSED
+                PLog.i(
+                    TAG,
+                    "Superseded opening camera ${camera.id} closed; continuing queued camera open"
+                )
+                openPendingCameraRequest()
+                if (cameraDeviceLifecycle == CameraDeviceLifecycle.CLOSED) {
+                    releaseCloseLatch?.countDown()
+                }
+            } else {
+                PLog.d(
+                    TAG,
+                    "Retired camera ${camera.id} closed after handoff; active lifecycle remains $cameraDeviceLifecycle"
+                )
+            }
             return
         }
         if (cameraDevice != null) {
