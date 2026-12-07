@@ -553,6 +553,10 @@ fun CameraScreen(
         }
     }
 
+    LaunchedEffect(state.captureMode) {
+        if (state.captureMode != CaptureMode.VIDEO) videoEffectsPickerOpen = false
+    }
+
     // Blur the visible menu area in the existing camera GL output. Coordinates from
     // Compose and the GLSurfaceView share the same root-pixel space.
     val glassDensity = LocalDensity.current
@@ -3340,7 +3344,7 @@ fun CameraScreen(
 
         if (videoEffectsPickerOpen && isVideoMode) {
             VideoArtEffectPicker(
-                selectedKey = effectiveRecipeParams.videoArtEffect,
+                selectedKey = effectiveRecipeParams.videoArtEffect ?: "off",
                 onSelect = { effect ->
                     val baseParams = previewRecipeParamsOverride ?: activeRecipeParams
                     previewRecipeParamsOverride = baseParams.copy(videoArtEffect = effect.key)
