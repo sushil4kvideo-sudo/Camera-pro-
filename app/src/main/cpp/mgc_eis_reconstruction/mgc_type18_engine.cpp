@@ -16,13 +16,8 @@ namespace {
 
 constexpr std::size_t kMaximumOutputCacheSize = 120;
 constexpr double kMaximumAllowedProtrusion = 0.0;
-// Default native EIS output uses a 1.30x crop. Express the crop as a symmetric
-// per-edge inset so the look-ahead feasibility checks and final projection share
-// exactly the same framing. Ultra-wide instant-switch frames bypass this native
-// EIS path in RealtimeVideoRenderer and retain their existing framing.
-constexpr double kDefaultVideoCropZoom = 1.30;
-constexpr double kLookaheadCropMargin =
-    0.5 * (1.0 - 1.0 / kDefaultVideoCropZoom);
+// Historical ordinary-EIS crop for non-main lenses (including direct ultra-wide).
+constexpr double kDefaultVideoCropZoom = 1.1111111111111112;
 constexpr double kAllowedInnerMargin = 0.025;
 constexpr double kProjectionDenominatorEpsilon = 0.000001;
 constexpr std::int64_t kMaximumLensSampleInterpolationGapNs = 50'000'000;
@@ -296,6 +291,9 @@ private:
            config_.lookahead_frames == parameters_.half_window_frames &&
            config_.stabilization_strength >= 0.0 &&
            config_.stabilization_strength <= 1.0 &&
+           std::isfinite(config_.default_video_crop_zoom) &&
+           config_.default_video_crop_zoom >= 1.0 &&
+           config_.default_video_crop_zoom <= 2.0 &&
            std::isfinite(config_.position_lock_crop_zoom) &&
            config_.position_lock_crop_zoom >= 1.0 &&
            config_.position_lock_crop_zoom <= 10.0;
@@ -419,7 +417,9 @@ private:
 
   double cropMargin() const {
     if (!config_.position_lock_enabled) {
-      return kLookaheadCropMargin;
+      const double safe_zoom =
+          std::clamp(config_.default_video_crop_zoom, 1.0, 2.0);
+      return 0.5 * (1.0 - 1.0 / safe_zoom);
     }
     // outputCropZoom() is exactly 1 / (1 - 2 * margin). Derive this margin
     // from the menu slider so native, preview and encoder framing are equal.
