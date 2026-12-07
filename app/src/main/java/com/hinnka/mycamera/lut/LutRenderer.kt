@@ -1035,6 +1035,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         GLES30.glUniform1i(locations.uVideoLogEnabledLocation, if (enableVideoLog && videoLogProfile.isEnabled) 1 else 0)
         GLES30.glUniform1i(locations.uVideoLogCurveLocation, LutShaderMappings.transferCurveId(videoLogProfile.logCurve))
         GLES30.glUniform1i(locations.uVideoColorSpaceLocation, LutShaderMappings.colorSpaceId(videoLogProfile.colorSpace))
+        GLES30.glUniform1i(locations.uVideoArtEffectLocation, VideoArtEffect.fromKey(params.videoArtEffect).shaderValue)
+        GLES30.glUniform1f(locations.uArtTimeLocation, (currentFrameTimestampNs % 60_000_000_000L) / 1_000_000_000f)
 
         // Washed-out recovery is a standalone chroma pass; it must not depend on
         // enabling the other recipe controls (especially contrast/exposure).
