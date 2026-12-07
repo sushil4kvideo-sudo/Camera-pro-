@@ -1604,8 +1604,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             return
         }
 
-        val stabilizedOutputExpected = previewStabilizationUseCase != null &&
-            stabilizationCoordinator?.isCurrentCameraSupported == true
+        val stabilizedOutputExpected =
+            previewStabilizationUseCase != null && stabilizationSessionStarted
         if (stabilizedOutputExpected && !stabilized) {
             // Camera2 has restored its hardware zoom, but the delayed EIS stream has not
             // presented the matching frame yet. Keep the crop compensation for older EIS
