@@ -8,52 +8,21 @@ class PositionLockRecordingPolicyTest {
 
     @Test
     fun canEnablePositionLockWhileRecording() {
-        assertTrue(
-            canTogglePositionLockDuringRecording(
-                isRecording = true,
-                isProcessing = false,
-                positionLockActive = false,
-            )
-        )
+        assertTrue(canTogglePositionLockDuringRecording(isProcessing = false))
     }
 
     @Test
-    fun cannotDisablePositionLockUntilRecordingEnds() {
-        assertFalse(
-            canTogglePositionLockDuringRecording(
-                isRecording = true,
-                isProcessing = false,
-                positionLockActive = true,
-            )
-        )
+    fun canDisablePositionLockWhileRecording() {
+        assertTrue(canTogglePositionLockDuringRecording(isProcessing = false))
     }
 
     @Test
     fun cannotToggleWhileRecordingIsFinalizing() {
-        assertFalse(
-            canTogglePositionLockDuringRecording(
-                isRecording = false,
-                isProcessing = true,
-                positionLockActive = false,
-            )
-        )
+        assertFalse(canTogglePositionLockDuringRecording(isProcessing = true))
     }
 
     @Test
-    fun normalIdleToggleRemainsAvailable() {
-        assertTrue(
-            canTogglePositionLockDuringRecording(
-                isRecording = false,
-                isProcessing = false,
-                positionLockActive = false,
-            )
-        )
-        assertTrue(
-            canTogglePositionLockDuringRecording(
-                isRecording = false,
-                isProcessing = false,
-                positionLockActive = true,
-            )
-        )
+    fun idleToggleRemainsAvailable() {
+        assertTrue(canTogglePositionLockDuringRecording(isProcessing = false))
     }
 }
