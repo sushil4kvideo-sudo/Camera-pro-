@@ -126,6 +126,7 @@ class RealtimeVideoRenderer(
     private val colorProgramCache = PreviewColorProgramCache()
     private val basicToneTextures = BasicToneGlTextures()
     private val filmGrainGl = FilmGrainGl(TAG)
+    private val clarityGlPass = ClarityGlPass(TAG)
     private val mgcEisHardwareBufferRenderer = MgcEisHardwareBufferRenderer(TAG)
     private val mgcEisYuvRenderer = MgcEisYuvRenderer(TAG)
     private val filmGrainAmount: Float
@@ -452,13 +453,17 @@ class RealtimeVideoRenderer(
         initializeGeometry()
         initializeLayerTextures()
         initializeWatermarkOverlay()
-        if (layers.size > 1 || finalFilmGrainEnabled) {
-            initializeIntermediateFramebuffer()
+        val initialClarityRequested = kotlin.math.abs(currentClarityStrength()) > 0.001f
+        val initialClarityReady = initialClarityRequested &&
+            clarityGlPass.prepare(encoderOutputSize.width, encoderOutputSize.height)
+        if (initialClarityRequested && !initialClarityReady) {
+            PLog.w(TAG, "Realtime Clarity could not be prepared at recording start")
         }
-        if (layers.size > 1 && finalFilmGrainEnabled) {
-            val finalTarget = createColorFramebuffer("final color")
-            finalColorTextureId = finalTarget.first
-            finalColorFboId = finalTarget.second
+        if (layers.size > 1 || finalFilmGrainEnabled || initialClarityReady) {
+            ensureIntermediateFramebuffer()
+        }
+        if (needsFinalColorFramebuffer(finalFilmGrainEnabled, initialClarityReady)) {
+            ensureFinalColorFramebuffer()
         }
         if (finalFilmGrainEnabled) {
             check(filmGrainGl.prepare()) { "Cannot create realtime video film grain program" }
@@ -664,7 +669,20 @@ class RealtimeVideoRenderer(
 
         val firstLayer = layers.first()
         val grainEnabled = finalFilmGrainEnabled
-        val firstTargetFbo = if (layers.size > 1 || grainEnabled) intermediateFboId else 0
+        val clarityStrength = currentClarityStrength()
+        val clarityRequested = kotlin.math.abs(clarityStrength) > 0.001f
+        val clarityEnabled = clarityRequested &&
+            clarityGlPass.prepare(encoderOutputSize.width, encoderOutputSize.height)
+        if (clarityRequested && !clarityEnabled) {
+            PLog.w(TAG, "Skipping realtime Clarity because its GL pass is unavailable")
+        }
+        if (layers.size > 1 || grainEnabled || clarityEnabled) {
+            ensureIntermediateFramebuffer()
+        }
+        if (needsFinalColorFramebuffer(grainEnabled, clarityEnabled)) {
+            ensureFinalColorFramebuffer()
+        }
+        val firstTargetFbo = if (layers.size > 1 || grainEnabled || clarityEnabled) intermediateFboId else 0
         drawLayer(
             layer = firstLayer,
             targetFboId = firstTargetFbo,
@@ -688,7 +706,7 @@ class RealtimeVideoRenderer(
                 val isLast = index == layers.lastIndex - 1
                 drawLayer(
                     layer = layer,
-                    targetFboId = if (isLast && grainEnabled) {
+                    targetFboId = if (isLast && (grainEnabled || clarityEnabled)) {
                         finalColorFboId
                     } else if (isLast) {
                         0
@@ -707,12 +725,46 @@ class RealtimeVideoRenderer(
             }
         }
 
+        var postProcessingTextureId = when {
+            layers.size > 1 -> finalColorTextureId
+            grainEnabled || clarityEnabled -> intermediateTextureId
+            else -> 0
+        }
+        if (clarityEnabled) {
+            // Keep clarity before film grain. Use a spare FBO when another pass still needs
+            // a sampleable texture; otherwise write straight to the encoder surface.
+            val clarityTargetFbo = if (grainEnabled) {
+                if (layers.size > 1) intermediateFboId else finalColorFboId
+            } else {
+                0
+            }
+            val clarityWritten = clarityGlPass.renderToFramebuffer(
+                sourceTextureId = postProcessingTextureId,
+                targetFramebufferId = clarityTargetFbo,
+                width = encoderOutputSize.width,
+                height = encoderOutputSize.height,
+                strength = clarityStrength,
+                drawQuad = ::drawSimpleQuad,
+            )
+            check(clarityWritten) {
+                "Realtime video Clarity pass and fallback copy both failed"
+            }
+            if (grainEnabled) {
+                postProcessingTextureId = if (layers.size > 1) {
+                    intermediateTextureId
+                } else {
+                    finalColorTextureId
+                }
+            }
+        }
         if (grainEnabled) {
-            val grainSourceTextureId = if (layers.size > 1) finalColorTextureId else intermediateTextureId
+            check(postProcessingTextureId != 0) {
+                "Realtime video film grain source framebuffer is unavailable"
+            }
             check(
                 filmGrainGl.drawToFramebuffer(
                     targetFramebufferId = 0,
-                    sourceTextureId = grainSourceTextureId,
+                    sourceTextureId = postProcessingTextureId,
                     width = encoderOutputSize.width,
                     height = encoderOutputSize.height,
                     amount = filmGrainAmount,
@@ -1634,6 +1686,32 @@ class RealtimeVideoRenderer(
         intermediateTextureId = target.first
         intermediateFboId = target.second
     }
+
+    private fun ensureIntermediateFramebuffer() {
+        if (intermediateTextureId != 0 && intermediateFboId != 0) return
+        initializeIntermediateFramebuffer()
+    }
+
+    private fun needsFinalColorFramebuffer(
+        grainEnabled: Boolean,
+        clarityEnabled: Boolean,
+    ): Boolean = (layers.size > 1 && (grainEnabled || clarityEnabled)) ||
+        (layers.size == 1 && grainEnabled && clarityEnabled)
+
+    private fun ensureFinalColorFramebuffer() {
+        if (finalColorTextureId != 0 && finalColorFboId != 0) return
+        val target = createColorFramebuffer("final color")
+        finalColorTextureId = target.first
+        finalColorFboId = target.second
+    }
+
+    private fun currentClarityStrength(): Float =
+        layers.lastOrNull { kotlin.math.abs(it.params.clarity) > 0.001f }
+            ?.params
+            ?.clarity
+            ?.coerceIn(-1f, 1f)
+            ?: 0f
+
     private fun createColorFramebuffer(label: String): Pair<Int, Int> {
         val maxTextureSize = IntArray(1)
         GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, maxTextureSize, 0)
@@ -1913,6 +1991,7 @@ class RealtimeVideoRenderer(
             GLES30.glDeleteFramebuffers(1, intArrayOf(finalColorFboId), 0)
             finalColorFboId = 0
         }
+        clarityGlPass.release()
         filmGrainGl.release()
         mgcEisHardwareBufferRenderer.release()
         mgcEisYuvRenderer.release()
