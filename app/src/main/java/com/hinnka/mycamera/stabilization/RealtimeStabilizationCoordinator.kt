@@ -971,6 +971,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
                 nativeLookaheadFrames = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
                 nativePositionLockEnabled = false
                 nativePositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
+                nativeDefaultVideoCropZoom = DEFAULT_VIDEO_EIS_CROP_ZOOM
                 PLog.e(TAG, "Unable to register MGC calibrated gyroscope stream")
                 return null
             }
@@ -1003,6 +1004,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
             nativeLookaheadFrames = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
             nativePositionLockEnabled = false
             nativePositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
+            nativeDefaultVideoCropZoom = DEFAULT_VIDEO_EIS_CROP_ZOOM
             resetFeederLocked()
             PLog.i(TAG, "MGC htd feeder stopped")
         }
