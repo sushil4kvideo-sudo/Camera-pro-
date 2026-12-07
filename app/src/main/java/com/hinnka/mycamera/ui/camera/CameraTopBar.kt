@@ -63,6 +63,7 @@ fun CameraTopBar(
     videoHdrEnabled: Boolean,
     videoHdrAutoEnabled: Boolean = false,
     onVideoHdrToggle: () -> Unit,
+    onVideoEffectsClick: () -> Unit = {},
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -78,6 +79,7 @@ fun CameraTopBar(
             videoHdrEnabled = videoHdrEnabled,
             videoHdrAutoEnabled = videoHdrAutoEnabled,
             onVideoHdrToggle = onVideoHdrToggle,
+            onVideoEffectsClick = onVideoEffectsClick,
             onSettingsClick = onSettingsClick,
             modifier = modifier
         )
@@ -265,6 +267,7 @@ private fun VideoTopBar(
     videoHdrEnabled: Boolean,
     videoHdrAutoEnabled: Boolean = false,
     onVideoHdrToggle: () -> Unit,
+    onVideoEffectsClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -335,6 +338,18 @@ private fun VideoTopBar(
                                 videoHdrEnabled -> AccentColor
                                 else -> Color.White
                             }
+                        )
+                    }
+
+                    TopBarActionButton(
+                        onClick = onVideoEffectsClick,
+                        contentDescription = "Video effects"
+                    ) {
+                        Text(
+                            text = "FX",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
 
