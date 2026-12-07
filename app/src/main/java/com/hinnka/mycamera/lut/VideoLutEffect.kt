@@ -52,7 +52,11 @@ class VideoLutEffect(
      * 动态更新 LUT 及其配方参数
      */
     fun update(lutConfig: LutConfig?, recipeParams: ColorRecipeParams?) {
-        PLog.d("VideoLutEffect", "update called, lutConfig: ${lutConfig?.title}, recipeParams: ${recipeParams != null}")
+        PLog.d(
+            "VideoLutEffect",
+            "update called, lutConfig: ${lutConfig?.title}, recipeParams: ${recipeParams != null}, " +
+                "clarity: ${recipeParams?.clarity ?: 0f}",
+        )
         this.lutConfig = lutConfig
         this.recipeParams = recipeParams
         shaderProgram?.triggerUpdate()
@@ -156,6 +160,17 @@ private class VideoLutShaderProgram(
             float getLuma(vec3 color) {
                 vec3 weights = (uInputColorSpace == 1) ? vec3(0.2290, 0.6917, 0.0793) : vec3(0.2126, 0.7152, 0.0722);
                 return dot(color, weights);
+            }
+
+            // Approximate the preview's three Gaussian luminance scales in one export pass.
+            float clarityGaussianLuma(vec2 sampleUv, float radiusPixels) {
+                vec2 offset = uTexelSize * radiusPixels;
+                float center = getLuma(max(texture(uImageTexture, sampleUv).rgb, vec3(0.0)));
+                float left = getLuma(max(texture(uImageTexture, sampleUv - vec2(offset.x, 0.0)).rgb, vec3(0.0)));
+                float right = getLuma(max(texture(uImageTexture, sampleUv + vec2(offset.x, 0.0)).rgb, vec3(0.0)));
+                float up = getLuma(max(texture(uImageTexture, sampleUv + vec2(0.0, offset.y)).rgb, vec3(0.0)));
+                float down = getLuma(max(texture(uImageTexture, sampleUv - vec2(0.0, offset.y)).rgb, vec3(0.0)));
+                return center * 0.5 + (left + right + up + down) * 0.125;
             }
 
             float log10(float x) { return log(x) * 0.4342944819; }
@@ -653,23 +668,29 @@ private class VideoLutShaderProgram(
                     }
                 }
 
-                // Clarity is a luminance-detail adjustment. Apply the local detail signal to
-                // the already colour-corrected frame, preserving the selected look's hue.
+                // Use the same multi-scale band weighting and tonal protection as the
+                // camera/still-image Clarity pass rather than the old weak four-neighbour filter.
                 if (abs(uClarity) > 0.001) {
-                    vec3 detailSource = texture(uImageTexture, uvCoord).rgb;
-                    vec2 clarityOffset = uTexelSize * 2.0;
-                    float sourceLuma = getLuma(max(detailSource, vec3(0.0)));
-                    float neighborLuma = (
-                        getLuma(max(texture(uImageTexture, uvCoord + vec2(-clarityOffset.x, 0.0)).rgb, vec3(0.0))) +
-                        getLuma(max(texture(uImageTexture, uvCoord + vec2( clarityOffset.x, 0.0)).rgb, vec3(0.0))) +
-                        getLuma(max(texture(uImageTexture, uvCoord + vec2(0.0, -clarityOffset.y)).rgb, vec3(0.0))) +
-                        getLuma(max(texture(uImageTexture, uvCoord + vec2(0.0,  clarityOffset.y)).rgb, vec3(0.0)))
-                    ) * 0.25;
-                    float detail = sourceLuma - neighborLuma;
-                    float gain = uClarity * (uClarity > 0.0 ? 1.8 : 1.1);
-                    float adjustedLuma = max(sourceLuma + detail * gain, 0.0);
-                    float factor = sourceLuma > 0.00002
-                        ? clamp(adjustedLuma / sourceLuma, 0.25, 4.0)
+                    vec3 claritySource = texture(uImageTexture, uvCoord).rgb;
+                    float referenceLuma = getLuma(max(claritySource, vec3(0.0)));
+                    float fineLuma = clarityGaussianLuma(uvCoord, 1.0);
+                    float mediumLuma = clarityGaussianLuma(uvCoord, 2.0);
+                    float coarseLuma = clarityGaussianLuma(uvCoord, 4.0);
+
+                    float detail = (referenceLuma - fineLuma) * 0.12;
+                    detail += (fineLuma - mediumLuma) * 0.56;
+                    detail += (mediumLuma - coarseLuma) * 0.32;
+                    float shadowProtection = smoothstep(0.02, 0.18, coarseLuma);
+                    float highlightProtection = 1.0 - smoothstep(0.72, 0.98, coarseLuma);
+                    float tonalWeight = shadowProtection * highlightProtection;
+                    float signedGain = uClarity * (uClarity >= 0.0 ? 1.8 : 1.1);
+                    float processedLuma = max(
+                        referenceLuma + detail * signedGain * tonalWeight,
+                        0.0
+                    );
+                    const float epsilon = 1.0 / 65535.0;
+                    float factor = referenceLuma > 0.00002
+                        ? clamp((processedLuma + epsilon) / (referenceLuma + epsilon), 0.25, 4.0)
                         : 1.0;
                     color.rgb = sanitizeColor(color.rgb * factor);
                 }
