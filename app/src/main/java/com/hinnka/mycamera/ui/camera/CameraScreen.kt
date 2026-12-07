@@ -535,6 +535,7 @@ fun CameraScreen(
     // UI State
     var activePanel by remember { mutableStateOf(ActivePanel.NONE) }
     var videoSettingsPanelOpen by remember { mutableStateOf(false) }
+    var videoEffectsPickerOpen by remember { mutableStateOf(false) }
     var videoEditOpenedFromModePill by remember { mutableStateOf(false) }
 
     LaunchedEffect(
@@ -1631,6 +1632,7 @@ fun CameraScreen(
                 onVideoHdrToggle = {
                     viewModel.setVideoHdrEnabled(!videoHdrEnabled)
                 },
+                onVideoEffectsClick = { videoEffectsPickerOpen = true },
                 onSettingsClick = {
                     activePanel = if (activePanel == ActivePanel.SETTINGS) ActivePanel.NONE else ActivePanel.SETTINGS
                 },
@@ -3334,6 +3336,19 @@ fun CameraScreen(
             )
         } else {
             SideEffect { videoSettingsGlassBounds = null }
+        }
+
+        if (videoEffectsPickerOpen && isVideoMode) {
+            VideoArtEffectPicker(
+                selectedKey = effectiveRecipeParams.videoArtEffect,
+                onSelect = { effect ->
+                    val baseParams = previewRecipeParamsOverride ?: activeRecipeParams
+                    previewRecipeParamsOverride = baseParams.copy(videoArtEffect = effect.key)
+                    viewModel.setVideoArtEffect(effect.key)
+                    videoEffectsPickerOpen = false
+                },
+                onDismiss = { videoEffectsPickerOpen = false },
+            )
         }
 
         val panelDismissBounds = if (isXpan) {
