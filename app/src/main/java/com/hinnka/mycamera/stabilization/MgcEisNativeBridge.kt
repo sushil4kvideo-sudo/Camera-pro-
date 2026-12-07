@@ -14,6 +14,7 @@ internal object MgcEisNativeBridge {
         lookaheadFrames: Int,
         positionLockEnabled: Boolean,
         positionLockCropZoom: Float,
+        defaultVideoCropZoom: Float,
     ): Long
 
     external fun updatePositionLockCropZoom(handle: Long, cropZoom: Float): Boolean
