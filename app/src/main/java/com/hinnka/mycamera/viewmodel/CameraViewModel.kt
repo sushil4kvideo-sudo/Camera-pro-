@@ -5046,6 +5046,27 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setVideoArtEffect(effectKey: String) {
+        if (state.value.captureMode != CaptureMode.VIDEO) return
+        val selectedEffect = com.hinnka.mycamera.lut.VideoArtEffect.fromKey(effectKey)
+        val lutId = currentLutId.value
+        viewModelScope.launch {
+            val baseParams = contentRepository.lutManager.loadVideoColorRecipeParams(lutId)
+                ?: currentVideoRecipeParams.value
+                ?: currentRecipeParams.value
+            val updatedParams = baseParams.copy(videoArtEffect = selectedEffect.key)
+            contentRepository.lutManager.saveVideoColorRecipeParams(lutId, updatedParams)
+
+            // Update only the creative color layer: encoder, EGL session, camera surfaces,
+            // audio timeline and muxer stay alive while an effect is changed.
+            if (state.value.videoRecordingState.isRecording) {
+                cameraController.updateVideoRecordingColorRecipeParams(
+                    getMergedRecipeParams(updatedParams, forVideo = true)
+                )
+            }
+        }
+    }
+
     fun setSeparateVideoLutEnabled(enabled: Boolean) {
         if (userPreferences.value.separateVideoLutEnabled == enabled) return
         viewModelScope.launch {
