@@ -187,6 +187,11 @@ suspend fun exportVideoWithEffects(
         val sourceLogProfile = withContext(Dispatchers.IO) {
             VideoColorMetadata.resolveProfile(context, inputUri, sourceLogProfileOverride)
         }
+        PLog.i(
+            TAG,
+            "Video export recipe: lut=${lutConfig?.title}, clarity=${recipeParams?.clarity ?: 0f}, " +
+                "sourceLog=${sourceLogProfile.name}, output=${exportOption.resolution}",
+        )
         val effect = VideoLutEffect(lutConfig, recipeParams, sourceLogProfile)
         val convertsLogToDisplay = sourceLogProfile.isEnabled && lutConfig != null &&
             (recipeParams?.lutIntensity ?: 1f) > 0f
