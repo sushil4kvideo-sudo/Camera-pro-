@@ -16,11 +16,13 @@ namespace {
 
 constexpr std::size_t kMaximumOutputCacheSize = 120;
 constexpr double kMaximumAllowedProtrusion = 0.0;
-// createHandle(..., cropFactor=0.5) scales the fallback parameter source to
-// 0.05 for the look-ahead input/output crop and 0.025 for its inner allowed
-// rectangle. The full native output configuration applies the corresponding
-// projection crop scale after construction.
-constexpr double kLookaheadCropMargin = 0.05;
+// Default native EIS output uses a 1.30x crop. Express the crop as a symmetric
+// per-edge inset so the look-ahead feasibility checks and final projection share
+// exactly the same framing. Ultra-wide instant-switch frames bypass this native
+// EIS path in RealtimeVideoRenderer and retain their existing framing.
+constexpr double kDefaultVideoCropZoom = 1.30;
+constexpr double kLookaheadCropMargin =
+    0.5 * (1.0 - 1.0 / kDefaultVideoCropZoom);
 constexpr double kAllowedInnerMargin = 0.025;
 constexpr double kProjectionDenominatorEpsilon = 0.000001;
 constexpr std::int64_t kMaximumLensSampleInterpolationGapNs = 50'000'000;
