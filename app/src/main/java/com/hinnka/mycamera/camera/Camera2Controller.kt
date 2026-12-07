@@ -11497,6 +11497,74 @@ class Camera2Controller(private val context: Context) {
             }
         }
 
+        if (recordingActive) {
+            val enablingPositionLock = _topOffPositionLockActive.value
+            // Stop the old repeating request before changing the renderer/input topology.
+            // The renderer, encoder, muxer and audio recorder remain alive for this take.
+            captureSession?.let { session ->
+                runCatching { session.stopRepeating() }
+                    .onFailure {
+                        PLog.w(
+                            TAG,
+                            "Position Lock recording transition could not stop old repeating request",
+                            it,
+                        )
+                    }
+                safeCloseCaptureSession(
+                    session,
+                    if (enablingPositionLock) {
+                        "Position Lock enabled during active recording"
+                    } else {
+                        "Position Lock disabled during active recording"
+                    },
+                )
+            }
+
+            val rendererReady = if (enablingPositionLock) {
+                videoRecorder.enablePositionLockDuringRecording(_positionLockCropZoom.value)
+            } else {
+                videoRecorder.disablePositionLockDuringRecording()
+            }
+            if (!rendererReady) {
+                if (enablingPositionLock) {
+                    PLog.e(
+                        TAG,
+                        "Position Lock activation failed; restoring the previous recording input path",
+                    )
+                    _topOffPositionLockActive.value = false
+                    _positionLockCropZoom.value = 1f
+                    positionLockAnchorCropZoom = 1f
+                    positionLockMinimumDisplayZoomRatio = 1f
+                    positionLockMaximumDisplayZoomRatio = 20f
+                    _positionLockMinimumDisplayZoomRatio.value = 1f
+                    _positionLockMaximumDisplayZoomRatio.value = 20f
+                } else {
+                    // If the renderer rejects the OFF switch, keep the take on its working
+                    // Position Lock path instead of attaching a normal Surface to a locked renderer.
+                    PLog.e(
+                        TAG,
+                        "Position Lock deactivation failed; retaining Position Lock for this take",
+                    )
+                    _topOffPositionLockActive.value = true
+                    positionLockMinimumDisplayZoomRatio =
+                        (positionLockAnchorDisplayZoomRatio / positionLockAnchorCropZoom)
+                            .coerceAtLeast(0.01f)
+                    positionLockMaximumDisplayZoomRatio =
+                        (positionLockAnchorDisplayZoomRatio * (10f / positionLockAnchorCropZoom))
+                            .coerceAtLeast(positionLockMinimumDisplayZoomRatio)
+                    _positionLockMinimumDisplayZoomRatio.value = positionLockMinimumDisplayZoomRatio
+                    _positionLockMaximumDisplayZoomRatio.value = positionLockMaximumDisplayZoomRatio
+                }
+
+                _positionLockPreviewTransitionCropZoom.value = null
+                _positionLockPreviewTransitionReleaseAfterTimestampNs.value = null
+                _positionLockPreviewTransitionApplyAfterTimestampNs.value = null
+                pendingPositionLockPreviewTransitionCropZoom = null
+                positionLockPreviewTransitionEnabling = false
+                positionLockPreviewTransitionAwaitingCameraFrame = false
+            }
+        }
+
         // A lock toggle changes physical output routing, not the CameraDevice.
         // Keep the open device alive and replace only its capture session so the
         // preview does not perform a full close/open cycle or reset the visible zoom.
@@ -11590,10 +11658,6 @@ class Camera2Controller(private val context: Context) {
             } else {
                 PLog.w(TAG, "Position Lock rejected: selected physical sensor or input stream is unsupported")
             }
-            return false
-        }
-        if (!enabled && (_state.value.videoRecordingState.isRecording || videoRecorder.isRecording())) {
-            PLog.w(TAG, "Position Lock remains active until the current recording stops")
             return false
         }
         if (_topOffPositionLockActive.value == enabled) return true
