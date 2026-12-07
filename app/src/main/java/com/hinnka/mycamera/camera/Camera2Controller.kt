@@ -547,7 +547,9 @@ class Camera2Controller(private val context: Context) {
                 DEFAULT_VIDEO_EIS_CROP_ZOOM
             }
         }
-        if (cameraId == current.cameraId && current.outputPhysicalCameraId == null) {
+        if ((cameraId == current.cameraId || cameraId == current.logicalCameraId) &&
+            cameraId != normalVideoUltraWidePhysicalCameraId
+        ) {
             return MAIN_1X_VIDEO_EIS_CROP_ZOOM
         }
         if (cameraId == current.outputPhysicalCameraId &&
