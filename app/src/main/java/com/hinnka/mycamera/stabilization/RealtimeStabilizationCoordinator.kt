@@ -820,7 +820,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
 
     /** Current lens-specific crop used by the ordinary video EIS output path. */
     internal fun currentDefaultVideoCropZoom(): Float = synchronized(lock) {
-        nativeDefaultVideoCropZoom
+        calibration?.defaultVideoCropZoom
+            ?.takeIf { it.isFinite() && it > 0f }
+            ?: nativeDefaultVideoCropZoom
     }
 
     /**
