@@ -30,6 +30,7 @@ constexpr jlong kPendingTimestamp = -1;
 // or JNI caller from silently constructing an unrelated profile.
 constexpr int kMgcProfileStripCount = 12;
 constexpr int kMgcProfileLookaheadFrames = 7;
+constexpr double kDefaultVideoCropZoom = 1.1111111111111112;
 
 struct Handle {
   Handle(EngineConfig config, bool front_camera_coordinate_mode)
@@ -66,7 +67,7 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_hinnka_mycamera_stabilization_MgcEisNativeBridge_create(
     JNIEnv *, jobject, jint width, jint height, jboolean front_facing,
     jfloat strength, jint lookahead_frames, jboolean position_lock_enabled,
-    jfloat position_lock_crop_zoom) {
+    jfloat position_lock_crop_zoom, jfloat default_video_crop_zoom) {
   try {
     EngineConfig config;
     config.output_width = width;
@@ -86,6 +87,12 @@ Java_com_hinnka_mycamera_stabilization_MgcEisNativeBridge_create(
             : 2.5;
     config.position_lock_crop_zoom =
         std::clamp(requested_position_lock_crop_zoom, 1.0, 10.0);
+    const double requested_default_video_crop_zoom =
+        std::isfinite(static_cast<double>(default_video_crop_zoom))
+            ? static_cast<double>(default_video_crop_zoom)
+            : kDefaultVideoCropZoom;
+    config.default_video_crop_zoom =
+        std::clamp(requested_default_video_crop_zoom, 1.0, 2.0);
     return toJlong(
         new Handle(std::move(config), front_facing == JNI_TRUE));
   } catch (const std::exception &error) {
