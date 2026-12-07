@@ -26,6 +26,7 @@ const val STABILIZATION_ROW_COUNT = MgcEisNativeEngine.STRIP_COUNT
 const val STABILIZATION_LOOKAHEAD_FRAME_COUNT = MgcEisNativeEngine.LOOKAHEAD_FRAME_COUNT
 // Shared crop ceiling for native output, dropped frames, and the temporary camera-input fallback.
 const val POSITION_LOCK_CROP_ZOOM = 2.5f
+const val DEFAULT_VIDEO_EIS_CROP_ZOOM = 1.1111111f
 // MGC profile 7 passes 1.0 to setStabilizationStrength. The value is consumed by the packed
 // method-4 look-ahead pose blend; the outer full-grid feasibility correction is independent.
 const val DEFAULT_VIDEO_STABILIZATION_STRENGTH = 1f
@@ -116,6 +117,7 @@ private data class CameraCalibration(
     val activeArray: Rect,
     val preCorrectionActiveArray: Rect,
     val physicalSizeMm: SizeF,
+    val defaultVideoCropZoom: Float,
     val nominalLensIntrinsics: FloatArray?,
     val lensFacing: Int,
     val sensorOrientationDegrees: Int,
@@ -284,6 +286,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
     private var nativeLookaheadFrames = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
     private var nativePositionLockEnabled = false
     private var nativePositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
+    private var nativeDefaultVideoCropZoom = DEFAULT_VIDEO_EIS_CROP_ZOOM
     private var gyroFeedBoundaryNs = 0L
     private var lastProcessedGyroTimestampNs = 0L
     private var lastOpticalCorrectionTimestampNs = 0L
@@ -430,6 +433,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
         cameraId: String,
         characteristics: CameraCharacteristics,
         timingCharacteristics: CameraCharacteristics = characteristics,
+        defaultVideoCropZoom: Float = DEFAULT_VIDEO_EIS_CROP_ZOOM,
     ): Boolean {
         val activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         val physicalSize = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
@@ -445,6 +449,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
             }
             return cameraChanged
         }
+        val normalizedDefaultVideoCropZoom = defaultVideoCropZoom
+            .takeIf { it.isFinite() }?.coerceIn(1f, 2f) ?: DEFAULT_VIDEO_EIS_CROP_ZOOM
         val nominalLensIntrinsics = characteristics.get(
             CameraCharacteristics.LENS_INTRINSIC_CALIBRATION,
         )?.takeIf { values ->
@@ -478,6 +484,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
                 ) ?: activeArray,
             ),
             physicalSizeMm = physicalSize,
+            defaultVideoCropZoom = normalizedDefaultVideoCropZoom,
             nominalLensIntrinsics = nominalLensIntrinsics,
             lensFacing = characteristics.get(CameraCharacteristics.LENS_FACING)
                 ?: timingCharacteristics.get(CameraCharacteristics.LENS_FACING)
@@ -505,6 +512,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
             "MGC camera calibration: camera=$cameraId, active=$activeArray, physical=$physicalSize, " +
                 "orientation=${nextCalibration.sensorOrientationDegrees}, " +
                 "facing=${nextCalibration.lensFacing}, timestampSource=${nextCalibration.timestampSource}, " +
+                "defaultVideoCrop=${nextCalibration.defaultVideoCropZoom}x, " +
                 "oisSamples=$supportsOisSamples, " +
                 "lensIntrinsicsSamples=$supportsLensIntrinsicsSamples, " +
                 "externalMagnification=" +
@@ -845,7 +853,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
         positionLockCropZoom: Float,
     ): Long? = synchronized(lock) {
         if (!isCurrentCameraSupported) return null
+        val currentCalibration = calibration ?: return null
         val normalizedLookahead = normalizeStabilizationLookahead(lookaheadFrames)
+        val normalizedDefaultVideoCropZoom = currentCalibration.defaultVideoCropZoom
         val normalizedPositionLockCropZoom = if (positionLockEnabled) {
             positionLockCropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: POSITION_LOCK_CROP_ZOOM
         } else {
@@ -856,7 +866,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
             nativeFrameHeight == frameHeight &&
             nativeLookaheadFrames == normalizedLookahead &&
             nativePositionLockEnabled == positionLockEnabled &&
-            kotlin.math.abs(nativeStrength - strength) <= 0.0001f
+            kotlin.math.abs(nativeStrength - strength) <= 0.0001f &&
+            kotlin.math.abs(nativeDefaultVideoCropZoom - normalizedDefaultVideoCropZoom) <= 0.0001f
 
         if (sameConfig) {
             if (positionLockEnabled &&
@@ -879,7 +890,8 @@ class RealtimeStabilizationCoordinator(context: Context) {
         if (activeSessions.isNotEmpty() && cameraReconfigurationPending &&
             nativeLookaheadFrames == normalizedLookahead &&
             nativePositionLockEnabled == positionLockEnabled &&
-            kotlin.math.abs(nativeStrength - strength) <= 0.0001f
+            kotlin.math.abs(nativeStrength - strength) <= 0.0001f &&
+            kotlin.math.abs(nativeDefaultVideoCropZoom - normalizedDefaultVideoCropZoom) <= 0.0001f
         ) {
             if (positionLockEnabled &&
                 kotlin.math.abs(nativePositionLockCropZoom - normalizedPositionLockCropZoom) > 0.0001f
@@ -912,11 +924,11 @@ class RealtimeStabilizationCoordinator(context: Context) {
             nativeLookaheadFrames = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
             nativePositionLockEnabled = false
             nativePositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
+            nativeDefaultVideoCropZoom = DEFAULT_VIDEO_EIS_CROP_ZOOM
             activeSessions.clear()
             activeSessionCount = 0
         }
 
-        val currentCalibration = calibration ?: return null
         val sensor = gyroSensor ?: return null
         if (!nativeEngine.start(
                 width = frameWidth,
@@ -927,6 +939,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
                 lookaheadFrames = normalizedLookahead,
                 positionLockEnabled = positionLockEnabled,
                 positionLockCropZoom = normalizedPositionLockCropZoom,
+                defaultVideoCropZoom = normalizedDefaultVideoCropZoom,
             )
         ) {
             return null
@@ -939,6 +952,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
         nativeLookaheadFrames = normalizedLookahead
         nativePositionLockEnabled = positionLockEnabled
         nativePositionLockCropZoom = normalizedPositionLockCropZoom
+        nativeDefaultVideoCropZoom = normalizedDefaultVideoCropZoom
         if (sensorThread == null) {
             val thread = HandlerThread("Photon-MGC-EIS-Gyro").apply { start() }
             val registered = sensorManager.registerListener(
@@ -1034,6 +1048,9 @@ class RealtimeStabilizationCoordinator(context: Context) {
         val previousLookahead = nativeLookaheadFrames
         val previousPositionLockEnabled = nativePositionLockEnabled
         val previousPositionLockCropZoom = nativePositionLockCropZoom
+        val previousDefaultVideoCropZoom = nativeDefaultVideoCropZoom
+        val nextDefaultVideoCropZoom = currentCalibration?.defaultVideoCropZoom
+            ?: previousDefaultVideoCropZoom
         nativeEngine.stop()
         clearFrameTimelineLocked(resetSequence = false)
 
@@ -1051,6 +1068,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
                 lookaheadFrames = previousLookahead,
                 positionLockEnabled = previousPositionLockEnabled,
                 positionLockCropZoom = previousPositionLockCropZoom,
+                defaultVideoCropZoom = nextDefaultVideoCropZoom,
             )
             nativeFrameWidth = if (restarted) previousWidth else 0
             nativeFrameHeight = if (restarted) previousHeight else 0
@@ -1067,6 +1085,7 @@ class RealtimeStabilizationCoordinator(context: Context) {
         nativeLookaheadFrames = previousLookahead
         nativePositionLockEnabled = previousPositionLockEnabled
         nativePositionLockCropZoom = previousPositionLockCropZoom
+        nativeDefaultVideoCropZoom = nextDefaultVideoCropZoom
         cameraReconfigurationPending = true
         PLog.i(
             TAG,
@@ -1092,11 +1111,13 @@ class RealtimeStabilizationCoordinator(context: Context) {
             lookaheadFrames = lookahead,
             positionLockEnabled = nativePositionLockEnabled,
             positionLockCropZoom = nativePositionLockCropZoom,
+            defaultVideoCropZoom = currentCalibration.defaultVideoCropZoom,
         )
         nativeFrameWidth = if (restarted) width else 0
         nativeFrameHeight = if (restarted) height else 0
         nativeStrength = strength
         nativeLookaheadFrames = lookahead
+        nativeDefaultVideoCropZoom = currentCalibration.defaultVideoCropZoom
         cameraReconfigurationPending = false
         return restarted
     }
