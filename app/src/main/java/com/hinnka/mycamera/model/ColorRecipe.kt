@@ -85,6 +85,7 @@ data class ColorRecipeParams(
     val gradingBalance: Float = 0f,            // -1.0 ~ 1.0
     val gradingBlending: Float = 0.5f,         // 0.0 ~ 1.0
     val lutIntensity: Float = 1f,   // 0.0 ~ 2.0 (LUT强度，1为完全应用，超过1沿LUT色差外推)
+    val videoArtEffect: String = "off", // Video-only GPU effect shared by preview, recording and export.
     val remarks: String? = "",       // 用户备注
     // 曲线控制点 [x0,y0, x1,y1, ...], null = 恒等曲线（无效果）
     val masterCurvePoints: FloatArray? = null,
@@ -97,6 +98,7 @@ data class ColorRecipeParams(
      */
     fun isDefault(includeWashedOutRecovery: Boolean = false): Boolean {
         return (!includeWashedOutRecovery || washedOutRecovery == 0f) &&
+                videoArtEffect == "off" &&
                 exposure == 0f &&
                 contrast == 1f &&
                 tonality == 0f &&
@@ -248,6 +250,7 @@ data class ColorRecipeParams(
                 gradingBalance == other.gradingBalance &&
                 gradingBlending == other.gradingBlending &&
                 lutIntensity == other.lutIntensity &&
+                videoArtEffect == other.videoArtEffect &&
                 remarks == other.remarks &&
                 (masterCurvePoints === other.masterCurvePoints || masterCurvePoints?.contentEquals(other.masterCurvePoints) == true) &&
                 (redCurvePoints === other.redCurvePoints || redCurvePoints?.contentEquals(other.redCurvePoints) == true) &&
