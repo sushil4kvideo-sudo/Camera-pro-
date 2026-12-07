@@ -66,11 +66,10 @@ internal object VideoArtEffectShader {
         }
 
         vec3 applyVideoArtEffect(vec3 source, vec2 uv, int effect, float timeSeconds) {
+            if (effect == 0) return source;
             vec3 color = clamp(source, 0.0, 1.0);
             float luma = videoArtLuma(color);
             float edge = length(vec2(dFdx(luma), dFdy(luma)));
-
-            if (effect == 0) return color;
 
             // Vivid colors: selective saturation lift, with reduced boost on already vivid tones.
             if (effect == 1) {
@@ -107,7 +106,7 @@ internal object VideoArtEffectShader {
             if (effect == 4) {
                 vec3 poster = floor(color * 4.0 + 0.5) / 4.0;
                 vec2 dotUv = fract(uv * vec2(118.0, 74.0)) - 0.5;
-                float dots = smoothstep(0.30, 0.08, length(dotUv));
+                float dots = 1.0 - smoothstep(0.08, 0.30, length(dotUv));
                 float contour = smoothstep(0.035, 0.11, edge);
                 poster *= mix(1.0, 0.66, dots * (1.0 - luma * 0.55));
                 return clamp(mix(poster, vec3(0.025), contour * 0.85), 0.0, 1.0);
