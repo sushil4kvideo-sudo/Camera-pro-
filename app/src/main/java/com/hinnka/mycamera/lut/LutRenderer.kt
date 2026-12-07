@@ -1590,31 +1590,121 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         }
     }
 
+    /**
+     * Complete the Position Lock handoff only after the frame that is actually being
+     * presented has crossed Camera2's restored-zoom timestamp. The OES preview can be
+     * ahead of the look-ahead EIS output by several frames; releasing on OES alone lets
+     * an older EIS frame replace it with the wrong field of view.
+     */
+    private fun releasePositionLockTransitionForPresentedFrame(stabilized: Boolean) {
+        val releaseAfterTimestampNs = previewPositionLockTransitionReleaseAfterTimestampNs ?: return
+        if (currentFrameTimestampNs <= 0L ||
+            currentFrameTimestampNs < releaseAfterTimestampNs
+        ) {
+            return
+        }
+
+        val stabilizedOutputExpected = previewStabilizationUseCase != null &&
+            stabilizationCoordinator?.isCurrentCameraSupported == true
+        if (stabilizedOutputExpected && !stabilized) {
+            // Camera2 has restored its hardware zoom, but the delayed EIS stream has not
+            // presented the matching frame yet. Keep the crop compensation for older EIS
+            // frames while letting the already-correct OES frame pass without extra crop.
+            return
+        }
+
+        previewPositionLockTransitionReleaseAfterTimestampNs = null
+        previewPositionLockTransitionCropZoom = null
+        PLog.i(
+            TAG,
+            "Position Lock preview transition released on presented frame: " +
+                "timestampNs=$currentFrameTimestampNs, targetNs=$releaseAfterTimestampNs, " +
+                "stabilized=$stabilized",
+        )
+        onPositionLockPreviewTransitionFrameApplied?.invoke()
+    }
+
     private fun currentPreviewMvpMatrix(
         targetWidth: Int = viewportWidth,
         targetHeight: Int = viewportHeight,
     ): FloatArray {
         val stabilized = currentCameraTextureSource == PreviewColorTextureSource.TEXTURE_2D
+        releasePositionLockTransitionForPresentedFrame(stabilized)
+
         val transitionCropZoom = previewPositionLockTransitionCropZoom
             ?.takeIf { it.isFinite() && it >= 1f }
+        val releaseAfterTimestampNs = previewPositionLockTransitionReleaseAfterTimestampNs
+        // A raw OES frame at or after the Camera2 handoff already contains the restored
+        // hardware zoom. Do not apply the old software crop to it a second time.
+        val restoredZoomIsAlreadyInOesFrame = !stabilized &&
+            releaseAfterTimestampNs != null &&
+            currentFrameTimestampNs > 0L &&
+            currentFrameTimestampNs >= releaseAfterTimestampNs
+        val rawTransitionCropZoom =
+            if (restoredZoomIsAlreadyInOesFrame) null else transitionCropZoom
+
+        val defaultVideoCropZoom = stabilizationCoordinator
+            ?.currentDefaultVideoCropZoom()
+            ?.takeIf { it.isFinite() && it > 0f }
+            ?: EIS_OUTPUT_CROP_ZOOM
+
         // On enable, the old frame still carries its hardware zoom. Do not add the
         // software crop until the first full-sensor frame reaches the viewfinder.
         val positionLockCropActivationPending =
             positionLockPreviewActivationPending ||
                 previewPositionLockTransitionApplyAfterTimestampNs != null
+
         val needsEisSafetyCrop = !stabilized && !positionLockCropActivationPending && (
-            transitionCropZoom != null ||
+            rawTransitionCropZoom != null ||
                 (previewStabilizationUseCase != null &&
                     stabilizationCoordinator?.isCurrentCameraSupported == true)
             )
         val pendingStabilizationCropZoom = when {
             previewStabilizationUseCase == StabilizationUseCase.POSITION_LOCK &&
                 !positionLockCropActivationPending -> previewPositionLockCropZoom
-            transitionCropZoom != null && !positionLockCropActivationPending -> transitionCropZoom
-            else -> EIS_OUTPUT_CROP_ZOOM
+            rawTransitionCropZoom != null && !positionLockCropActivationPending ->
+                rawTransitionCropZoom
+            else -> defaultVideoCropZoom
         }
+
+        // Ordinary video EIS frames are delayed relative to OES. While those frames
+        // still precede Camera2's restored-zoom timestamp, compensate their lens-specific
+        // EIS crop back to the last Position Lock crop so the FOV cannot briefly widen.
+        val stabilizedTransitionCropScale = if (
+            stabilized &&
+            transitionCropZoom != null &&
+            !positionLockCropActivationPending &&
+            previewStabilizationUseCase != StabilizationUseCase.POSITION_LOCK &&
+            (releaseAfterTimestampNs == null ||
+                currentFrameTimestampNs <= 0L ||
+                currentFrameTimestampNs < releaseAfterTimestampNs)
+        ) {
+            (transitionCropZoom / defaultVideoCropZoom)
+                .takeIf { it.isFinite() && it > 0f }
+                ?.coerceIn(1f, 10f)
+        } else {
+            null
+        }
+
         val baseMatrix = if (targetWidth == viewportWidth && targetHeight == viewportHeight) {
             when {
+                stabilized && stabilizedTransitionCropScale != null -> {
+                    System.arraycopy(
+                        stabilizationMvpMatrix,
+                        0,
+                        eisFallbackMvpMatrix,
+                        0,
+                        eisFallbackMvpMatrix.size,
+                    )
+                    Matrix.scaleM(
+                        eisFallbackMvpMatrix,
+                        0,
+                        stabilizedTransitionCropScale,
+                        stabilizedTransitionCropScale,
+                        1f,
+                    )
+                    eisFallbackMvpMatrix
+                }
                 stabilized -> stabilizationMvpMatrix
                 !needsEisSafetyCrop -> mvpMatrix
                 else -> {
@@ -1636,8 +1726,21 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                 sourceWidth = if (stabilized) stabilizationInputWidth else previewWidth,
                 sourceHeight = if (stabilized) stabilizationInputHeight else previewHeight,
             ).also { matrix ->
-                if (needsEisSafetyCrop) {
-                    Matrix.scaleM(matrix, 0, pendingStabilizationCropZoom, pendingStabilizationCropZoom, 1f)
+                when {
+                    stabilizedTransitionCropScale != null -> Matrix.scaleM(
+                        matrix,
+                        0,
+                        stabilizedTransitionCropScale,
+                        stabilizedTransitionCropScale,
+                        1f,
+                    )
+                    needsEisSafetyCrop -> Matrix.scaleM(
+                        matrix,
+                        0,
+                        pendingStabilizationCropZoom,
+                        pendingStabilizationCropZoom,
+                        1f,
+                    )
                 }
             }
         }
@@ -1656,8 +1759,21 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                 viewAspectOverride = animatedAspect,
                 outMatrix = modeSwitchMvpMatrix,
             )
-            if (needsEisSafetyCrop) {
-                Matrix.scaleM(matrix, 0, pendingStabilizationCropZoom, pendingStabilizationCropZoom, 1f)
+            when {
+                stabilizedTransitionCropScale != null -> Matrix.scaleM(
+                    matrix,
+                    0,
+                    stabilizedTransitionCropScale,
+                    stabilizedTransitionCropScale,
+                    1f,
+                )
+                needsEisSafetyCrop -> Matrix.scaleM(
+                    matrix,
+                    0,
+                    pendingStabilizationCropZoom,
+                    pendingStabilizationCropZoom,
+                    1f,
+                )
             }
             return matrix
         }
@@ -1711,14 +1827,6 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                 // the previous hardware-zoomed frame.
                 previewPositionLockTransitionApplyAfterTimestampNs = null
                 positionLockPreviewActivationPending = false
-                onPositionLockPreviewTransitionFrameApplied?.invoke()
-            }
-            val releaseAfterTimestampNs = previewPositionLockTransitionReleaseAfterTimestampNs
-            if (releaseAfterTimestampNs != null && frameTimestampNs >= releaseAfterTimestampNs) {
-                // Keep the software crop until the exact replacement-session frame with the
-                // restored Camera2 zoom reaches the preview SurfaceTexture.
-                previewPositionLockTransitionReleaseAfterTimestampNs = null
-                previewPositionLockTransitionCropZoom = null
                 onPositionLockPreviewTransitionFrameApplied?.invoke()
             }
             if (delayedStabilizationEnabled &&
