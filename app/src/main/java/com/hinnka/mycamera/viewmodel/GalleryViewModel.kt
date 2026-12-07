@@ -3917,6 +3917,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             try {
                 flushPendingEditLutRecipeSync()
                 val context = getApplication<Application>()
+                val recipeParamsToSave = editPhotoRecipeParams.value ?: editLutRecipeParams.value
+                if (photo.isVideo) {
+                    PLog.i(
+                        TAG,
+                        "Saving video edit metadata: photo=${photo.id}, clarity=${recipeParamsToSave.clarity}",
+                    )
+                }
                 val wasSystemPhoto = selectedTab == GalleryTab.SYSTEM
 
                 val targetPhotoId = if (wasSystemPhoto) {
@@ -3979,7 +3986,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                                 editVideoProfileOverride?.let { put(VideoColorMetadata.OVERRIDE_KEY, it.name) }
                             }
                         },
-                        colorRecipeParams = editPhotoRecipeParams.value,
+                        colorRecipeParams = recipeParamsToSave,
                         sharpening = editSharpening.value,
                         noiseReduction = editNoiseReduction.value,
                         chromaNoiseReduction = editChromaNoiseReduction.value,
@@ -4215,6 +4222,15 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
                 // 获取色彩配方
                 val recipeParams = metadata?.colorRecipeParams
+                    ?: lutId?.let { id ->
+                        contentRepository.lutManager.loadVideoColorRecipeParams(id)
+                            ?: contentRepository.lutManager.loadColorRecipeParams(id)
+                    }
+                PLog.i(
+                    TAG,
+                    "Starting video export: photo=${photo.id}, lut=$lutId, " +
+                        "clarity=${recipeParams?.clarity ?: 0f}",
+                )
 
                 // 视频输入 URI：优先使用 sourceUri（PhotonCamera 录制的视频），否则使用 uri
                 val inputUri = photo.sourceUri ?: photo.uri
