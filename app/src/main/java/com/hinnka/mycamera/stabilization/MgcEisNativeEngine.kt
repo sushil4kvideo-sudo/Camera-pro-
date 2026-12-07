@@ -58,6 +58,7 @@ internal class MgcEisNativeEngine(cacheDirectory: File) {
     private var frameCallCount = 0L
     private var positionLockMode = false
     private var positionLockCropZoomMode = POSITION_LOCK_CROP_ZOOM
+    private var defaultVideoCropZoomMode = DEFAULT_VIDEO_EIS_CROP_ZOOM
     private val diagnosticTrace = MgcEisDiagnosticTrace(cacheDirectory)
 
     @Synchronized
@@ -69,15 +70,19 @@ internal class MgcEisNativeEngine(cacheDirectory: File) {
         lookaheadFrames: Int = DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD,
         positionLockEnabled: Boolean = false,
         positionLockCropZoom: Float = POSITION_LOCK_CROP_ZOOM,
+        defaultVideoCropZoom: Float = DEFAULT_VIDEO_EIS_CROP_ZOOM,
     ): Boolean {
         val normalizedPositionLockCropZoom = if (positionLockEnabled) {
             positionLockCropZoom.takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: POSITION_LOCK_CROP_ZOOM
         } else {
             POSITION_LOCK_CROP_ZOOM
         }
+        val normalizedDefaultVideoCropZoom = defaultVideoCropZoom
+            .takeIf { it.isFinite() }?.coerceIn(1f, 2f) ?: DEFAULT_VIDEO_EIS_CROP_ZOOM
         if (handle != 0L) {
             return frameWidth == width && frameHeight == height &&
                 positionLockMode == positionLockEnabled &&
+                kotlin.math.abs(defaultVideoCropZoomMode - normalizedDefaultVideoCropZoom) <= 0.0001f &&
                 (!positionLockEnabled ||
                     kotlin.math.abs(positionLockCropZoomMode - normalizedPositionLockCropZoom) <= 0.0001f)
         }
@@ -92,6 +97,7 @@ internal class MgcEisNativeEngine(cacheDirectory: File) {
                 normalizedLookahead,
                 positionLockEnabled,
                 normalizedPositionLockCropZoom,
+                normalizedDefaultVideoCropZoom,
             )
             if (created == 0L) return false
             handle = created
@@ -104,13 +110,15 @@ internal class MgcEisNativeEngine(cacheDirectory: File) {
             frameCallCount = 0L
             positionLockMode = positionLockEnabled
             positionLockCropZoomMode = normalizedPositionLockCropZoom
+            defaultVideoCropZoomMode = normalizedDefaultVideoCropZoom
             diagnosticTrace.start(width, height, frontFacing, strength)
             PLog.i(
                 TAG,
                 "Reconstructed MGC EIS started: device=$MGC_DEVICE_KEY, profile=$MGC_DEVICE_TYPE, " +
                     "frame=${width}x$height, " +
                     "strips=$STRIP_COUNT, lookahead=$normalizedLookahead, " +
-                    "strength=$strength, front=$frontFacing, positionLock=$positionLockEnabled",
+                    "strength=$strength, front=$frontFacing, positionLock=$positionLockEnabled, " +
+                    "defaultCrop=${normalizedDefaultVideoCropZoom}x",
             )
             true
         } catch (error: Throwable) {
@@ -148,6 +156,7 @@ internal class MgcEisNativeEngine(cacheDirectory: File) {
         frameCallCount = 0L
         positionLockMode = false
         positionLockCropZoomMode = POSITION_LOCK_CROP_ZOOM
+        defaultVideoCropZoomMode = DEFAULT_VIDEO_EIS_CROP_ZOOM
         if (current != 0L) {
             runCatching { MgcEisNativeBridge.release(current) }
                 .onFailure { PLog.e(TAG, "Unable to release reconstructed MGC EIS", it) }
