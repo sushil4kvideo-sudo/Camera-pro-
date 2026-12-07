@@ -5060,9 +5060,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             // Update only the creative color layer: encoder, EGL session, camera surfaces,
             // audio timeline and muxer stay alive while an effect is changed.
             if (state.value.videoRecordingState.isRecording) {
-                cameraController.updateVideoRecordingColorRecipeParams(
+                val videoConfig = state.value.videoConfig
+                val monitorOnly = videoConfig.logProfile.isEnabled &&
+                    videoConfig.logLutMode == VideoLogLutMode.MONITOR_ONLY &&
+                    currentLutConfig?.title?.startsWith("oppo_") != true
+                val liveParams = if (monitorOnly) {
+                    ColorRecipeParams.DEFAULT.copy(videoArtEffect = selectedEffect.key)
+                } else {
                     getMergedRecipeParams(updatedParams, forVideo = true)
-                )
+                }
+                cameraController.updateVideoRecordingColorRecipeParams(liveParams)
             }
         }
     }
