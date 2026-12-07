@@ -13791,7 +13791,15 @@ class Camera2Controller(private val context: Context) {
         val recordingLut = creativeLutConfig?.takeIf {
             !monitorOnly && logProfile.matchesLut(it.curve, it.colorSpace)
         }
-        val recordingRecipe = creativeRecipeParams.takeUnless { monitorOnly }
+        val recordingRecipe = if (monitorOnly) {
+            // Monitor-only skips creative grading/LUTs, but an explicitly selected
+            // artistic video effect is a capture effect and must still be baked.
+            creativeRecipeParams?.videoArtEffect
+                ?.takeIf { it != "off" }
+                ?.let { ColorRecipeParams.DEFAULT.copy(videoArtEffect = it) }
+        } else {
+            creativeRecipeParams
+        }
         val colorLayers = buildList {
             if (recordingLut != null || recordingRecipe?.isDefault() == false) {
                 add(VideoColorEffectLayer(recordingLut, recordingRecipe))
