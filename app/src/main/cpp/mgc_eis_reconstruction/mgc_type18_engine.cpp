@@ -16,8 +16,7 @@ namespace {
 
 constexpr std::size_t kMaximumOutputCacheSize = 120;
 constexpr double kMaximumAllowedProtrusion = 0.0;
-// Historical ordinary-EIS crop for non-main lenses (including direct ultra-wide).
-constexpr double kDefaultVideoCropZoom = 1.1111111111111112;
+// The non-main default is supplied through EngineConfig; Position Lock has its own crop.
 constexpr double kAllowedInnerMargin = 0.025;
 constexpr double kProjectionDenominatorEpsilon = 0.000001;
 constexpr std::int64_t kMaximumLensSampleInterpolationGapNs = 50'000'000;
