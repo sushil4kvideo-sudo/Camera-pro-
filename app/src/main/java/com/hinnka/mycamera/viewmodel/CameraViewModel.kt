@@ -684,6 +684,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val videoHdrEnabled: StateFlow<Boolean> = _videoHdrEnabled.asStateFlow()
     private var autoHdrOnFrames = 0
     private var autoHdrOffFrames = 0
+    @Volatile private var videoArtEffectOverride: Pair<String, String>? = null
     private var lastAutoHdrDecisionAtMs = 0L
     val autoVideoHdrEnabled: StateFlow<Boolean> = userPreferencesRepository.userPreferences
         .map { it.autoVideoHdrEnabled }
@@ -942,12 +943,22 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             currentRecipeParams.value
         }
+        // Apply a just-selected video effect synchronously so an immediate Record tap
+        // cannot race the asynchronous video-recipe DataStore write.
+        val effectiveBaseRecipe = if (forVideo) {
+            videoArtEffectOverride
+                ?.takeIf { it.first == currentLutId.value }
+                ?.let { baseRecipe.copy(videoArtEffect = it.second) }
+                ?: baseRecipe
+        } else {
+            baseRecipe
+        }
         if (!forVideo || !_videoHdrEnabled.value) {
-            return baseRecipe
+            return effectiveBaseRecipe
         }
         // Match the existing Edit Control Panel display values: tonality +10, contrast -1,
         // exposure +0.3 EV, and shadows +10. Keep this as a render-time override only.
-        return baseRecipe.copy(
+        return effectiveBaseRecipe.copy(
             tonality = 1f,
             contrast = 0.95f,
             exposure = 0.3f,
@@ -5050,6 +5061,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (state.value.captureMode != CaptureMode.VIDEO) return
         val selectedEffect = com.hinnka.mycamera.lut.VideoArtEffect.fromKey(effectKey)
         val lutId = currentLutId.value
+        videoArtEffectOverride = lutId to selectedEffect.key
         viewModelScope.launch {
             val baseParams = contentRepository.lutManager.loadVideoColorRecipeParams(lutId)
                 ?: currentVideoRecipeParams.value
