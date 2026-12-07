@@ -109,6 +109,8 @@ private class VideoLutShaderProgram(
 
             // 色彩配方控制
             uniform int uColorRecipeEnabled;
+            uniform int uVideoArtEffect;
+            uniform float uArtTime;
 
             // 色彩配方参数
             uniform float uExposure;      // -2.0 ~ +2.0 (EV)
@@ -492,6 +494,8 @@ private class VideoLutShaderProgram(
                 return rgb;
             }
 
+            ${VideoArtEffectShader.GLSL}
+
             void main() {
                 vec2 uvCoord = vTexCoord;
                 if (uLowRes > 0.005) {
@@ -500,6 +504,7 @@ private class VideoLutShaderProgram(
                     vec2 gridUV = floor(vTexCoord / gridSize) * gridSize + gridSize * 0.5;
                     uvCoord = mix(vTexCoord, gridUV, 0.95);
                 }
+                uvCoord = transformVideoArtUv(uvCoord, uVideoArtEffect);
 
                 vec4 color;
                 if (uChromaticAberration > 0.0) {
@@ -758,6 +763,7 @@ private class VideoLutShaderProgram(
                     color.rgb = pow(sourceRgb, vec3(effectiveGamma));
                 }
 
+                color.rgb = applyVideoArtEffect(color.rgb, vTexCoord, uVideoArtEffect, uArtTime);
                 fragColor = clamp(color, 0.0, 1.0);
             }
         """.trimIndent()
@@ -956,6 +962,8 @@ private class VideoLutShaderProgram(
         // every color-recipe operation merely because the legacy persisted brightness field is set.
         val colorRecipeEnabled = currentRecipeParams != null && !currentRecipeParams.isDefault()
         GLES30.glUniform1i(GLES30.glGetUniformLocation(programId, "uColorRecipeEnabled"), if (colorRecipeEnabled) 1 else 0)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(programId, "uVideoArtEffect"), VideoArtEffect.fromKey(currentRecipeParams?.videoArtEffect).shaderValue)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uArtTime"), (presentationTimeUs % 60_000_000L) / 1_000_000f)
         GLES30.glUniform1f(
             GLES30.glGetUniformLocation(programId, "uFilmGrain"),
             if (deferFilmGrain) 0f else currentRecipeParams?.filmGrain ?: 0f,
