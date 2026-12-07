@@ -1800,6 +1800,7 @@ internal fun remapMgcGyroForTest(
         activeArray = Rect(0, 0, 1, 1),
         preCorrectionActiveArray = Rect(0, 0, 1, 1),
         physicalSizeMm = SizeF(1f, 1f),
+        defaultVideoCropZoom = DEFAULT_VIDEO_EIS_CROP_ZOOM,
         nominalLensIntrinsics = null,
         lensFacing = if (frontFacing) {
             CameraCharacteristics.LENS_FACING_FRONT
