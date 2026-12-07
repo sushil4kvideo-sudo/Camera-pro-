@@ -1426,6 +1426,8 @@ class RealtimeVideoRenderer(
     ) {
         val enabled = !params.isDefault()
         GLES30.glUniform1i(locations.uColorRecipeEnabledLocation, if (enabled) 1 else 0)
+        GLES30.glUniform1i(locations.uVideoArtEffectLocation, VideoArtEffect.fromKey(params.videoArtEffect).shaderValue)
+        GLES30.glUniform1f(locations.uArtTimeLocation, (presentationTimeNs % 60_000_000_000L) / 1_000_000_000f)
         // 低像素和色散采样位于 shader 的 recipeEnabled 分支之前，必须每个 pass
         // 都显式赋值，避免复用同一 program 时继承上一层的 uniform。
         GLES30.glUniform1f(locations.uChromaticAberrationLocation, params.chromaticAberration)
