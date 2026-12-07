@@ -1012,6 +1012,42 @@ class VideoRecorder(
         }
     }
 
+    /**
+     * Switch an already-running Position Lock take back to the normal camera input path.
+     * The renderer keeps the same EGL context, encoder Surface, MediaCodec, muxer and audio
+     * timeline. Camera2 replaces only its capture session after this mode switch succeeds.
+     */
+    fun disablePositionLockDuringRecording(): Boolean {
+        if (!isRecording || stopRequested) return false
+        if (!requestedPositionLockStabilization) return true
+
+        return try {
+            val rendererReady = runBlocking(renderDispatcher) {
+                renderer?.setPositionLockStabilizationEnabled(
+                    enabled = false,
+                    cropZoom = requestedPositionLockCropZoom,
+                    startImmediately = cameraInputStarted && !isPaused,
+                ) == true
+            }
+            if (!rendererReady) {
+                PLog.e(TAG, "Position Lock deactivation failed without rebuilding the recording renderer")
+                return false
+            }
+
+            requestedPositionLockStabilization = false
+            requestedPositionLockCropZoom = POSITION_LOCK_CROP_ZOOM
+            PLog.i(
+                TAG,
+                "Position Lock disabled in-place during recording; encoder, muxer, audio timeline " +
+                    "and recording output were preserved",
+            )
+            true
+        } catch (error: Exception) {
+            PLog.e(TAG, "Failed to switch active recording out of Position Lock in-place", error)
+            false
+        }
+    }
+
     fun updatePositionLockCropZoom(zoomRatio: Float) {
         if (!requestedPositionLockStabilization) return
         val safeZoom = zoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 10f)
