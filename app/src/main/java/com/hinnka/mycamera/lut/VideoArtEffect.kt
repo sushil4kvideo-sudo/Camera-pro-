@@ -56,8 +56,18 @@ internal object VideoArtEffectShader {
         }
 
         vec2 transformVideoArtUv(vec2 uv, int effect) {
+            if (effect == 3) {
+                return (floor(uv * vec2(88.0, 54.0)) + 0.5) / vec2(88.0, 54.0);
+            }
+            if (effect == 12) {
+                return (floor(uv * vec2(160.0, 144.0)) + 0.5) / vec2(160.0, 144.0);
+            }
+            if (effect == 13) {
+                return (floor(uv * vec2(640.0, 400.0)) + 0.5) / vec2(640.0, 400.0);
+            }
             if (effect == 16) {
                 vec2 p = (uv - vec2(0.5)) * 2.0;
+                p.x *= max(uAspectRatio, 0.1);
                 float radius = length(p);
                 float angle = atan(p.y, p.x);
                 return vec2(fract(angle / (2.0 * VIDEO_ART_PI) + 0.5), 1.0 - radius);
