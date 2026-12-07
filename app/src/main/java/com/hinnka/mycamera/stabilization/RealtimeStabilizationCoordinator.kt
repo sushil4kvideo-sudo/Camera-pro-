@@ -818,6 +818,11 @@ class RealtimeStabilizationCoordinator(context: Context) {
         nativePositionLockCropZoom
     }
 
+    /** Current lens-specific crop used by the ordinary video EIS output path. */
+    internal fun currentDefaultVideoCropZoom(): Float = synchronized(lock) {
+        nativeDefaultVideoCropZoom
+    }
+
     /**
      * Updates the crop on the running native engine. A crop-only zoom change must not tear down
      * the gyro queues, pose anchor, buffered images, or active preview/encoder sessions.
