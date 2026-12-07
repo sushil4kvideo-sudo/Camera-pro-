@@ -43,6 +43,8 @@ internal object PreviewColorShader {
             uniform int uVideoColorSpace;
 
             uniform bool uColorRecipeEnabled;
+            uniform int uVideoArtEffect;
+            uniform float uArtTime;
             uniform mat4 uSTMatrix;
             uniform float uExposure;
             uniform float uContrast;
@@ -89,6 +91,7 @@ internal object PreviewColorShader {
             const vec3 W = vec3(0.2126, 0.7152, 0.0722);
             const float PI = 3.14159265359;
 
+            ${VideoArtEffectShader.GLSL}
             ${PreviewColorShaderModules.COLOR_TRANSFER_CORE}
             ${if (needsLogInput) LogInputGl.GLSL else ""}
             ${PreviewColorShaderModules.EXPOSURE}
@@ -164,6 +167,8 @@ internal object PreviewColorShader {
                     uvCoord = mix(uvCoord, gridUV, 0.95);
                     rcCoord = mix(rcCoord, gridRC, 0.95);
                 }
+
+                uvCoord = transformVideoArtUv(uvCoord, uVideoArtEffect);
 
                 ${if (variant.includeChromaticAberration) """
                 vec4 color;
@@ -408,6 +413,7 @@ internal object PreviewColorShader {
                 }
                 """ else ""}
 
+                color.rgb = applyVideoArtEffect(color.rgb, vTexCoord, uVideoArtEffect, uArtTime);
                 fragColor = vec4(clamp(sanitizeColor(color.rgb), 0.0, 1.0), color.a);
             }
         """.trimIndent().trimStart()
