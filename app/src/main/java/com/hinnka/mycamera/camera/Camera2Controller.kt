@@ -109,6 +109,8 @@ class Camera2Controller(private val context: Context) {
     companion object {
         private const val TAG = "Camera2Controller"
         private const val ULTRA_WIDE_AE_HANDOFF_MAX_AGE_MS = 900L
+        private const val DEFAULT_VIDEO_EIS_CROP_ZOOM = 1.1111111f
+        private const val MAIN_1X_VIDEO_EIS_CROP_ZOOM = 1.3f
 
         // 自定义错误代码
         const val ERROR_CAMERA_DISCONNECTED = 1000
@@ -530,6 +532,31 @@ class Camera2Controller(private val context: Context) {
                 openId == wideId ||
                 (camera.intrinsicZoomRatio.isFinite() && camera.intrinsicZoomRatio in 0.2f..0.75f)
             )
+    }
+
+    private fun resolveVideoEisCropZoom(cameraId: String, camera: CameraInfo?): Float {
+        val current = camera ?: return DEFAULT_VIDEO_EIS_CROP_ZOOM
+        if (current.lensType != LensType.BACK_MAIN) return DEFAULT_VIDEO_EIS_CROP_ZOOM
+        if (cameraId == normalVideoMainPhysicalCameraId) return MAIN_1X_VIDEO_EIS_CROP_ZOOM
+
+        val physical = current.physicalCameras.firstOrNull { it.cameraId == cameraId }
+        if (physical != null) {
+            return if (physical.intrinsicZoomRatio in 0.85f..1.15f) {
+                MAIN_1X_VIDEO_EIS_CROP_ZOOM
+            } else {
+                DEFAULT_VIDEO_EIS_CROP_ZOOM
+            }
+        }
+        if (cameraId == current.cameraId && current.outputPhysicalCameraId == null) {
+            return MAIN_1X_VIDEO_EIS_CROP_ZOOM
+        }
+        if (cameraId == current.outputPhysicalCameraId &&
+            current.intrinsicZoomRatio in 0.85f..1.15f &&
+            cameraId != normalVideoUltraWidePhysicalCameraId
+        ) {
+            return MAIN_1X_VIDEO_EIS_CROP_ZOOM
+        }
+        return DEFAULT_VIDEO_EIS_CROP_ZOOM
     }
 
     private fun isCurrentNormalVideoPairLens(camera: CameraInfo?): Boolean {
@@ -3699,6 +3726,7 @@ class Camera2Controller(private val context: Context) {
                     cameraId = capabilityCameraId,
                     characteristics = capabilityCharacteristics,
                     timingCharacteristics = openCharacteristics,
+                    defaultVideoCropZoom = resolveVideoEisCropZoom(capabilityCameraId, selectedCamera),
                 )
                 if (_state.value.videoRecordingState.isRecording) {
                     videoRecorder.onCameraSwitched(
@@ -5501,6 +5529,10 @@ class Camera2Controller(private val context: Context) {
             cameraId = physicalCameraId,
             characteristics = physicalCharacteristics,
             timingCharacteristics = timingCharacteristics,
+            defaultVideoCropZoom = resolveVideoEisCropZoom(
+                physicalCameraId,
+                _state.value.getCurrentCameraInfo(),
+            ),
         )
         lastLogicalMultiCameraStabilizationPhysicalId = physicalCameraId
         PLog.i(TAG, "Logical HAL active physical camera changed: $physicalCameraId")
@@ -9427,6 +9459,10 @@ class Camera2Controller(private val context: Context) {
             cameraId = stabilizationCameraId,
             characteristics = stabilizationCharacteristics,
             timingCharacteristics = openCharacteristics,
+            defaultVideoCropZoom = resolveVideoEisCropZoom(
+                stabilizationCameraId,
+                state.getCurrentCameraInfo(),
+            ),
         )
         if (_state.value.videoRecordingState.isRecording) {
             videoRecorder.onCameraSwitched(
