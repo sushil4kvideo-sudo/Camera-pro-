@@ -31,6 +31,7 @@ object SpatialVideoStore {
     private const val TELEPHOTO_SUFFIX = "_4x.mp4"
     private const val MAIN_PLAYBACK_SUFFIX = "_main_1x.mp4"
     private const val FALLBACK_BUFFER_SIZE = 4 * 1024 * 1024
+    private const val MIN_PLAYABLE_VIDEO_DURATION_US = 100_000L
     private const val LENS_MAP_MIME = "application/x-photon-lens-map"
     private const val LENS_MAP_MAGIC = "PHOTON_SPECIAL_VIDEO_V1"
 
@@ -139,21 +140,21 @@ object SpatialVideoStore {
         val wideDestination = ultraWideFile(context, primaryVideoUri)
         val telephotoDestination = telephotoFile(context, primaryVideoUri)
 
-        if (!isUsableFile(wideDestination)) {
+        if (!isUsableVideoFile(wideDestination)) {
             val legacy = legacyCompanionFile(context, primaryVideoUri, SUFFIX)
-            if (isUsableFile(legacy)) {
+            if (isUsableVideoFile(legacy)) {
                 runCatching { legacy.copyTo(wideDestination, overwrite = true) }
             }
         }
-        if (!isUsableFile(telephotoDestination)) {
+        if (!isUsableVideoFile(telephotoDestination)) {
             val legacy = legacyCompanionFile(context, primaryVideoUri, TELEPHOTO_SUFFIX)
             if (isUsableFile(legacy)) {
                 runCatching { legacy.copyTo(telephotoDestination, overwrite = true) }
             }
         }
 
-        var wideReady = isUsableFile(wideDestination)
-        var telephotoReady = isUsableFile(telephotoDestination)
+        var wideReady = isUsableVideoFile(wideDestination)
+        var telephotoReady = isUsableVideoFile(telephotoDestination)
         if (wideReady && telephotoReady) {
             return CompanionFiles(wideDestination, telephotoDestination)
         }
@@ -214,7 +215,9 @@ object SpatialVideoStore {
             PLog.e(TAG, "Multi-video-track MP4 requires Android O or newer")
             return false
         }
-        if (!isUsableFile(ultraWideFile) || (telephotoFile != null && !isUsableFile(telephotoFile))) {
+        if (!isUsableVideoFile(ultraWideFile) ||
+            (telephotoFile != null && !isUsableVideoFile(telephotoFile))
+        ) {
             PLog.e(TAG, "Special Video mux rejected an empty companion source")
             return false
         }
@@ -435,6 +438,16 @@ object SpatialVideoStore {
             val videoBuffer = ByteBuffer.allocateDirect(maxBufferSize(videoFormat))
             val audioBuffer = audioFormat?.let { ByteBuffer.allocateDirect(maxBufferSize(it)) }
             val bufferInfo = MediaCodec.BufferInfo()
+
+            // MediaMuxer expects a clean, non-negative output timeline. Use the earliest sample
+            // across the selected video/audio tracks as the common origin so audio stays aligned
+            // with the 1x video while no source timestamp leaks into the playback cache.
+            val firstSampleTimeUs = extractor.sampleTime
+            if (firstSampleTimeUs < 0L) {
+                throw IllegalStateException("Special Video track selection produced no samples")
+            }
+            var copiedVideoSamples = 0
+            var copiedAudioSamples = 0
             while (extractor.sampleTime >= 0L) {
                 val sourceTrack = extractor.sampleTrackIndex
                 val buffer = when {
@@ -449,10 +462,13 @@ object SpatialVideoStore {
                 }
                 if (buffer != null && outputTrack >= 0) {
                     buffer.clear()
+                    val sampleTimeUs = extractor.sampleTime
                     val size = extractor.readSampleData(buffer, 0)
                     if (size > 0) {
-                        bufferInfo.set(0, size, extractor.sampleTime.coerceAtLeast(0L), extractor.sampleFlags)
+                        val outputPtsUs = (sampleTimeUs - firstSampleTimeUs).coerceAtLeast(0L)
+                        bufferInfo.set(0, size, outputPtsUs, extractor.sampleFlags)
                         muxerInstance.writeSampleData(outputTrack, buffer, bufferInfo)
+                        if (sourceTrack == videoTrackIndex) copiedVideoSamples++ else copiedAudioSamples++
                     }
                 }
                 if (!extractor.advance()) break
@@ -461,11 +477,24 @@ object SpatialVideoStore {
             muxerStarted = false
             muxerInstance.release()
             muxer = null
-            if (!isUsableFile(temporaryOutput)) {
-                throw IllegalStateException("Extracted Special Video lens track is empty")
+            if (!isUsableVideoFile(temporaryOutput)) {
+                throw IllegalStateException(
+                    "Extracted Special Video track has no playable video samples " +
+                        "(copiedVideoSamples=$copiedVideoSamples, copiedAudioSamples=$copiedAudioSamples)"
+                )
             }
             temporaryOutput.copyTo(destination, overwrite = true)
-            return isUsableFile(destination)
+            if (!isUsableVideoFile(destination)) {
+                destination.delete()
+                throw IllegalStateException("Extracted Special Video destination failed playback validation")
+            }
+            PLog.i(
+                TAG,
+                "Extracted Special Video track: sourceTrack=$videoTrackIndex, " +
+                    "videoSamples=$copiedVideoSamples, audioSamples=$copiedAudioSamples, " +
+                    "timelineOriginUs=$firstSampleTimeUs, output=${destination.name}",
+            )
+            return true
         } catch (error: Exception) {
             PLog.w(TAG, "Unable to extract Special Video lens track " + videoTrackIndex + ": " + error.message, error)
             return false
@@ -491,7 +520,10 @@ object SpatialVideoStore {
                 extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
             }
             val map = readLensTrackMap(extractor)
-            videoTracks.size == expectedVideoCount &&
+            val allVideoTracksPlayable = videoTracks.isNotEmpty() &&
+                videoTracks.all { probeVideoTrack(extractor, it) != null }
+            allVideoTracksPlayable &&
+                videoTracks.size == expectedVideoCount &&
                 map != null &&
                 videoTracks.contains(map.main) &&
                 videoTracks.contains(map.ultraWide) &&
@@ -580,13 +612,71 @@ object SpatialVideoStore {
 
     private fun isUsableFile(file: File): Boolean = file.isFile && file.length() > 0L
 
+    private data class VideoTrackProbe(
+        val sampleCount: Int,
+        val firstPresentationTimeUs: Long,
+        val lastPresentationTimeUs: Long,
+    ) {
+        val durationUs: Long
+            get() = (lastPresentationTimeUs - firstPresentationTimeUs).coerceAtLeast(0L)
+    }
+
+    /**
+     * A non-empty MP4 with a video track is not necessarily playable. Old/partial cache files
+     * can contain an empty sample table or a zero-length timeline and leave ExoPlayer black at
+     * 00:00. Probe actual samples before reusing or publishing an extracted clip.
+     */
+    private fun probeVideoTrack(extractor: MediaExtractor, trackIndex: Int): VideoTrackProbe? {
+        if (!isVideoTrack(extractor, trackIndex)) return null
+        val format = extractor.getTrackFormat(trackIndex)
+        val width = runCatching { format.getInteger(MediaFormat.KEY_WIDTH) }.getOrDefault(0)
+        val height = runCatching { format.getInteger(MediaFormat.KEY_HEIGHT) }.getOrDefault(0)
+        if (width <= 0 || height <= 0) return null
+
+        var selected = false
+        try {
+            extractor.selectTrack(trackIndex)
+            selected = true
+            var sampleCount = 0
+            var firstPtsUs = Long.MAX_VALUE
+            var lastPtsUs = Long.MIN_VALUE
+            while (extractor.sampleTime >= 0L) {
+                val ptsUs = extractor.sampleTime
+                val sampleSize = extractor.sampleSize
+                if (sampleSize > 0L && ptsUs >= 0L) {
+                    sampleCount++
+                    firstPtsUs = minOf(firstPtsUs, ptsUs)
+                    lastPtsUs = maxOf(lastPtsUs, ptsUs)
+                }
+                if (!extractor.advance()) break
+            }
+
+            if (sampleCount < 2 || firstPtsUs == Long.MAX_VALUE ||
+                lastPtsUs == Long.MIN_VALUE || lastPtsUs - firstPtsUs < MIN_PLAYABLE_VIDEO_DURATION_US
+            ) {
+                return null
+            }
+            return VideoTrackProbe(sampleCount, firstPtsUs, lastPtsUs)
+        } finally {
+            if (selected) runCatching { extractor.unselectTrack(trackIndex) }
+        }
+    }
+
     private fun isUsableVideoFile(file: File): Boolean {
         if (!isUsableFile(file)) return false
         val extractor = MediaExtractor()
         return try {
             extractor.setDataSource(file.absolutePath)
-            firstTrack(extractor, "video/") != null
-        } catch (_: Exception) {
+            val videoTrack = firstTrack(extractor, "video/") ?: return false
+            val probe = probeVideoTrack(extractor, videoTrack) ?: return false
+            PLog.d(
+                TAG,
+                "Validated video file: name=${file.name}, bytes=${file.length()}, " +
+                    "samples=${probe.sampleCount}, durationUs=${probe.durationUs}",
+            )
+            true
+        } catch (error: Exception) {
+            PLog.w(TAG, "Video file failed playback validation: ${file.absolutePath}: ${error.message}")
             false
         } finally {
             runCatching { extractor.release() }
