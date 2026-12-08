@@ -339,7 +339,7 @@ object PhotoCaptureCrashLogger {
     }.trim()
 
     private fun readExitTrace(exitInfo: ApplicationExitInfo): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         return runCatching {
             val input = exitInfo.traceInputStream ?: return@runCatching null
             input.use { stream ->
