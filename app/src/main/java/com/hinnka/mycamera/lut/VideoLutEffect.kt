@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BaseGlShaderProgram
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
+import androidx.media3.effect.PassthroughShaderProgram
 import com.hinnka.mycamera.model.ColorRecipeParams
 import com.hinnka.mycamera.utils.PLog
 import com.hinnka.mycamera.video.VideoLogProfile
@@ -43,8 +44,20 @@ class VideoLutEffect(
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
         PLog.d("VideoLutEffect", "toGlShaderProgram called, useHdr: $useHdr, sourceLog: $sourceLogProfile, initialLut: ${lutConfig?.title}, recipeEnabled: ${recipeParams != null}")
-        return VideoLutShaderProgram(context, useHdr, this).also {
-            shaderProgram = it
+        return try {
+            VideoLutShaderProgram(context, useHdr, this).also {
+                shaderProgram = it
+            }
+        } catch (error: Exception) {
+            // A vendor GLSL compiler failure must not make the video itself unplayable.
+            // Media3's passthrough program forwards decoded frames without applying effects.
+            shaderProgram = null
+            PLog.e(
+                "VideoLutEffect",
+                "Custom video LUT shader initialization failed; falling back to unprocessed playback.",
+                error
+            )
+            PassthroughShaderProgram()
         }
     }
 
@@ -494,6 +507,12 @@ private class VideoLutShaderProgram(
                 return rgb;
             }
 
+            // VideoArtEffectShader uses this sampler abstraction for its edge-aware
+            // analysis. The shared module intentionally leaves the source binding to each host.
+            vec4 samplePreviewSource(vec2 uv) {
+                return texture(uImageTexture, clamp(uv, vec2(0.0), vec2(1.0)));
+            }
+
             ${VideoArtEffectShader.GLSL}
 
             void main() {
@@ -803,13 +822,25 @@ private class VideoLutShaderProgram(
     private var hasPendingUpdate = false
 
     init {
-        val vertexShader = GlUtils.compileShader(GLES30.GL_VERTEX_SHADER, VERTEX_SHADER)
-        val fragmentShader = GlUtils.compileShader(GLES30.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
-        programId = GlUtils.linkProgram(vertexShader, fragmentShader)
-        GLES30.glDeleteShader(vertexShader)
-        GLES30.glDeleteShader(fragmentShader)
+        var vertexShader = 0
+        var fragmentShader = 0
+        try {
+            vertexShader = GlUtils.compileShader(GLES30.GL_VERTEX_SHADER, VERTEX_SHADER)
+            check(vertexShader != 0) { "Video LUT vertex shader compilation failed" }
+
+            fragmentShader = GlUtils.compileShader(GLES30.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
+            check(fragmentShader != 0) { "Video LUT fragment shader compilation failed" }
+
+            programId = GlUtils.linkProgram(vertexShader, fragmentShader)
+            check(programId != 0) { "Video LUT shader program linking failed" }
+        } finally {
+            if (vertexShader != 0) GLES30.glDeleteShader(vertexShader)
+            if (fragmentShader != 0) GLES30.glDeleteShader(fragmentShader)
+        }
+
         positionVbo = GlUtils.createBuffer(positionBuffer)
         texCoordVbo = GlUtils.createBuffer(texCoordBuffer)
+        check(positionVbo != 0 && texCoordVbo != 0) { "Unable to allocate video LUT vertex buffers" }
 
         val version = GLES30.glGetString(GLES30.GL_VERSION)
         isGles3Context = version != null && version.contains("OpenGL ES 3")
