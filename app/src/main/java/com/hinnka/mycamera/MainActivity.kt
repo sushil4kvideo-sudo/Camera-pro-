@@ -726,18 +726,79 @@ fun NavigationHost(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    var navigationActionInProgress by remember { mutableStateOf(false) }
+
+    // A back gesture, toolbar action and pager disposal can arrive in the same frame.
+    // Keep navigation single-flight and release the guard only after the destination changes.
+    LaunchedEffect(currentRoute) {
+        navigationActionInProgress = false
+    }
+
     val handleGalleryBack: () -> Unit = {
-        if (externalGalleryReviewReturnToCaller) {
-            onExternalGalleryReviewBack()
-        } else {
-            navController.popBackStack()
+        if (!navigationActionInProgress) {
+            navigationActionInProgress = true
+            if (externalGalleryReviewReturnToCaller) {
+                onExternalGalleryReviewBack()
+            } else {
+                val routeBeforePop = navController.currentBackStackEntry?.destination?.route
+                val popped = runCatching { navController.popBackStack() }
+                    .onFailure {
+                        PLog.w("NavigationHost", "Back-stack pop raced with another navigation; using safe fallback.", it)
+                    }
+                    .getOrDefault(false)
+                if (!popped) {
+                    navigationActionInProgress = false
+                    if (routeBeforePop != Routes.CAMERA) {
+                        runCatching {
+                            navController.navigate(Routes.CAMERA) {
+                                popUpTo(Routes.CAMERA) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        }.onFailure {
+                            PLog.e("NavigationHost", "Unable to return to camera after back-stack recovery.", it)
+                        }
+                    }
+                }
+            }
         }
     }
+
     val returnToGallery: () -> Unit = {
-        if (!navController.popBackStack(Routes.GALLERY, inclusive = false)) {
-            navController.navigate(Routes.GALLERY) {
-                popUpTo(Routes.CAMERA)
-                launchSingleTop = true
+        if (!navigationActionInProgress) {
+            val routeNow = navController.currentBackStackEntry?.destination?.route
+            if (routeNow != Routes.GALLERY) {
+                navigationActionInProgress = true
+                val previousRoute = navController.previousBackStackEntry?.destination?.route
+                if (routeNow == Routes.PHOTO_DETAIL && previousRoute == Routes.GALLERY) {
+                    // Pop only the actual top entry. Never ask NavController to pop to a
+                    // non-top route while predictive back/Compose teardown is in progress.
+                    val popped = runCatching { navController.popBackStack() }
+                        .onFailure {
+                            PLog.w("NavigationHost", "Gallery return pop raced with navigation; navigating to gallery root.", it)
+                        }
+                        .getOrDefault(false)
+                    if (!popped) {
+                        navigationActionInProgress = false
+                        runCatching {
+                            navController.navigate(Routes.GALLERY) {
+                                popUpTo(Routes.CAMERA) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        }.onFailure {
+                            PLog.e("NavigationHost", "Unable to recover gallery destination.", it)
+                        }
+                    }
+                } else {
+                    runCatching {
+                        navController.navigate(Routes.GALLERY) {
+                            popUpTo(Routes.CAMERA) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    }.onFailure {
+                        navigationActionInProgress = false
+                        PLog.e("NavigationHost", "Unable to navigate to gallery.", it)
+                    }
+                }
             }
         }
     }
