@@ -23,6 +23,7 @@ internal data class PreviewColorShaderVariant(
     val includeEnginePreview: Boolean = false,
     val includeChromaticAberration: Boolean = false,
     val includeColorRecipe: Boolean = true,
+    val includeVideoArtEffects: Boolean = false,
 ) {
     companion object {
         fun forPass(
@@ -48,6 +49,7 @@ internal data class PreviewColorShaderVariant(
                 includeSharpening = abs(params.sharpness) > 0.0001f,
                 includeChromaticAberration = params.chromaticAberration > 0.001f,
                 includeColorRecipe = !params.isDefault(includeWashedOutRecovery = false),
+                includeVideoArtEffects = VideoArtEffect.fromKey(params.videoArtEffect) != VideoArtEffect.OFF,
             )
         }
 
