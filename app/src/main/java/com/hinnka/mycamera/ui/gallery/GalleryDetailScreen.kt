@@ -2583,6 +2583,7 @@ private fun VideoDetailPlayer(
     var mainPlaybackUri by remember(photo.id, mediaUri) { mutableStateOf(mediaUri) }
     var isMainPlaybackReady by remember(photo.id, mediaUri) { mutableStateOf(false) }
     var hasRetriedOriginalPrimarySource by remember(photo.id, mediaUri) { mutableStateOf(false) }
+    var hasRenderedPrimaryFrame by remember(photo.id, mediaUri) { mutableStateOf(false) }
     val latestMainPlaybackUri = rememberUpdatedState(mainPlaybackUri)
     val ultraWideFile = remember(photo.id, mediaUri) {
         SpatialVideoStore.ultraWideFile(context, mediaUri)
@@ -2713,6 +2714,7 @@ private fun VideoDetailPlayer(
                 }
 
                 override fun onRenderedFirstFrame() {
+                    hasRenderedPrimaryFrame = true
                     PLog.i(
                         "VideoDetailPlayer",
                         "Primary video rendered first frame: " +
@@ -2818,6 +2820,7 @@ private fun VideoDetailPlayer(
         if (!isActive || !isMainPlaybackReady) return@LaunchedEffect
         delay(150)
         hasRetriedOriginalPrimarySource = false
+        hasRenderedPrimaryFrame = false
         PLog.i(
             "VideoDetailPlayer",
             "Preparing primary Special Video playback: uri=$mainPlaybackUri, " +
@@ -2826,6 +2829,33 @@ private fun VideoDetailPlayer(
         primary.setMediaItem(MediaItem.fromUri(mainPlaybackUri))
         primary.prepare()
         primary.playWhenReady = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+        // Some decoder failures on multi-track/isolated MP4s do not surface as a Player error:
+        // the player can become READY and advance its controls while no video frame is rendered.
+        // Do one bounded fallback to the original container instead of leaving a permanent black
+        // preview at 00:00. Never run this against ordinary or externally shared videos.
+        delay(2_500L)
+        if (
+            isActive &&
+            mainPlaybackUri != mediaUri &&
+            !hasRenderedPrimaryFrame &&
+            !hasRetriedOriginalPrimarySource &&
+            primary.playbackState == Player.STATE_READY
+        ) {
+            hasRetriedOriginalPrimarySource = true
+            PLog.w(
+                "VideoDetailPlayer",
+                "No first frame from isolated Special Video 1x track after 2500ms; " +
+                    "retrying original multi-track URI=$mediaUri",
+            )
+            runCatching {
+                primary.setMediaItem(MediaItem.fromUri(mediaUri))
+                primary.prepare()
+                primary.playWhenReady = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            }.onFailure { error ->
+                PLog.e("VideoDetailPlayer", "No-frame fallback to original video failed.", error)
+            }
+        }
     }
 
     // Prepare every available companion before the user requests that lens.
