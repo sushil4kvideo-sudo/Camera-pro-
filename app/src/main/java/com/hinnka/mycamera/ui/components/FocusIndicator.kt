@@ -37,6 +37,49 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+// Keep the focus-box-height portion of the rail deliberately precise.
+// The outer portions cover more EV range so large corrections remain quick.
+private const val EXPOSURE_SLOW_ZONE_START = 0.18f
+private const val EXPOSURE_SLOW_ZONE_END = 0.82f
+private const val EXPOSURE_SLOW_ZONE_VALUE_START = 0.275f
+private const val EXPOSURE_SLOW_ZONE_VALUE_END = 0.725f
+
+private fun exposureTrackProgressToValueProgress(trackProgress: Float): Float {
+    val progress = trackProgress.coerceIn(0f, 1f)
+    return when {
+        progress < EXPOSURE_SLOW_ZONE_START ->
+            progress / EXPOSURE_SLOW_ZONE_START * EXPOSURE_SLOW_ZONE_VALUE_START
+        progress <= EXPOSURE_SLOW_ZONE_END ->
+            EXPOSURE_SLOW_ZONE_VALUE_START +
+                (progress - EXPOSURE_SLOW_ZONE_START) /
+                (EXPOSURE_SLOW_ZONE_END - EXPOSURE_SLOW_ZONE_START) *
+                (EXPOSURE_SLOW_ZONE_VALUE_END - EXPOSURE_SLOW_ZONE_VALUE_START)
+        else ->
+            EXPOSURE_SLOW_ZONE_VALUE_END +
+                (progress - EXPOSURE_SLOW_ZONE_END) /
+                (1f - EXPOSURE_SLOW_ZONE_END) *
+                (1f - EXPOSURE_SLOW_ZONE_VALUE_END)
+    }.coerceIn(0f, 1f)
+}
+
+private fun exposureValueProgressToTrackProgress(valueProgress: Float): Float {
+    val progress = valueProgress.coerceIn(0f, 1f)
+    return when {
+        progress < EXPOSURE_SLOW_ZONE_VALUE_START ->
+            progress / EXPOSURE_SLOW_ZONE_VALUE_START * EXPOSURE_SLOW_ZONE_START
+        progress <= EXPOSURE_SLOW_ZONE_VALUE_END ->
+            EXPOSURE_SLOW_ZONE_START +
+                (progress - EXPOSURE_SLOW_ZONE_VALUE_START) /
+                (EXPOSURE_SLOW_ZONE_VALUE_END - EXPOSURE_SLOW_ZONE_VALUE_START) *
+                (EXPOSURE_SLOW_ZONE_END - EXPOSURE_SLOW_ZONE_START)
+        else ->
+            EXPOSURE_SLOW_ZONE_END +
+                (progress - EXPOSURE_SLOW_ZONE_VALUE_END) /
+                (1f - EXPOSURE_SLOW_ZONE_VALUE_END) *
+                (1f - EXPOSURE_SLOW_ZONE_END)
+    }.coerceIn(0f, 1f)
+}
+
 /**
  * 对焦指示器
  */
@@ -69,6 +112,7 @@ fun FocusIndicator(
     val currentOnFocusPointMove by rememberUpdatedState(onFocusPointMove)
     val currentOnMeteringPointMerge by rememberUpdatedState(onMeteringPointMerge)
     val currentExposureCompensationRange by rememberUpdatedState(exposureCompensationRange)
+    val currentExposureCompensation by rememberUpdatedState(exposureCompensation)
     val currentIsExposureAdjustmentEnabled by rememberUpdatedState(isExposureAdjustmentEnabled)
     val currentOnExposureCompensationChange by rememberUpdatedState(onExposureCompensationChange)
     val textMeasurer = rememberTextMeasurer()
@@ -104,17 +148,9 @@ fun FocusIndicator(
     )
     
     // 颜色
-    // Keep the dedicated eye-tracking reticle yellow; manual AF retains its
-    // existing green/red success feedback and white idle state.
-    val color = if (source == FocusPointSource.EYE) {
-        Color(0xFFFFD54F)
-    } else {
-        when (focusSuccess) {
-            true -> Color.Green
-            false -> Color.Red
-            else -> Color.White
-        }
-    }
+    // Keep the manual focus brackets consistently white; eye tracking keeps
+    // its distinct yellow reticle.
+    val color = if (source == FocusPointSource.EYE) Color(0xFFFFD54F) else Color.White
 
     LaunchedEffect(position, isExposureSliderDragging) {
         if (position != null) {
@@ -185,17 +221,33 @@ fun FocusIndicator(
                                 val range = currentExposureCompensationRange
                                 fun updateExposure(pointerY: Float) {
                                     val height = (sliderBottom - sliderTop).coerceAtLeast(1f)
-                                    val progress = ((sliderBottom - pointerY) / height).coerceIn(0f, 1f)
+                                    val trackProgress = ((sliderBottom - pointerY) / height).coerceIn(0f, 1f)
+                                    val valueProgress = exposureTrackProgressToValueProgress(trackProgress)
                                     val value = (
-                                        range.first + progress * (range.last - range.first)
+                                        range.first + valueProgress * (range.last - range.first)
                                     ).roundToInt().coerceIn(range.first, range.last)
                                     currentOnExposureCompensationChange(value)
                                 }
+
+                                // A tap on the EV control is the quick Auto/0 EV reset.
+                                // Dragging is required to make another fine exposure adjustment.
+                                down.consume()
+                                val dragStart = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                                    if (currentEvent.changes.count { it.pressed } == 1) change.consume()
+                                }
+                                if (dragStart == null) {
+                                    if (currentExposureCompensation != 0) {
+                                        currentOnExposureCompensationChange(0)
+                                    } else {
+                                        updateExposure(down.position.y)
+                                    }
+                                    return@awaitEachGesture
+                                }
+
                                 isExposureSliderDragging = true
                                 try {
-                                    down.consume()
-                                    updateExposure(down.position.y)
-                                    drag(down.id) { change ->
+                                    updateExposure(dragStart.position.y)
+                                    drag(dragStart.id) { change ->
                                         if (change.pressed) {
                                             change.consume()
                                             updateExposure(change.position.y)
@@ -354,11 +406,12 @@ fun FocusIndicator(
                         .coerceAtMost((size.height - 12.dp.toPx()).coerceAtLeast(12.dp.toPx()))
                     if (trackBottom > trackTop) {
                         val range = exposureCompensationRange
-                        val progress = (
+                        val valueProgress = (
                             (exposureCompensation - range.first).toFloat() /
                                 (range.last - range.first).toFloat()
                             ).coerceIn(0f, 1f)
-                        val thumbY = trackBottom - progress * (trackBottom - trackTop)
+                        val trackProgress = exposureValueProgressToTrackProgress(valueProgress)
+                        val thumbY = trackBottom - trackProgress * (trackBottom - trackTop)
                         val railColor = Color.White.copy(alpha = 0.72f * alpha)
                         val thumbRadius = 9.dp.toPx()
                         val thumbGap = thumbRadius + 2.dp.toPx()
@@ -378,17 +431,6 @@ fun FocusIndicator(
                                 strokeWidth = 2.dp.toPx(),
                             )
                         }
-                        drawCircle(
-                            color = Color.Black.copy(alpha = 0.72f * alpha),
-                            radius = thumbRadius,
-                            center = Offset(sliderX, thumbY),
-                        )
-                        drawCircle(
-                            color = Color.White.copy(alpha = alpha),
-                            radius = thumbRadius,
-                            center = Offset(sliderX, thumbY),
-                            style = Stroke(width = 1.5.dp.toPx()),
-                        )
                         val sunCenter = Offset(sliderX, thumbY)
                         val rayInner = 5.5.dp.toPx()
                         val rayOuter = 8.dp.toPx()
