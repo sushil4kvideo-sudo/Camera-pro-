@@ -3168,6 +3168,9 @@ private fun VideoDetailPlayer(
 
                 val durationMs = primary.duration
                 if (durationMs <= 0L || primary.mediaItemCount == 0) {
+                    // Invalid/unknown timelines are still consumed once. Repeated STATE_ENDED
+                    // callbacks must not create a seek/log loop when a provider reports 0 ms.
+                    eosHandled = true
                     PLog.w(
                         "VideoDetailPlayer",
                         "Ignoring Special Video EOS with invalid timeline: durationMs=$durationMs, " +
