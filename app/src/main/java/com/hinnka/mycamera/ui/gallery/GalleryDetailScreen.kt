@@ -2582,6 +2582,8 @@ private fun VideoDetailPlayer(
     }
     var mainPlaybackUri by remember(photo.id, mediaUri) { mutableStateOf(mediaUri) }
     var isMainPlaybackReady by remember(photo.id, mediaUri) { mutableStateOf(false) }
+    var hasRetriedOriginalPrimarySource by remember(photo.id, mediaUri) { mutableStateOf(false) }
+    val latestMainPlaybackUri = rememberUpdatedState(mainPlaybackUri)
     val ultraWideFile = remember(photo.id, mediaUri) {
         SpatialVideoStore.ultraWideFile(context, mediaUri)
     }
@@ -2701,10 +2703,61 @@ private fun VideoDetailPlayer(
             setVideoEffects(listOf(videoLutEffect))
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
-                    PLog.d("VideoDetailPlayer", "Primary player state changed: $state")
+                    PLog.d(
+                        "VideoDetailPlayer",
+                        "Primary player state changed: state=$state, " +
+                            "positionMs=$currentPosition, durationMs=$duration, " +
+                            "source=${currentMediaItem?.localConfiguration?.uri}",
+                    )
                 }
+
+                override fun onRenderedFirstFrame() {
+                    PLog.i(
+                        "VideoDetailPlayer",
+                        "Primary video rendered first frame: source=${currentMediaItem?.localConfiguration?.uri}",
+                    )
+                }
+
+                override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                    PLog.i(
+                        "VideoDetailPlayer",
+                        "Primary decoded video size: ${videoSize.width}x${videoSize.height}, " +
+                            "pixelRatio=${videoSize.pixelWidthHeightRatio}",
+                    )
+                }
+
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    PLog.w("VideoDetailPlayer", "Primary ExoPlayer error.", error)
+                    val isolatedSource = latestMainPlaybackUri.value != mediaUri
+                    if (isolatedSource && !hasRetriedOriginalPrimarySource) {
+                        hasRetriedOriginalPrimarySource = true
+                        PLog.e(
+                            "VideoDetailPlayer",
+                            "Isolated Special Video 1x playback failed " +
+                                "(errorCode=${error.errorCode}, name=${error.errorCodeName}); " +
+                                "retrying original multi-track MP4 URI=$mediaUri",
+                            error,
+                        )
+                        runCatching {
+                            this@apply.setMediaItem(MediaItem.fromUri(mediaUri))
+                            this@apply.prepare()
+                            this@apply.playWhenReady =
+                                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        }.onFailure { retryError ->
+                            PLog.e(
+                                "VideoDetailPlayer",
+                                "Original Special Video playback retry failed.",
+                                retryError,
+                            )
+                        }
+                    } else {
+                        PLog.e(
+                            "VideoDetailPlayer",
+                            "Primary ExoPlayer playback failed: " +
+                                "errorCode=${error.errorCode}, name=${error.errorCodeName}, " +
+                                "source=${currentMediaItem?.localConfiguration?.uri}",
+                            error,
+                        )
+                    }
                 }
             })
         }
@@ -2762,6 +2815,12 @@ private fun VideoDetailPlayer(
         val primary = exoPlayer ?: return@LaunchedEffect
         if (!isActive || !isMainPlaybackReady) return@LaunchedEffect
         delay(150)
+        hasRetriedOriginalPrimarySource = false
+        PLog.i(
+            "VideoDetailPlayer",
+            "Preparing primary Special Video playback: uri=$mainPlaybackUri, " +
+                "isExtractedTrack=${mainPlaybackUri != mediaUri}",
+        )
         primary.setMediaItem(MediaItem.fromUri(mainPlaybackUri))
         primary.prepare()
         primary.playWhenReady = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
