@@ -93,12 +93,19 @@ object PhotoCaptureCrashLogger {
         val diagnosticsHandler = Thread.UncaughtExceptionHandler { thread, error ->
             runCatching {
                 synchronized(lock) {
-                    writeCrashReportLocked(
+                    val persisted = writeCrashReportLocked(
                         cause = "Uncaught " + error.javaClass.name + ": " + (error.message ?: "no message"),
                         threadName = thread.name,
                         throwable = error,
                         exitDetails = null,
                     )
+                    // The fatal report now contains the active capture trace. Remove the
+                    // marker so the next launch does not replace its real stack trace
+                    // with a generic "capture interrupted" report.
+                    if (persisted) {
+                        activeCaptureIds.clear()
+                        persistActiveMarkerLocked()
+                    }
                 }
             }.onFailure { loggingError ->
                 Log.e(TAG, "Could not persist fatal crash diagnostics", loggingError)
@@ -225,13 +232,28 @@ object PhotoCaptureCrashLogger {
             return
         }
 
-        writeCrashReportLocked(
-            cause = "The previous app process ended before the photo capture finished.",
-            threadName = "previous process",
-            throwable = null,
-            exitDetails = latestProcessExitInfo()?.let(::formatProcessExit),
-            captureIds = ids,
-        )
+        val exitInfo = latestProcessExitInfo()
+        val priorReport = readReportLocked()
+        val reportFile = reportFile()?.takeIf { it.isFile }
+            ?: legacyReportFile()?.takeIf { it.isFile }
+        val priorReportMatchesThisExit = reportFile != null && exitInfo != null &&
+            abs(exitInfo.timestamp - reportFile.lastModified()) <= EXIT_REPORT_MATCH_WINDOW_MS
+
+        if (priorReportMatchesThisExit && !priorReport.isNullOrBlank()) {
+            // The uncaught-exception handler already saved the useful fatal stack.
+            // Keep it instead of replacing it with a less useful interruption summary.
+            if (reportHash(priorReport) != preferences().getString(PREF_ACKNOWLEDGED_HASH, null)) {
+                _pendingCrashReport.value = priorReport
+            }
+        } else {
+            writeCrashReportLocked(
+                cause = "The previous app process ended before the photo capture finished.",
+                threadName = "previous process",
+                throwable = null,
+                exitDetails = exitInfo?.let(::formatProcessExit),
+                captureIds = ids,
+            )
+        }
         activeCaptureIds.clear()
         marker.delete()
     }
@@ -342,8 +364,8 @@ object PhotoCaptureCrashLogger {
         throwable: Throwable?,
         exitDetails: String?,
         captureIds: List<String> = activeCaptureIds.toList(),
-    ) {
-        if (app == null) return
+    ): Boolean {
+        if (app == null) return false
 
         val photoTrace = traceFile()?.let {
             runCatching { it.readText(Charsets.UTF_8) }.getOrDefault("Unable to read photo capture trace.")
@@ -386,15 +408,16 @@ object PhotoCaptureCrashLogger {
             appendLine("========== END DIAGNOSTIC REPORT ==========")
         }.take(MAX_REPORT_CHARS)
 
-        val destination = reportFile() ?: return
+        val destination = reportFile() ?: return false
         try {
             writeDurableText(destination, report)
         } catch (error: Exception) {
             Log.e(TAG, "Unable to persist app crash diagnostic report", error)
-            return
+            return false
         }
         _pendingCrashReport.value = report
         Log.e(TAG, "Crash diagnostic report saved to " + destination.absolutePath + ": " + cause)
+        return true
     }
 
     private fun appendPersistentLog(line: String) {
