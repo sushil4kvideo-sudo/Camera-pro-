@@ -124,9 +124,9 @@ private val GallerySheetSurface = Color(0xFF171717)
 private class VideoPreviewHandle {
     private var activeLease: Lease? = null
 
-    fun attach(vararg players: ExoPlayer): Lease {
+    fun attach(players: List<ExoPlayer>, playerViews: List<PlayerView>): Lease {
         release()
-        return Lease(players.toList()).also { activeLease = it }
+        return Lease(players.distinct(), playerViews.distinct()).also { activeLease = it }
     }
 
     fun release(lease: Lease) {
@@ -139,13 +139,31 @@ private class VideoPreviewHandle {
         activeLease = null
     }
 
-    class Lease(private val players: List<ExoPlayer>) {
+    class Lease(
+        private val players: List<ExoPlayer>,
+        private val playerViews: List<PlayerView>,
+    ) {
         private var isReleased = false
 
         fun release() {
             if (isReleased) return
             isReleased = true
-            players.forEach { player -> runCatching { player.release() } }
+
+            // Detach every TextureView/PlayerView before releasing its decoder. Otherwise
+            // Player.release() can wait for a surface detach that is still in Compose teardown.
+            playerViews.forEach { view ->
+                runCatching {
+                    view.keepScreenOn = false
+                    view.player = null
+                }
+            }
+            players.forEach { player ->
+                runCatching { player.pause() }
+                runCatching { player.clearVideoSurface() }
+                runCatching { player.stop() }
+                runCatching { player.clearMediaItems() }
+                runCatching { player.release() }
+            }
         }
     }
 }
@@ -2807,7 +2825,8 @@ private fun VideoDetailPlayer(
 
     DisposableEffect(exoPlayer, wideExoPlayer, telephotoExoPlayer, previewHandle) {
         val players = listOfNotNull(exoPlayer, wideExoPlayer, telephotoExoPlayer)
-        val lease = if (players.isNotEmpty()) previewHandle.attach(*players.toTypedArray()) else null
+        val playerViews = listOf(playerView, ultraWidePlayerView, telephotoPlayerView)
+        val lease = if (players.isNotEmpty()) previewHandle.attach(players, playerViews) else null
         onDispose {
             if (lease != null) previewHandle.release(lease)
         }
@@ -3120,6 +3139,8 @@ private fun VideoDetailPlayer(
             telephotoExoPlayer?.takeIf { isTelephotoPlayerReady && isTelephotoFeedSynced }
         )
 
+        var eosHandled = false
+
         fun mirrorCompanionPlayback(isPlaying: Boolean) {
             companions.forEach { companion ->
                 if (isPlaying) {
@@ -3137,22 +3158,37 @@ private fun VideoDetailPlayer(
 
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // A user-initiated replay starts a new playback cycle and may handle EOS again.
+                if (isPlaying) eosHandled = false
                 mirrorCompanionPlayback(isPlaying)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    primary.pause()
-                    companions.forEach { companion ->
-                        companion.pause()
-                        if (companion.mediaItemCount > 0) companion.seekTo(0L)
-                    }
-                    primary.seekTo(0L)
-                    PLog.i(
+                if (playbackState != Player.STATE_ENDED || eosHandled) return
+
+                val durationMs = primary.duration
+                if (durationMs <= 0L || primary.mediaItemCount == 0) {
+                    PLog.w(
                         "VideoDetailPlayer",
-                        "Gallery Special Video reached EOS; all synchronized feeds rewound."
+                        "Ignoring Special Video EOS with invalid timeline: durationMs=$durationMs, " +
+                            "mediaItemCount=${primary.mediaItemCount}"
                     )
+                    return
                 }
+
+                // STATE_ENDED can be observed more than once while synchronized feeds are
+                // seeking. Handle one EOS per play cycle, never once per frame/callback.
+                eosHandled = true
+                primary.pause()
+                companions.forEach { companion ->
+                    companion.pause()
+                    if (companion.mediaItemCount > 0) companion.seekTo(0L)
+                }
+                primary.seekTo(0L)
+                PLog.i(
+                    "VideoDetailPlayer",
+                    "Gallery Special Video reached EOS; one synchronized rewind completed."
+                )
             }
 
             override fun onPositionDiscontinuity(
