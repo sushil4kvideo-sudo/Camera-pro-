@@ -42,6 +42,10 @@ internal object VideoArtEffectShader {
     val GLSL = """
         const float VIDEO_ART_PI = 3.14159265359;
 
+        // The colour shader declares this sampler below the shared effect code.
+        // A prototype lets edge-aware effects inspect neighbouring source pixels.
+        vec4 samplePreviewSource(vec2 uv);
+
         float videoArtLuma(vec3 c) {
             return dot(c, vec3(0.2126, 0.7152, 0.0722));
         }
@@ -53,6 +57,33 @@ internal object VideoArtEffectShader {
         vec3 videoArtHsvToRgb(vec3 c) {
             vec3 p = abs(fract(c.xxx + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
             return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+        }
+
+        float videoArtDenoisedLuma(vec2 uv) {
+            // A small edge-aware cross filter suppresses sensor and codec speckle
+            // without blurring the strong contours that define the artistic looks.
+            vec2 texel = max(uTexelSize, vec2(1.0 / 8192.0));
+            vec2 safeUv = clamp(uv, vec2(0.0), vec2(1.0));
+            float center = videoArtLuma(samplePreviewSource(safeUv).rgb);
+            float weighted = center * 2.0;
+            float totalWeight = 2.0;
+
+            vec2 offsets[4] = vec2[4](
+                vec2(texel.x, 0.0),
+                vec2(-texel.x, 0.0),
+                vec2(0.0, texel.y),
+                vec2(0.0, -texel.y)
+            );
+            for (int i = 0; i < 4; ++i) {
+                float neighbour = videoArtLuma(
+                    samplePreviewSource(clamp(safeUv + offsets[i], vec2(0.0), vec2(1.0))).rgb
+                );
+                float difference = neighbour - center;
+                float rangeWeight = exp(-difference * difference * 320.0);
+                weighted += neighbour * rangeWeight;
+                totalWeight += rangeWeight;
+            }
+            return weighted / max(totalWeight, 0.0001);
         }
 
         vec2 transformVideoArtUv(vec2 uv, int effect) {
@@ -79,7 +110,12 @@ internal object VideoArtEffectShader {
             if (effect == 0) return source;
             vec3 color = clamp(source, 0.0, 1.0);
             float luma = videoArtLuma(color);
+            float analysisLuma = luma;
             float edge = length(vec2(dFdx(luma), dFdy(luma)));
+            if (effect == 4 || effect == 6 || effect == 9) {
+                analysisLuma = videoArtDenoisedLuma(uv);
+                edge = length(vec2(dFdx(analysisLuma), dFdy(analysisLuma)));
+            }
 
             // Vivid colors: selective saturation lift, with reduced boost on already vivid tones.
             if (effect == 1) {
@@ -115,10 +151,12 @@ internal object VideoArtEffectShader {
             // Comic book: hard posterized tones plus halftone dots and dark contours.
             if (effect == 4) {
                 vec3 poster = floor(color * 4.0 + 0.5) / 4.0;
-                vec2 dotUv = fract(uv * vec2(118.0, 74.0)) - 0.5;
-                float dots = 1.0 - smoothstep(0.08, 0.30, length(dotUv));
-                float contour = smoothstep(0.035, 0.11, edge);
-                poster *= mix(1.0, 0.66, dots * (1.0 - luma * 0.55));
+                vec2 dotUv = fract(uv * vec2(92.0, 58.0)) - 0.5;
+                float dotRadius = length(dotUv);
+                float dotAA = max(fwidth(dotRadius) * 1.25, 0.004);
+                float dots = 1.0 - smoothstep(0.22 - dotAA, 0.22 + dotAA, dotRadius);
+                float contour = smoothstep(0.028, 0.105, edge);
+                poster *= mix(1.0, 0.66, dots * (1.0 - analysisLuma * 0.55));
                 return clamp(mix(poster, vec3(0.025), contour * 0.85), 0.0, 1.0);
             }
 
@@ -134,10 +172,10 @@ internal object VideoArtEffectShader {
 
             // Neon edges: dark background with electric cyan/magenta edge illumination.
             if (effect == 6) {
-                float edgeMask = smoothstep(0.012, 0.085, edge);
+                float edgeMask = smoothstep(0.018, 0.095, edge);
                 vec3 neon = mix(vec3(0.02, 0.92, 1.0), vec3(1.0, 0.06, 0.68),
-                    smoothstep(0.15, 0.85, luma + edge));
-                float faintFill = luma * 0.055;
+                    smoothstep(0.15, 0.85, analysisLuma + edge));
+                float faintFill = analysisLuma * 0.055;
                 return clamp(vec3(faintFill) + neon * edgeMask * 1.35, 0.0, 1.0);
             }
 
@@ -145,7 +183,7 @@ internal object VideoArtEffectShader {
             if (effect == 7) {
                 float gain = pow(max(luma, 0.0), 0.62);
                 float grain = (videoArtHash(floor(uv * vec2(700.0, 420.0)) +
-                    floor(timeSeconds * 18.0)) - 0.5) * 0.08;
+                    floor(timeSeconds * 18.0)) - 0.5) * 0.035;
                 float vignette = 1.0 - 0.45 * smoothstep(0.28, 0.78,
                     length((uv - 0.5) * vec2(1.0, 0.9)));
                 return clamp(vec3(0.08, 0.88, 0.24) * (gain + grain) * vignette, 0.0, 1.0);
@@ -159,17 +197,23 @@ internal object VideoArtEffectShader {
                     dot(color, vec3(0.272, 0.534, 0.131))
                 );
                 float grain = (videoArtHash(floor(uv * vec2(820.0, 460.0)) +
-                    floor(timeSeconds * 12.0)) - 0.5) * 0.10;
+                    floor(timeSeconds * 12.0)) - 0.5) * 0.045;
                 float scratch = step(0.996, videoArtHash(vec2(floor(uv.x * 140.0), 7.0)));
                 return clamp(mix(color, sepia, 0.74) * 0.88 + grain - scratch * 0.24, 0.0, 1.0);
             }
 
-            // Pencil sketch: paper white, graphite contours and fine diagonal hatching.
+            // Pencil sketch: clean paper, soft graphite shading and stable contours.
+            // No fixed diagonal hatch or random grain: both exaggerate sensor noise.
             if (effect == 9) {
-                float contour = clamp(edge * 8.5, 0.0, 1.0);
-                float hatch = step(0.56, fract((uv.x + uv.y) * 210.0));
-                float graphite = clamp(1.0 - contour * 1.45 - hatch * (1.0 - luma) * 0.34, 0.0, 1.0);
-                return vec3(mix(0.96, graphite, 0.92));
+                float shadowTone = pow(clamp(1.0 - analysisLuma, 0.0, 1.0), 0.86);
+                float contour = smoothstep(0.010, 0.078, edge);
+                float graphite = clamp(
+                    0.985 - shadowTone * 0.38 - contour * 0.48,
+                    0.12,
+                    0.985
+                );
+                vec3 paper = vec3(0.986, 0.982, 0.968);
+                return clamp(mix(paper, vec3(graphite), 0.94), 0.0, 1.0);
             }
 
             // Pop art: bold four-tone palette with complementary channel remapping.

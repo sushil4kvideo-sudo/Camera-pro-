@@ -507,6 +507,11 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     @Volatile
     var lowRes: Float = 0f // 0.0 ~ 1.0
 
+    // Keep the video-only creative look in the preview renderer's parameter snapshot.
+    // Without this field, getCurrentRecipeParams() silently reset it to OFF.
+    @Volatile
+    private var videoArtEffectKey: String = VideoArtEffect.OFF.key
+
     @Volatile
     var halation: Float = 0f // 0.0 ~ 1.0
 
@@ -4451,6 +4456,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     private fun getCurrentRecipeParams(): com.hinnka.mycamera.model.ColorRecipeParams {
         return com.hinnka.mycamera.model.ColorRecipeParams(
             lutIntensity = lutIntensity,
+            videoArtEffect = videoArtEffectKey,
             exposure = exposure,
             contrast = contrast,
             saturation = saturation,
@@ -4540,6 +4546,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
      * 从 ColorRecipeParams 统一设置所有渲染参数
      */
     fun setRecipeParams(params: com.hinnka.mycamera.model.ColorRecipeParams) {
+        videoArtEffectKey = VideoArtEffect.fromKey(params.videoArtEffect).key
         lutIntensity = params.lutIntensity
         exposure = params.exposure
         contrast = params.contrast

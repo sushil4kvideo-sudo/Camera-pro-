@@ -42,6 +42,23 @@ class VideoArtEffectShaderActivationTest {
     }
 
     @Test
+    fun edgeBasedLooksUseDenoisedLuminanceAndCleanPencilShading() {
+        val variant = PreviewColorShaderVariant.forPass(
+            textureSource = PreviewColorTextureSource.TEXTURE_2D,
+            params = ColorRecipeParams(videoArtEffect = "pencil_sketch"),
+            lutConfig = null,
+            lutEnabled = false,
+            videoLogEnabled = false,
+        )
+
+        val shader = PreviewColorShader.source(variant)
+        assertTrue(shader.contains("float videoArtDenoisedLuma"))
+        assertTrue(shader.contains("analysisLuma = videoArtDenoisedLuma(uv)"))
+        assertTrue(shader.contains("float shadowTone = pow"))
+        assertFalse(shader.contains("float hatch = step"))
+    }
+
+    @Test
     fun unknownPersistedEffectKeyFallsBackToOff() {
         val variant = PreviewColorShaderVariant.forPass(
             textureSource = PreviewColorTextureSource.TEXTURE_2D,
