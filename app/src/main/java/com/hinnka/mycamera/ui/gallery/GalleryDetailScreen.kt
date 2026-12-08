@@ -2840,7 +2840,9 @@ private fun VideoDetailPlayer(
             mainPlaybackUri != mediaUri &&
             !hasRenderedPrimaryFrame &&
             !hasRetriedOriginalPrimarySource &&
-            primary.playbackState == Player.STATE_READY
+            primary.playWhenReady &&
+            (primary.playbackState == Player.STATE_READY ||
+                primary.playbackState == Player.STATE_BUFFERING)
         ) {
             hasRetriedOriginalPrimarySource = true
             PLog.w(
