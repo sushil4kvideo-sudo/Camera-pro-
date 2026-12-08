@@ -747,8 +747,16 @@ fun NavigationHost(
                     }
                     .getOrDefault(false)
                 if (!popped) {
+                    val routeAfterPop = navController.currentBackStackEntry?.destination?.route
                     navigationActionInProgress = false
-                    if (routeBeforePop != Routes.CAMERA) {
+                    // Another back handler may already have completed the detail -> gallery
+                    // transition. Do not turn that successful concurrent pop into a camera jump.
+                    val anotherHandlerReturnedToGallery =
+                        routeBeforePop != Routes.GALLERY && routeAfterPop == Routes.GALLERY
+                    if (!anotherHandlerReturnedToGallery &&
+                        routeBeforePop != Routes.CAMERA &&
+                        routeAfterPop != Routes.CAMERA
+                    ) {
                         runCatching {
                             navController.navigate(Routes.CAMERA) {
                                 popUpTo(Routes.CAMERA) { inclusive = false }
