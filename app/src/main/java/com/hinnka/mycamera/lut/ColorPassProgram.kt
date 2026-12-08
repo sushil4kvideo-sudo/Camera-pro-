@@ -66,6 +66,7 @@ internal data class ColorPassLocations(
 
 internal class PreviewColorProgramCache {
     private val programs = mutableMapOf<PreviewColorShaderVariant, ColorPassLocations>()
+    private val unsupportedArtVariants = mutableSetOf<PreviewColorShaderVariant>()
     private val logInput = LogInputGl()
 
     fun bindLogInput(locations: ColorPassLocations) {
@@ -73,8 +74,30 @@ internal class PreviewColorProgramCache {
     }
 
     fun get(variant: PreviewColorShaderVariant): ColorPassLocations? {
-        programs[variant]?.let { return it }
+        val resolvedVariant = if (
+            variant.includeVideoArtEffects && variant in unsupportedArtVariants
+        ) {
+            variant.copy(includeVideoArtEffects = false)
+        } else {
+            variant
+        }
+        programs[resolvedVariant]?.let { return it }
 
+        val locations = compile(resolvedVariant)
+        if (locations != null) return locations
+
+        if (resolvedVariant.includeVideoArtEffects) {
+            unsupportedArtVariants += resolvedVariant
+            PLog.e(
+                TAG,
+                "Video art shader unavailable on this GLES device; retrying with safe preview shader",
+            )
+            return get(resolvedVariant.copy(includeVideoArtEffects = false))
+        }
+        return null
+    }
+
+    private fun compile(variant: PreviewColorShaderVariant): ColorPassLocations? {
         val vertexShader = GlUtils.compileShader(GLES30.GL_VERTEX_SHADER, Shaders.VERTEX_SHADER)
         val fragmentShader = GlUtils.compileShader(
             GLES30.GL_FRAGMENT_SHADER,
@@ -105,11 +128,13 @@ internal class PreviewColorProgramCache {
         logInput.release()
         programs.values.forEach { GlUtils.deleteProgram(it.programId) }
         programs.clear()
+        unsupportedArtVariants.clear()
     }
 
     fun reset() {
         logInput.reset()
         programs.clear()
+        unsupportedArtVariants.clear()
     }
 
     private fun queryLocations(program: Int, variant: PreviewColorShaderVariant): ColorPassLocations {
