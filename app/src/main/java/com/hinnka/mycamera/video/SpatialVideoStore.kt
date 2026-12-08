@@ -106,7 +106,7 @@ object SpatialVideoStore {
         val source = MediaExtractor()
         try {
             setExtractorDataSource(context, source, primaryVideoUri)
-            val trackMap = readLensTrackMap(source) ?: return null
+            val trackMap = resolveLensTrackMap(source) ?: return null
             if (!isVideoTrack(source, trackMap.main)) {
                 PLog.w(TAG, "Special Video lens map points to an invalid 1x track: " + trackMap.main)
                 return null
@@ -162,7 +162,7 @@ object SpatialVideoStore {
         val source = MediaExtractor()
         try {
             setExtractorDataSource(context, source, primaryVideoUri)
-            val trackMap = readLensTrackMap(source)
+            val trackMap = resolveLensTrackMap(source)
             if (trackMap == null) {
                 PLog.w(TAG, "No Photon multi-lens track map in " + primaryVideoUri)
                 return CompanionFiles(wideDestination.takeIf { wideReady }, telephotoDestination.takeIf { telephotoReady })
@@ -534,6 +534,37 @@ object SpatialVideoStore {
         } finally {
             runCatching { extractor.release() }
         }
+    }
+
+    /**
+     * The finalizer deliberately adds video tracks in this order: 1x, 0.5x, optional 3.5x.
+     * Some Android extractors omit application-defined metadata tracks. In that case, recover
+     * the deterministic video-track map rather than silently sending the multi-track container
+     * straight to ExoPlayer, which may choose an unintended lens track.
+     */
+    private fun resolveLensTrackMap(extractor: MediaExtractor): LensTrackMap? {
+        val stored = readLensTrackMap(extractor)
+        if (stored != null &&
+            isVideoTrack(extractor, stored.main) &&
+            isVideoTrack(extractor, stored.ultraWide) &&
+            (stored.telephoto < 0 || isVideoTrack(extractor, stored.telephoto))
+        ) {
+            return stored
+        }
+
+        val videoTracks = (0 until extractor.trackCount).filter { isVideoTrack(extractor, it) }
+        if (videoTracks.size < 2) return null
+        val fallback = LensTrackMap(
+            main = videoTracks[0],
+            ultraWide = videoTracks[1],
+            telephoto = videoTracks.getOrNull(2) ?: -1,
+        )
+        PLog.w(
+            TAG,
+            "Special Video metadata map unavailable; using deterministic video-track order: " +
+                "main=${fallback.main}, ultraWide=${fallback.ultraWide}, telephoto=${fallback.telephoto}",
+        )
+        return fallback
     }
 
     private fun readLensTrackMap(extractor: MediaExtractor): LensTrackMap? {
