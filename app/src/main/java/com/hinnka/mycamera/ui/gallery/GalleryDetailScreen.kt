@@ -2706,15 +2706,17 @@ private fun VideoDetailPlayer(
                     PLog.d(
                         "VideoDetailPlayer",
                         "Primary player state changed: state=$state, " +
-                            "positionMs=$currentPosition, durationMs=$duration, " +
-                            "source=${currentMediaItem?.localConfiguration?.uri}",
+                            "positionMs=${this@apply.currentPosition}, " +
+                            "durationMs=${this@apply.duration}, " +
+                            "source=${this@apply.currentMediaItem?.localConfiguration?.uri}",
                     )
                 }
 
                 override fun onRenderedFirstFrame() {
                     PLog.i(
                         "VideoDetailPlayer",
-                        "Primary video rendered first frame: source=${currentMediaItem?.localConfiguration?.uri}",
+                        "Primary video rendered first frame: " +
+                            "source=${this@apply.currentMediaItem?.localConfiguration?.uri}",
                     )
                 }
 
@@ -2754,7 +2756,7 @@ private fun VideoDetailPlayer(
                             "VideoDetailPlayer",
                             "Primary ExoPlayer playback failed: " +
                                 "errorCode=${error.errorCode}, name=${error.errorCodeName}, " +
-                                "source=${currentMediaItem?.localConfiguration?.uri}",
+                                "source=${this@apply.currentMediaItem?.localConfiguration?.uri}",
                             error,
                         )
                     }
