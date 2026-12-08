@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
@@ -1709,34 +1710,97 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun loadThumbnail(photo: MediaData): Bitmap? {
         val context = getApplication<Application>()
-        return try {
-            if (photo.isRawLikeMedia()) {
-                return GalleryManager.loadBitmap(context, photo.thumbnailUri, maxEdge = 512, preserveHdr = false)
-            }
-            if (photo.thumbnailUri.scheme == "content") {
-                context.contentResolver.loadThumbnail(photo.thumbnailUri, android.util.Size(512, 512), null)
-            } else {
-                val inputStream = context.contentResolver.openInputStream(photo.thumbnailUri)
-                val options = BitmapFactory.Options().apply {
-                    // PhotonCamera thumbnails are 512x512, no need to downsample much, but safe is better
-                    inJustDecodeBounds = true
-                    BitmapFactory.decodeStream(inputStream, null, this)
-                    inputStream?.close()
 
-                    inSampleSize = 1
-                    if (outWidth > 1024 || outHeight > 1024) {
-                        inSampleSize = 2
+        if (photo.isRawLikeMedia()) {
+            val rawThumbnail = runCatching {
+                GalleryManager.loadBitmap(
+                    context,
+                    photo.thumbnailUri,
+                    maxEdge = 512,
+                    preserveHdr = false
+                )
+            }.onFailure {
+                PLog.w(TAG, "RAW thumbnail decode failed for ${photo.id}; trying the source media.", it)
+            }.getOrNull()
+            if (rawThumbnail != null) return rawThumbnail
+        } else {
+            val decodedThumbnail = runCatching {
+                if (photo.thumbnailUri.scheme == "content") {
+                    context.contentResolver.loadThumbnail(
+                        photo.thumbnailUri,
+                        android.util.Size(512, 512),
+                        null
+                    )
+                } else {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(photo.thumbnailUri)?.use { input ->
+                        BitmapFactory.decodeStream(input, null, bounds)
                     }
-                    inJustDecodeBounds = false
+                    val options = BitmapFactory.Options().apply {
+                        inSampleSize = if (bounds.outWidth > 1024 || bounds.outHeight > 1024) 2 else 1
+                    }
+                    context.contentResolver.openInputStream(photo.thumbnailUri)?.use { input ->
+                        BitmapFactory.decodeStream(input, null, options)
+                    }
                 }
-                val inputStream2 = context.contentResolver.openInputStream(photo.thumbnailUri)
-                val bitmap = BitmapFactory.decodeStream(inputStream2, null, options)
-                inputStream2?.close()
-                bitmap
+            }.onFailure {
+                // Some MediaStore providers throw ImageDecoder.DecodeException from loadThumbnail.
+                PLog.w(TAG, "Provider thumbnail decode failed for ${photo.id}; trying a source-frame fallback.", it)
+            }.getOrNull()
+            if (decodedThumbnail != null) return decodedThumbnail
+        }
+
+        val sourceUri = photo.sourceUri ?: photo.uri
+        val fallback = if (photo.isVideo) {
+            loadVideoThumbnailFrame(context, sourceUri)
+        } else {
+            runCatching {
+                GalleryManager.loadBitmap(
+                    context,
+                    sourceUri,
+                    maxEdge = 512,
+                    preserveHdr = false
+                )
+            }.onFailure {
+                PLog.w(TAG, "Source image thumbnail fallback failed for ${photo.id}.", it)
+            }.getOrNull()
+        }
+
+        if (fallback == null) {
+            PLog.w(TAG, "No decodable thumbnail or source frame is available for ${photo.id}; caller should show placeholder.")
+        } else {
+            PLog.i(TAG, "Loaded fallback source thumbnail for ${photo.id}.")
+        }
+        return fallback
+    }
+
+    private fun loadVideoThumbnailFrame(context: android.content.Context, uri: Uri): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val frame = retriever.getFrameAtTime(
+                0L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            ) ?: return null
+
+            val scale = minOf(1f, 512f / maxOf(frame.width, frame.height).coerceAtLeast(1))
+            if (scale >= 1f) {
+                frame
+            } else {
+                val scaled = Bitmap.createScaledBitmap(
+                    frame,
+                    (frame.width * scale).toInt().coerceAtLeast(1),
+                    (frame.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled !== frame && !frame.isRecycled) frame.recycle()
+                scaled
             }
-        } catch (e: Exception) {
-            PLog.w(TAG, "Failed to load thumbnail for ${photo.id}", e)
+        } catch (error: Exception) {
+            PLog.w(TAG, "MediaMetadataRetriever thumbnail fallback failed for $uri.", error)
             null
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 
