@@ -519,7 +519,7 @@ object SpatialVideoStore {
             val videoTracks = (0 until extractor.trackCount).filter { index ->
                 extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
             }
-            val map = readLensTrackMap(extractor)
+            val map = resolveLensTrackMap(extractor)
             val allVideoTracksPlayable = videoTracks.isNotEmpty() &&
                 videoTracks.all { probeVideoTrack(extractor, it) != null }
             allVideoTracksPlayable &&
