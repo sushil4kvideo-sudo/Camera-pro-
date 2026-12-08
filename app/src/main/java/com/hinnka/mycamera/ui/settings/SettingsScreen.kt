@@ -160,6 +160,7 @@ import com.hinnka.mycamera.ui.camera.LutEditBottomSheet
 import com.hinnka.mycamera.ui.camera.LutEditorTarget
 import com.hinnka.mycamera.ui.camera.autoRotate
 import com.hinnka.mycamera.ui.components.LogViewerDialog
+import com.hinnka.mycamera.ui.components.PhotoCaptureCrashDialog
 import com.hinnka.mycamera.ui.components.PaymentDialog
 import com.hinnka.mycamera.ui.components.DepthModelDownloadDialog
 import com.hinnka.mycamera.ui.components.SliderSettingItem
@@ -170,6 +171,7 @@ import com.hinnka.mycamera.ui.components.rawDcpLensOptions
 import com.hinnka.mycamera.ui.components.rememberBackgroundPainter
 import com.hinnka.mycamera.update.AppUpdateManager
 import com.hinnka.mycamera.utils.DeviceUtil
+import com.hinnka.mycamera.utils.PhotoCaptureCrashLogger
 import com.hinnka.mycamera.viewmodel.CameraViewModel
 import com.hinnka.mycamera.video.VideoRecordingPath
 import com.hinnka.mycamera.video.VideoStabilizationMode
@@ -780,6 +782,8 @@ fun SettingsScreen(
     // 日志查看器弹窗状态
     var showLogViewerDialog by remember { mutableStateOf(false) }
     var logViewerFilterTag by remember { mutableStateOf<String?>(null) }
+    var showSavedCrashReport by remember { mutableStateOf(false) }
+    var savedCrashReport by remember { mutableStateOf<String?>(null) }
     var showCustomAIModelDialog by remember { mutableStateOf(false) }
     var customAIModelValue by remember { mutableStateOf("") }
     var showGhostPermissionDialog by remember { mutableStateOf(false) }
@@ -2415,6 +2419,28 @@ fun SettingsScreen(
                             )
                         }
 
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+
+                        NavigationSettingItem(
+                            title = "Crash diagnostics",
+                            description = "Open the most recent saved crash report and copy its full logs.",
+                            onClick = {
+                                savedCrashReport = PhotoCaptureCrashLogger.loadSavedReport()
+                                if (savedCrashReport.isNullOrBlank()) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "No saved crash report",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    showSavedCrashReport = true
+                                }
+                            }
+                        )
+
                         if (!isGoogleFlavor) {
                             HorizontalDivider(
                                 color = Color.White.copy(alpha = 0.1f),
@@ -2508,6 +2534,15 @@ fun SettingsScreen(
                 backupLauncher.launch("camera_pro_backup_${System.currentTimeMillis()}.zip")
             },
         )
+    }
+
+    if (showSavedCrashReport) {
+        savedCrashReport?.let { report ->
+            PhotoCaptureCrashDialog(
+                report = report,
+                onDismiss = { showSavedCrashReport = false },
+            )
+        }
     }
 
     // 显示日志查看器弹窗

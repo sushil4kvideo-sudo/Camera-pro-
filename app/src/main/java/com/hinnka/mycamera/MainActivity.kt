@@ -75,6 +75,8 @@ import com.hinnka.mycamera.lut.creator.LutCreatorScreen
 import com.hinnka.mycamera.lut.creator.LutCreatorViewModel
 import com.hinnka.mycamera.screencapture.ScreenCaptureRenderConfigStore
 import com.hinnka.mycamera.ui.camera.CameraScreen
+import com.hinnka.mycamera.ui.components.CrashRecoveryScreen
+import com.hinnka.mycamera.ui.components.PhotoCaptureCrashDialog
 import com.hinnka.mycamera.data.FilmData
 import com.hinnka.mycamera.ui.camera.ColorWalkScreen
 import com.hinnka.mycamera.ui.camera.FilmDetailScreen
@@ -97,6 +99,7 @@ import com.hinnka.mycamera.utils.BuglyHelper
 import com.hinnka.mycamera.utils.DeviceUtil
 import com.hinnka.mycamera.utils.OrientationObserver
 import com.hinnka.mycamera.utils.PLog
+import com.hinnka.mycamera.utils.PhotoCaptureCrashLogger
 import com.hinnka.mycamera.utils.StartupTrace
 import com.hinnka.mycamera.video.CaptureMode
 import com.hinnka.mycamera.viewmodel.CameraViewModel
@@ -213,6 +216,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingRoute by mutableStateOf<String?>(null)
     private var pendingLutImportUris by mutableStateOf<List<Uri>>(emptyList())
     private var externalGalleryReviewReturnToCaller by mutableStateOf(false)
+    private var crashRecoveryGateVisible = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -264,7 +268,27 @@ class MainActivity : AppCompatActivity() {
         }
         hideSystemUI()
         StartupTrace.mark("MainActivity.hideSystemUI applied")
-        
+
+        // Recover before touching camera/gallery ViewModels. This prevents a startup
+        // crash loop and guarantees the saved report can be copied first.
+        val recoveredCrashReport = PhotoCaptureCrashLogger.pendingCrashReport.value
+        if (!recoveredCrashReport.isNullOrBlank()) {
+            crashRecoveryGateVisible = true
+            setContent {
+                PhotonCameraTheme {
+                    CrashRecoveryScreen(
+                        report = recoveredCrashReport,
+                        onContinue = {
+                            PhotoCaptureCrashLogger.dismissPendingReport()
+                            crashRecoveryGateVisible = false
+                            recreate()
+                        },
+                    )
+                }
+            }
+            return
+        }
+
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 combine(
@@ -338,6 +362,7 @@ class MainActivity : AppCompatActivity() {
                     color = Color.Black
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
+                        val pendingCrashReport by PhotoCaptureCrashLogger.pendingCrashReport.collectAsState()
                         val cameraInitialized by cameraViewModel.isInitialized.collectAsState()
                         val galleryInitialized by galleryViewModel.isInitialized.collectAsState()
 
@@ -370,6 +395,12 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         AppUpdateInstallPrompt()
+                        pendingCrashReport?.let { report ->
+                            PhotoCaptureCrashDialog(
+                                report = report,
+                                onDismiss = { PhotoCaptureCrashLogger.dismissPendingReport() },
+                            )
+                        }
                     }
                 }
             }
@@ -384,10 +415,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        galleryViewModel.checkGalleryPermission()
+        if (!crashRecoveryGateVisible) galleryViewModel.checkGalleryPermission()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (crashRecoveryGateVisible) return super.onKeyDown(keyCode, event)
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == 767 || keyCode == 781) {
             if (cameraViewModel.handleVolumeKey(keyCode == KeyEvent.KEYCODE_VOLUME_UP)) {
                 return true
