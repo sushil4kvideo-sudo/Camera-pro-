@@ -361,6 +361,9 @@ class Camera2Controller(private val context: Context) {
     private val _normalVideoUltraWideInstantSwitchActive = MutableStateFlow(false)
     val normalVideoUltraWideInstantSwitchActiveFlow: StateFlow<Boolean> =
         _normalVideoUltraWideInstantSwitchActive.asStateFlow()
+    private val _normalVideoUltraWideInstantSwitchReady = MutableStateFlow(false)
+    val normalVideoUltraWideInstantSwitchReadyFlow: StateFlow<Boolean> =
+        _normalVideoUltraWideInstantSwitchReady.asStateFlow()
     @Volatile private var spatialVideoUnsupportedReason: String? = null
     @Volatile private var spatialVideoPrimaryReopenInProgress = false
     @Volatile private var spatialPrimaryFinishedUri: Uri? = null
@@ -590,6 +593,7 @@ class Camera2Controller(private val context: Context) {
         val oldPrimaryId = normalVideoPrimaryCameraId
         normalVideoUltraWideInstantSwitchActive = false
         _normalVideoUltraWideInstantSwitchActive.value = false
+        _normalVideoUltraWideInstantSwitchReady.value = false
         normalVideoMainPhysicalCameraId = null
         normalVideoUltraWidePhysicalCameraId = null
         normalVideoPrimaryCameraId = null
@@ -625,16 +629,62 @@ class Camera2Controller(private val context: Context) {
         ) return normalVideoUltraWideInstantSwitchActive
         val selected = _state.value.getCurrentCameraInfo() ?: return false
         if (selected.lensFacing != CameraCharacteristics.LENS_FACING_BACK) return false
-        val pair = resolveSpatialVideoConfiguration() ?: run {
-            PLog.w(TAG, "Normal Video instant switch unavailable: ${spatialVideoUnsupportedReason ?: "rear 1x/0.5x pair not found"}")
+        val resolvedPair = resolveSpatialVideoConfiguration() ?: run {
+            PLog.w(TAG, "Photo/Video instant switch unavailable: ${spatialVideoUnsupportedReason ?: "rear 1x/0.5x pair not found"}")
             return false
+        }
+
+        // The video resolver prefers two independent CameraDevices when physical child
+        // IDs are public. For Photo, prefer the shared logical parent when that parent
+        // advertises both sensors: the still ImageReader then remains on the same logical
+        // CameraDevice while the ultra-wide preview is kept warm as a physical output.
+        val pair = if (
+            captureMode == CaptureMode.PHOTO &&
+            resolvedPair.mode == SpatialVideoStreamingMode.PERSISTENT_DUAL_SESSION &&
+            !resolvedPair.logicalParentCameraId.isNullOrBlank()
+        ) {
+            val logicalId = requireNotNull(resolvedPair.logicalParentCameraId)
+            val mainOpenId = runCatching {
+                resolvedPair.mainCameraInfo.getOpenCameraId()
+            }.getOrNull()
+            val logicalCharacteristics = getCameraCharacteristicsOrNull(
+                logicalId,
+                "Photo instant-switch logical parent",
+            )
+            val physicalIds = logicalCharacteristics?.physicalCameraIds.orEmpty()
+            val capabilities = logicalCharacteristics?.get(
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES
+            )
+            val logicalPhysicalPairReady =
+                mainOpenId == logicalId &&
+                    capabilities?.contains(
+                        CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA
+                    ) == true &&
+                    resolvedPair.mainPhysicalCameraId in physicalIds &&
+                    resolvedPair.ultraWideCameraId in physicalIds
+
+            if (logicalPhysicalPairReady) {
+                PLog.i(
+                    TAG,
+                    "Photo instant switch promoted persistent physical pair to one logical session: " +
+                        "logical=$logicalId main=${resolvedPair.mainPhysicalCameraId} " +
+                        "ultraWide=${resolvedPair.ultraWideCameraId}",
+                )
+                resolvedPair.copy(
+                    mode = SpatialVideoStreamingMode.LOGICAL_MULTI_CAMERA_PHYSICAL,
+                    primaryCameraId = logicalId,
+                )
+            } else {
+                resolvedPair
+            }
+        } else {
+            resolvedPair
         }
         if (!cameraBelongsToSpatialPair(selected, pair)) return false
 
-        // Photo mode can share the logical CameraDevice with the ultra-wide physical
-        // preview, but its ImageReader must remain on that logical device so still
-        // captures follow CONTROL_ZOOM_RATIO. Do not enable this path for independent
-        // CameraDevices or RAW configurations that cannot be served by the logical parent.
+        // Stills stay on the logical parent ImageReader while the standby ultra-wide
+        // preview is attached as a physical output. RAW remains on its physical route
+        // when the logical parent cannot advertise the requested still format.
         val photoLogicalHandoffState = _state.value.copy(
             currentCameraId = pair.mainCameraInfo.cameraId,
             currentLensType = pair.mainCameraInfo.lensType,
@@ -645,7 +695,8 @@ class Camera2Controller(private val context: Context) {
         if (captureMode == CaptureMode.PHOTO && !photoLogicalHandoffSupported) {
             PLog.i(
                 TAG,
-                "Photo instant ultra-wide handoff unavailable: logical still-capture output is not supported"
+                "Photo instant ultra-wide handoff unavailable: logical still-capture output is not supported; " +
+                    "falling back to normal lens switching",
             )
             return false
         }
@@ -657,6 +708,7 @@ class Camera2Controller(private val context: Context) {
         normalVideoStreamingMode = pair.mode
         normalVideoUltraWideInstantSwitchActive = true
         _normalVideoUltraWideInstantSwitchActive.value = true
+        _normalVideoUltraWideInstantSwitchReady.value = false
         if (dualCaptureEnabled) setDualCaptureEnabled(false)
         // Keep the 1x physical camera as the primary GL/encoder path; the wide TextureView
         // is already streaming in parallel and is only promoted by the UI on a lens tap.
@@ -4570,6 +4622,9 @@ class Camera2Controller(private val context: Context) {
         // createCaptureSession closes the previous session before onConfigured runs.
         // Stop exposing it while the replacement is being configured.
         invalidateCaptureSession(captureSession, "preview session replacement")
+        if (_state.value.captureMode == CaptureMode.PHOTO && normalVideoUltraWideInstantSwitchActive) {
+            _normalVideoUltraWideInstantSwitchReady.value = false
+        }
         if (!keepUltraWideAeReady || _topOffPositionLockActive.value) {
             closeUltraWideAeMeteringReader()
             activeUltraWideAeMeteringPhysicalCameraId = null
@@ -5452,13 +5507,18 @@ class Camera2Controller(private val context: Context) {
                 (currentUltraWideStandbyStreamingMode() == SpatialVideoStreamingMode.LOGICAL_MULTI_CAMERA_PHYSICAL ||
                     spatialVideoStandbyCameraDevice?.id == normalVideoUltraWidePhysicalCameraId)
             val widePreviewReady = spatialVideoStandbyPreviewSurface?.isValid == true
+            val photoHandoffReady = primaryReady && wideDeviceReady && widePreviewReady
             PLog.i(
                 TAG,
-                "Normal Video lens preview handoff in-place: selected=${targetCamera.cameraId}, " +
+                "Photo/Video lens preview handoff in-place: selected=${targetCamera.cameraId}, " +
                     "primaryReady=$primaryReady, wideDeviceReady=$wideDeviceReady, " +
-                    "widePreviewReady=$widePreviewReady, mode=$normalVideoStreamingMode"
+                    "widePreviewReady=$widePreviewReady, ready=$photoHandoffReady, mode=$normalVideoStreamingMode"
             )
-            return true
+            return if (_state.value.captureMode == CaptureMode.PHOTO) {
+                photoHandoffReady && _normalVideoUltraWideInstantSwitchReady.value
+            } else {
+                true
+            }
         }
 
         if (spatialVideoEnabled) {
@@ -5725,6 +5785,15 @@ class Camera2Controller(private val context: Context) {
             }
 
             _state.value = _state.value.copy(isPreviewActive = true)
+            _normalVideoUltraWideInstantSwitchReady.value =
+                normalVideoUltraWideInstantSwitchActive &&
+                    _state.value.captureMode == CaptureMode.PHOTO &&
+                    normalVideoStreamingMode == SpatialVideoStreamingMode.LOGICAL_MULTI_CAMERA_PHYSICAL &&
+                    currentUltraWideStandbyCameraId() != null &&
+                    spatialVideoStandbyPreviewSurface?.isValid == true
+            if (_normalVideoUltraWideInstantSwitchReady.value) {
+                PLog.i(TAG, "Photo instant-switch standby ready: ultraWide=$normalVideoUltraWidePhysicalCameraId")
+            }
             PLog.d(TAG, "Preview started")
 
 
@@ -11085,7 +11154,12 @@ class Camera2Controller(private val context: Context) {
     ) {
         val handler = cameraHandler
         if (handler != null && Looper.myLooper() != handler.looper) {
-            handler.post { setNormalVideoUltraWideInstantSwitchEnabled(enabled) }
+            handler.post {
+                setNormalVideoUltraWideInstantSwitchEnabled(
+                    enabled = enabled,
+                    activateImmediately = activateImmediately,
+                )
+            }
             return
         }
         if (_state.value.videoRecordingState.isRecording || _state.value.videoRecordingState.isProcessing) {
