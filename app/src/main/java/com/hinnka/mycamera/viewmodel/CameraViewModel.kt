@@ -1186,8 +1186,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (captureModeWillChange) {
             cameraController.setCaptureMode(targetCaptureMode)
             cameraController.setNormalVideoUltraWideInstantSwitchEnabled(
-                if (targetCaptureMode == CaptureMode.PHOTO) photoInstantSwitchEnabled.value
-                else normalVideoUltraWideInstantSwitchEnabled.value
+                enabled = if (targetCaptureMode == CaptureMode.PHOTO) photoInstantSwitchEnabled.value
+                    else normalVideoUltraWideInstantSwitchEnabled.value,
+                activateImmediately = false,
             )
             if (targetCaptureMode == CaptureMode.VIDEO) {
                 // Photo mode disables the active Log profile without clearing the saved selection.
