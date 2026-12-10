@@ -5787,9 +5787,8 @@ class Camera2Controller(private val context: Context) {
             }
 
             _state.value = _state.value.copy(isPreviewActive = true)
-            // Do not mark Photo instant switch ready merely because Camera2 accepted the
-            // session. The hidden standby TextureView must receive an actual camera frame.
-            _normalVideoUltraWideInstantSwitchReady.value = false
+            // createPreviewSession() cleared readiness before configuring this session.
+            // The hidden standby TextureView callback will publish readiness on its first frame.
             PLog.d(TAG, "Preview started")
 
 
