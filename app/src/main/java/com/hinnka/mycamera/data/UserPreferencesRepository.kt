@@ -264,7 +264,7 @@ data class UserPreferences(
     val videoWhiteBalanceLockEnabled: Boolean = false,
     val timeAwareAwbEnabled: Boolean = false,
     val keepUltraWideAeReady: Boolean = true,
-    val normalVideoUltraWideInstantSwitchEnabled: Boolean = false,
+    val normalVideoUltraWideInstantSwitchEnabled: Boolean = true,
     val videoCodec: com.hinnka.mycamera.video.VideoCodec = com.hinnka.mycamera.video.VideoCodec.H264,
     val videoApvQuality: com.hinnka.mycamera.video.ApvQuality = com.hinnka.mycamera.video.ApvQuality.HQ,
     val ultraHdrGainMapEnabled: Boolean = false,
@@ -940,7 +940,7 @@ class UserPreferencesRepository(private val context: Context) {
                 timeAwareAwbEnabled = preferences[TIME_AWARE_AWB_ENABLED] ?: false,
                 keepUltraWideAeReady = preferences[KEEP_ULTRA_WIDE_AE_READY] ?: true,
                 normalVideoUltraWideInstantSwitchEnabled =
-                    preferences[NORMAL_VIDEO_ULTRA_WIDE_INSTANT_SWITCH_ENABLED] ?: false,
+                    preferences[NORMAL_VIDEO_ULTRA_WIDE_INSTANT_SWITCH_ENABLED] ?: true,
                 videoCodec = com.hinnka.mycamera.video.VideoCodec.valueOf(
                     preferences[VIDEO_CODEC] ?: com.hinnka.mycamera.video.VideoCodec.H264.name
                 ),
