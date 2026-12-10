@@ -79,6 +79,10 @@ import com.hinnka.mycamera.ui.camera.LutEditBottomSheet
 import com.hinnka.mycamera.ui.camera.LutEditorTarget
 import com.hinnka.mycamera.ui.components.*
 import com.hinnka.mycamera.ui.components.RawEditPanel
+import com.hinnka.mycamera.ui.components.LiquidGlassSurface
+import com.hinnka.mycamera.ui.components.LiquidGlassStyle
+import com.hinnka.mycamera.ui.components.rememberLiquidGlassBackdrop
+import com.hinnka.mycamera.ui.components.liquidGlassBackdropSource
 import com.hinnka.mycamera.ui.components.RawBaselineColorCorrectionBottomSheet
 import com.hinnka.mycamera.ui.theme.AccentColor
 import com.hinnka.mycamera.utils.PLog
@@ -120,6 +124,14 @@ private const val EDIT_TAB_DETAIL = 3
 private const val EDIT_TAB_RAW = 4
 private const val EDIT_TAB_CROP = 5
 private const val DEFAULT_COMPUTATIONAL_APERTURE = 1.8f
+private val EditPanelGlassStyle = LiquidGlassStyle(
+    blurRadius = 24.dp,
+    refractionAmount = 0.dp,
+    saturation = 1f,
+    tint = Color.Black.copy(alpha = 0.15f),
+    highlightAlpha = 0f,
+    fallbackColor = Color(0xD0141414),
+)
 
 private data class EmbeddedDngProfileUiState(
     val options: List<RawEmbeddedDngProfileOption> = emptyList(),
@@ -375,6 +387,7 @@ fun GalleryEditScreen(
     var isZoomed by remember { mutableStateOf(false) }
     val editTabsScrollState = rememberScrollState()
     val editPanelScrollState = rememberScrollState()
+    val previewBackdrop = rememberLiquidGlassBackdrop()
 
     // This scroll state is shared by every edit tab and media item. Reset it when either
     // changes so video-only controls at the top (such as Washed-Out Recovery) remain visible.
@@ -978,6 +991,7 @@ fun GalleryEditScreen(
             ) {
                 val previewMediaModifier = Modifier
                     .fillMaxSize()
+                    .liquidGlassBackdropSource(previewBackdrop)
                     .offset {
                         IntOffset(
                             x = 0,
@@ -1290,12 +1304,17 @@ fun GalleryEditScreen(
                 exit = slideOutVertically(targetOffsetY = { it }) + shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
-                Surface(
-                    color = Color.Transparent,
-                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                LiquidGlassSurface(
+                    backdrop = previewBackdrop,
+                    cornerRadius = 24.dp,
+                    openBottomEdge = true,
+                    style = EditPanelGlassStyle,
+                    backgroundAlpha = { 1f },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = 544.dp)
                         .onSizeChanged { editPanelHeightPx = it.height }
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 ) {
                     Column(
                         modifier = Modifier
