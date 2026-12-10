@@ -2976,12 +2976,14 @@ fun CameraScreen(
                     LutSwipeIndicator(state = lutSwipeState)
 
                     if (state.captureMode == CaptureMode.PHOTO && !isXpan) {
+                        val selectedCameraForPhotoSwitches = activeCameraInfo
                         val selectedIsFront =
-                            activeCameraInfo?.lensFacing == CameraCharacteristics.LENS_FACING_FRONT
-                        val selectedIsUltraWide =
-                            activeCameraInfo?.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
-                                activeCameraInfo.intrinsicZoomRatio.isFinite() &&
-                                activeCameraInfo.intrinsicZoomRatio in 0.2f..0.85f
+                            selectedCameraForPhotoSwitches?.lensFacing == CameraCharacteristics.LENS_FACING_FRONT
+                        val selectedIsUltraWide = selectedCameraForPhotoSwitches?.let { selected ->
+                            selected.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                selected.intrinsicZoomRatio.isFinite() &&
+                                selected.intrinsicZoomRatio in 0.2f..0.85f
+                        } == true
                         val photoUltraWideCamera = remember(state.availableCameras) {
                             state.availableCameras.asSequence()
                                 .filter {
