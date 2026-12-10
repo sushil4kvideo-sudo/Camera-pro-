@@ -3671,6 +3671,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val topOffPanPresets = cameraController.topOffPanPresetsFlow
     val normalVideoUltraWideInstantSwitchActive =
         cameraController.normalVideoUltraWideInstantSwitchActiveFlow
+    val normalVideoUltraWideInstantSwitchReady =
+        cameraController.normalVideoUltraWideInstantSwitchReadyFlow
     val spatialVideoPreviewStreamSize = cameraController.spatialVideoPreviewStreamSize
     val spatialVideoPreviewSensorOrientationDegrees =
         cameraController.spatialVideoPreviewSensorOrientationDegrees
