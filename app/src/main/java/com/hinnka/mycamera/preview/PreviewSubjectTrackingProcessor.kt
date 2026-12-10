@@ -22,7 +22,7 @@ import kotlin.math.hypot
  * On-demand, single-frame-in-flight object detector for the live viewfinder.
  *
  * This processor is deliberately not created or prewarmed by Application startup.
- * The EfficientDet model is opened only after the user enables AI tracking and the
+ * The ML Kit detector is opened only after the user enables AI tracking and the
  * first preview frame arrives. Input bitmaps are always consumed by this class.
  */
 class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Context) : Closeable {
@@ -112,7 +112,7 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
     /**
      * The viewfinder stream is split into two lightweight paths:
      * - visual patch tracking runs continuously on fresh frames (throttled to 24 fps);
-     * - MediaPipe runs less often and is used only for first acquisition/reacquisition.
+     * - ML Kit runs less often and is used to identify/reacquire the selected subject.
      *
      * The incoming bitmap is consumed here. A second bitmap is made only for the slower
      * detector path, so detector latency never blocks visual tracking.
