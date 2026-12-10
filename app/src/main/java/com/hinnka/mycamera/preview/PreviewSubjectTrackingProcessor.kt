@@ -2,25 +2,21 @@ package com.hinnka.mycamera.preview
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import com.google.mediapipe.framework.image.BitmapImageBuilder
-import com.google.mediapipe.framework.image.MPImage
-import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.core.Delegate
-import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
-import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetectorResult
 import java.io.Closeable
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.objects.DetectedObject
+import com.google.mlkit.vision.objects.ObjectDetection
+import com.google.mlkit.vision.objects.ObjectDetector
+import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
 import kotlin.math.hypot
-import kotlin.math.sqrt
 
 /**
  * On-demand, single-frame-in-flight object detector for the live viewfinder.
@@ -29,7 +25,7 @@ import kotlin.math.sqrt
  * The EfficientDet model is opened only after the user enables AI tracking and the
  * first preview frame arrives. Input bitmaps are always consumed by this class.
  */
-class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
+class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Context) : Closeable {
 
     data class Target(
         val left: Float,
@@ -50,6 +46,7 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         val bottom: Float,
         val label: String,
         val confidence: Float,
+        val detectorTrackingId: Int? = null,
     ) {
         val centerX: Float get() = (left + right) * 0.5f
         val centerY: Float get() = (top + bottom) * 0.5f
@@ -60,18 +57,17 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
 
     companion object {
         private const val TAG = "PreviewSubjectTracking"
-        private const val MODEL_ASSET = "efficientdet_lite0_int8.tflite"
         private const val MIN_SCORE = 0.32f
-        private const val MAX_RESULTS = 20
-        private const val LOST_FRAMES_BEFORE_RESET = 18
+        private const val LOST_FRAMES_BEFORE_RESET = 36
         private const val SMOOTHING_ALPHA = 0.55f
         private const val VISUAL_TRACK_INTERVAL_MS = 42L
-        private const val DETECTION_INTERVAL_MS = 320L
+        // OppoCam runs ML Kit Object Detection at roughly 8 FPS while the visual
+        // tracker fills the gaps between detector frames.
+        private const val DETECTION_INTERVAL_MS = 125L
         private const val MANUAL_DETECTION_MATCH_RADIUS = 0.24f
         private const val MAX_TARGET_CENTER_DISTANCE = 0.58f
     }
 
-    private val appContext = context.applicationContext
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -98,10 +94,10 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     var onDetectionsChanged: ((List<Target>) -> Unit)? = null
 
     private var detector: ObjectDetector? = null
-    private var pendingImage: MPImage? = null
     private var pendingBitmap: Bitmap? = null
     private var pendingGeneration = 0
-    private var lastTimestampMs = 0L
+    private var activeDetectorTrackingId: Int? = null
+    private var visualTrackingPaused = false
     private var lastBounds: Candidate? = null
     private var velocityX = 0f
     private var velocityY = 0f
@@ -204,6 +200,8 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         )
         synchronized(lock) {
             manualSelectionActive = true
+            activeDetectorTrackingId = null
+            visualTrackingPaused = false
             lastBounds = Candidate(
                 left = selected.left,
                 top = selected.top,
@@ -226,6 +224,8 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             lastBounds = null
             pendingVisualSeed = null
             manualSelectionActive = false
+            activeDetectorTrackingId = null
+            visualTrackingPaused = false
             velocityX = 0f
             velocityY = 0f
             missingFrames = 0
@@ -244,24 +244,33 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             if (seed != null) {
                 pendingVisualSeed = null
                 patchTracker.initialize(bitmap, seed)
+                visualTrackingPaused = false
                 seed
             } else {
                 val fallback = lastBounds?.toTarget() ?: return@synchronized null
-                val tracked = patchTracker.track(bitmap, fallback)
-                if (tracked == null) {
-                    lastBounds = null
-                    manualSelectionActive = false
+                if (visualTrackingPaused) {
+                    fallback
                 } else {
-                    lastBounds = Candidate(
-                        left = tracked.left,
-                        top = tracked.top,
-                        right = tracked.right,
-                        bottom = tracked.bottom,
-                        label = tracked.label,
-                        confidence = tracked.confidence,
-                    )
+                    val tracked = patchTracker.track(bitmap, fallback)
+                    if (tracked == null) {
+                        // Keep the last known region while the detector searches again.
+                        // Dropping it here would lose the identity lock after a short
+                        // occlusion or motion blur.
+                        visualTrackingPaused = true
+                        fallback
+                    } else {
+                        lastBounds = Candidate(
+                            left = tracked.left,
+                            top = tracked.top,
+                            right = tracked.right,
+                            bottom = tracked.bottom,
+                            label = tracked.label,
+                            confidence = tracked.confidence,
+                            detectorTrackingId = activeDetectorTrackingId,
+                        )
+                        tracked
+                    }
                 }
-                tracked
             }
         }
         if (!released.get() && frameGeneration == generation.get()) {
