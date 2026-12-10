@@ -1185,6 +1185,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
         if (captureModeWillChange) {
             cameraController.setCaptureMode(targetCaptureMode)
+            cameraController.setNormalVideoUltraWideInstantSwitchEnabled(
+                if (targetCaptureMode == CaptureMode.PHOTO) photoInstantSwitchEnabled.value
+                else normalVideoUltraWideInstantSwitchEnabled.value
+            )
             if (targetCaptureMode == CaptureMode.VIDEO) {
                 // Photo mode disables the active Log profile without clearing the saved selection.
                 cameraController.setVideoLogProfile(prefs.videoLogProfile)
@@ -2014,6 +2018,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         userPreferencesRepository.userPreferences
             .map { it.normalVideoUltraWideInstantSwitchEnabled }
             .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val photoInstantSwitchEnabled: StateFlow<Boolean> =
+        userPreferencesRepository.userPreferences
+            .map { it.photoInstantSwitchEnabled }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val photoPreviewStabilizationEnabled: StateFlow<Boolean> =
         userPreferencesRepository.userPreferences
             .map { it.photoPreviewStabilizationEnabled }
@@ -2551,7 +2559,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 cameraController.setVideoWhiteBalanceLockEnabled(it.videoWhiteBalanceLockEnabled)
                 cameraController.setKeepUltraWideAeReady(it.keepUltraWideAeReady)
                 cameraController.setNormalVideoUltraWideInstantSwitchEnabled(
-                    it.normalVideoUltraWideInstantSwitchEnabled
+                    if (it.captureMode == CaptureMode.PHOTO) it.photoInstantSwitchEnabled
+                    else it.normalVideoUltraWideInstantSwitchEnabled
                 )
                 cameraController.setVideoCodec(it.videoCodec)
                 cameraController.setVideoApvQuality(it.videoApvQuality)
@@ -2737,7 +2746,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 cameraController.setVideoWhiteBalanceLockEnabled(prefs.videoWhiteBalanceLockEnabled)
                 cameraController.setKeepUltraWideAeReady(prefs.keepUltraWideAeReady)
                 cameraController.setNormalVideoUltraWideInstantSwitchEnabled(
-                    prefs.normalVideoUltraWideInstantSwitchEnabled
+                    if (prefs.captureMode == CaptureMode.PHOTO) prefs.photoInstantSwitchEnabled
+                    else prefs.normalVideoUltraWideInstantSwitchEnabled
                 )
                 cameraController.setVideoCodec(prefs.videoCodec)
                 cameraController.setVideoApvQuality(prefs.videoApvQuality)
@@ -3704,9 +3714,20 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setNormalVideoUltraWideInstantSwitchEnabled(enabled: Boolean) {
-        cameraController.setNormalVideoUltraWideInstantSwitchEnabled(enabled)
+        if (state.value.captureMode == CaptureMode.VIDEO) {
+            cameraController.setNormalVideoUltraWideInstantSwitchEnabled(enabled)
+        }
         viewModelScope.launch {
             userPreferencesRepository.saveNormalVideoUltraWideInstantSwitchEnabled(enabled)
+        }
+    }
+
+    fun setPhotoInstantSwitchEnabled(enabled: Boolean) {
+        if (state.value.captureMode == CaptureMode.PHOTO) {
+            cameraController.setNormalVideoUltraWideInstantSwitchEnabled(enabled)
+        }
+        viewModelScope.launch {
+            userPreferencesRepository.savePhotoInstantSwitchEnabled(enabled)
         }
     }
 
