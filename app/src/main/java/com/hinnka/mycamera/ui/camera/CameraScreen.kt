@@ -2974,6 +2974,59 @@ fun CameraScreen(
                     }
 
                     LutSwipeIndicator(state = lutSwipeState)
+
+                    if (state.captureMode == CaptureMode.PHOTO && !isXpan) {
+                        val selectedIsFront =
+                            activeCameraInfo?.lensFacing == CameraCharacteristics.LENS_FACING_FRONT
+                        val selectedIsUltraWide =
+                            activeCameraInfo?.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                activeCameraInfo.intrinsicZoomRatio.isFinite() &&
+                                activeCameraInfo.intrinsicZoomRatio in 0.2f..0.85f
+                        val photoUltraWideCamera = remember(state.availableCameras) {
+                            state.availableCameras.asSequence()
+                                .filter {
+                                    it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                        it.intrinsicZoomRatio.isFinite() &&
+                                        it.intrinsicZoomRatio in 0.2f..0.85f
+                                }
+                                .minByOrNull { kotlin.math.abs(it.intrinsicZoomRatio - 0.5f) }
+                        }
+                        val photoMainCamera = remember(state.availableCameras) {
+                            state.availableCameras.asSequence()
+                                .filter {
+                                    it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                        it.intrinsicZoomRatio.isFinite()
+                                }
+                                .minByOrNull { kotlin.math.abs(it.intrinsicZoomRatio - 1f) }
+                        }
+                        val photoFrontCamera = remember(state.availableCameras) {
+                            state.availableCameras.firstOrNull {
+                                it.lensFacing == CameraCharacteristics.LENS_FACING_FRONT
+                            }
+                        }
+                        val ultraWideSwitchLabel = photoUltraWideCamera
+                            ?.takeIf { !selectedIsFront && !selectedIsUltraWide }
+                            ?.let {
+                                "${String.format(java.util.Locale.US, "%.1f", it.intrinsicZoomRatio)}× UW"
+                            }
+
+                        PhotoInstantSwitchOverlay(
+                            ultraWideLabel = ultraWideSwitchLabel,
+                            showFront = !selectedIsFront && photoFrontCamera != null,
+                            showMain = (selectedIsFront || selectedIsUltraWide) && photoMainCamera != null,
+                            mainLabel = if (selectedIsFront) "REAR" else "1× MAIN",
+                            instantSwitchReady = normalVideoUltraWideInstantSwitchActive && !selectedIsFront,
+                            onUltraWideClick = {
+                                photoUltraWideCamera?.let { viewModel.switchToLens(it.cameraId) }
+                            },
+                            onFrontClick = {
+                                photoFrontCamera?.let { viewModel.switchToLens(it.cameraId) }
+                            },
+                            onMainClick = {
+                                photoMainCamera?.let { viewModel.switchToLens(it.cameraId) }
+                            },
+                        )
+                    }
                 }
             }
 
