@@ -285,10 +285,8 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
             return
         }
 
-        var preparedBitmap: Bitmap? = null
-        var image: MPImage? = null
-        try {
-            preparedBitmap = if (sourceBitmap.config == Bitmap.Config.ARGB_8888) {
+        val submittedBitmap = try {
+            if (sourceBitmap.config == Bitmap.Config.ARGB_8888) {
                 sourceBitmap
             } else {
                 val converted = sourceBitmap.copy(Bitmap.Config.ARGB_8888, false)
@@ -296,40 +294,39 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
                 recycle(sourceBitmap)
                 converted
             }
-            image = BitmapImageBuilder(checkNotNull(preparedBitmap)).build()
         } catch (error: RuntimeException) {
-            image?.close()
-            recycle(preparedBitmap)
-            if (preparedBitmap !== sourceBitmap) recycle(sourceBitmap)
+            recycle(sourceBitmap)
             frameInFlight.set(false)
             Log.w(TAG, "Unable to prepare tracking frame", error)
             return
         }
 
-        val submittedBitmap = checkNotNull(preparedBitmap)
-        val submittedImage = checkNotNull(image)
         val activeDetector = getOrCreateDetector()
         if (activeDetector == null || released.get()) {
-            submittedImage.close()
             recycle(submittedBitmap)
             frameInFlight.set(false)
             return
         }
 
-        val timestampMs = synchronized(lock) {
-            lastTimestampMs = maxOf(SystemClock.uptimeMillis(), lastTimestampMs + 1L)
-            pendingImage = submittedImage
+        val inputWidth = submittedBitmap.width
+        val inputHeight = submittedBitmap.height
+        synchronized(lock) {
             pendingBitmap = submittedBitmap
             pendingGeneration = frameGeneration
-            lastTimestampMs
         }
 
         try {
-            activeDetector.detectAsync(submittedImage, timestampMs)
+            activeDetector.process(InputImage.fromBitmap(submittedBitmap, 0))
+                .addOnSuccessListener { detectedObjects ->
+                    handleResult(detectedObjects, inputWidth, inputHeight)
+                }
+                .addOnFailureListener { error ->
+                    handleError(error)
+                }
         } catch (error: RuntimeException) {
             cleanupPendingInput()
             frameInFlight.set(false)
-            Log.w(TAG, "Object detector rejected a preview frame", error)
+            Log.w(TAG, "ML Kit Object Detector rejected a preview frame", error)
         }
     }
 
@@ -338,21 +335,14 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
         if (detectorInitializationFailed || released.get()) return null
 
         return try {
-            val baseOptions = BaseOptions.builder()
-                .setDelegate(Delegate.CPU)
-                .setModelAssetPath(MODEL_ASSET)
+            val options = ObjectDetectorOptions.Builder()
+                .setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
+                .enableMultipleObjects()
+                .enableClassification()
                 .build()
-            val options = ObjectDetector.ObjectDetectorOptions.builder()
-                .setBaseOptions(baseOptions)
-                .setRunningMode(RunningMode.LIVE_STREAM)
-                .setScoreThreshold(MIN_SCORE)
-                .setMaxResults(MAX_RESULTS)
-                .setResultListener(::handleResult)
-                .setErrorListener(::handleError)
-                .build()
-            ObjectDetector.createFromOptions(appContext, options).also {
+            ObjectDetection.getClient(options).also {
                 detector = it
-                Log.i(TAG, "EfficientDet-Lite0 object detector initialized on demand")
+                Log.i(TAG, "OppoCam-compatible ML Kit Object Detector initialized on demand")
             }
         } catch (error: RuntimeException) {
             detectorInitializationFailed = true
@@ -362,10 +352,12 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
         }
     }
 
-    private fun handleResult(result: ObjectDetectorResult, input: MPImage) {
-        val inputWidth = input.width
-        val inputHeight = input.height
-        val candidates = readCandidates(result, inputWidth, inputHeight)
+    private fun handleResult(
+        detectedObjects: List<DetectedObject>,
+        inputWidth: Int,
+        inputHeight: Int,
+    ) {
+        val candidates = readCandidates(detectedObjects, inputWidth, inputHeight)
         val detections = candidates.map { it.toTarget() }
         val nextTarget: Target?
         val resultGeneration: Int
@@ -388,21 +380,21 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
     }
 
     private fun readCandidates(
-        result: ObjectDetectorResult,
+        detectedObjects: List<DetectedObject>,
         inputWidth: Int,
         inputHeight: Int,
     ): List<Candidate> {
         if (inputWidth <= 0 || inputHeight <= 0) return emptyList()
-        return result.detections().mapNotNull { detection ->
-            val box: RectF = detection.boundingBox()
-            val category = detection.categories().maxByOrNull { it.score() } ?: return@mapNotNull null
-            val confidence = category.score()
+        return detectedObjects.mapNotNull { detection ->
+            val box = detection.boundingBox
+            val label = detection.labels.maxByOrNull { it.confidence }
+            val confidence = label?.confidence ?: 0.65f
             if (!confidence.isFinite() || confidence < MIN_SCORE) return@mapNotNull null
 
-            val left = (box.left / inputWidth).coerceIn(0f, 1f)
-            val top = (box.top / inputHeight).coerceIn(0f, 1f)
-            val right = (box.right / inputWidth).coerceIn(0f, 1f)
-            val bottom = (box.bottom / inputHeight).coerceIn(0f, 1f)
+            val left = (box.left.toFloat() / inputWidth).coerceIn(0f, 1f)
+            val top = (box.top.toFloat() / inputHeight).coerceIn(0f, 1f)
+            val right = (box.right.toFloat() / inputWidth).coerceIn(0f, 1f)
+            val bottom = (box.bottom.toFloat() / inputHeight).coerceIn(0f, 1f)
             if (right - left < 0.015f || bottom - top < 0.015f) return@mapNotNull null
 
             Candidate(
@@ -410,10 +402,9 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
                 top = top,
                 right = right,
                 bottom = bottom,
-                // Labels are exposed to the viewfinder, but target association remains
-                // geometry/motion-based so a changing class does not break the visual lock.
-                label = category.categoryName().takeIf { it.isNotBlank() } ?: "Object",
+                label = label?.text?.takeIf { it.isNotBlank() } ?: "Object",
                 confidence = confidence.coerceIn(0f, 1f),
+                detectorTrackingId = detection.trackingId,
             )
         }
     }
