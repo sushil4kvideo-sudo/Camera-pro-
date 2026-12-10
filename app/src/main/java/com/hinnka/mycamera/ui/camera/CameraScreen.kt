@@ -310,6 +310,7 @@ fun CameraScreen(
     val spatialVideoEnabled by viewModel.spatialVideoEnabled.collectAsState()
     val normalVideoUltraWideInstantSwitchActive by
         viewModel.normalVideoUltraWideInstantSwitchActive.collectAsState()
+    val photoInstantSwitchEnabled by viewModel.photoInstantSwitchEnabled.collectAsState()
     val spatialVideoVirtualTelephotoEnabled by viewModel.spatialVideoVirtualTelephotoEnabled.collectAsState()
     val topOffZoomEnabled by viewModel.topOffZoomEnabled.collectAsState()
     val topOffPositionLockActive by viewModel.topOffPositionLockActive.collectAsState()
@@ -2975,7 +2976,7 @@ fun CameraScreen(
 
                     LutSwipeIndicator(state = lutSwipeState)
 
-                    if (state.captureMode == CaptureMode.PHOTO && !isXpan) {
+                    if (state.captureMode == CaptureMode.PHOTO && photoInstantSwitchEnabled && !isXpan) {
                         val selectedCameraForPhotoSwitches = activeCameraInfo
                         val selectedIsFront =
                             selectedCameraForPhotoSwitches?.lensFacing == CameraCharacteristics.LENS_FACING_FRONT
