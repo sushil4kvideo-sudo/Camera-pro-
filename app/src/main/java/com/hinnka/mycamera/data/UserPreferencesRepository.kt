@@ -264,7 +264,8 @@ data class UserPreferences(
     val videoWhiteBalanceLockEnabled: Boolean = false,
     val timeAwareAwbEnabled: Boolean = false,
     val keepUltraWideAeReady: Boolean = true,
-    val normalVideoUltraWideInstantSwitchEnabled: Boolean = true,
+    val normalVideoUltraWideInstantSwitchEnabled: Boolean = false,
+    val photoInstantSwitchEnabled: Boolean = true,
     val videoCodec: com.hinnka.mycamera.video.VideoCodec = com.hinnka.mycamera.video.VideoCodec.H264,
     val videoApvQuality: com.hinnka.mycamera.video.ApvQuality = com.hinnka.mycamera.video.ApvQuality.HQ,
     val ultraHdrGainMapEnabled: Boolean = false,
@@ -559,6 +560,7 @@ class UserPreferencesRepository(private val context: Context) {
         private val KEEP_ULTRA_WIDE_AE_READY = booleanPreferencesKey("keep_ultra_wide_ae_ready")
         private val NORMAL_VIDEO_ULTRA_WIDE_INSTANT_SWITCH_ENABLED =
             booleanPreferencesKey("normal_video_ultra_wide_instant_switch_enabled")
+        private val PHOTO_INSTANT_SWITCH_ENABLED = booleanPreferencesKey("photo_instant_switch_enabled")
         private val VIDEO_CODEC = stringPreferencesKey("video_codec")
         private val VIDEO_APV_QUALITY = stringPreferencesKey("video_apv_quality")
         // Keep the persisted key for compatibility with existing installations.
@@ -940,7 +942,8 @@ class UserPreferencesRepository(private val context: Context) {
                 timeAwareAwbEnabled = preferences[TIME_AWARE_AWB_ENABLED] ?: false,
                 keepUltraWideAeReady = preferences[KEEP_ULTRA_WIDE_AE_READY] ?: true,
                 normalVideoUltraWideInstantSwitchEnabled =
-                    preferences[NORMAL_VIDEO_ULTRA_WIDE_INSTANT_SWITCH_ENABLED] ?: true,
+                    preferences[NORMAL_VIDEO_ULTRA_WIDE_INSTANT_SWITCH_ENABLED] ?: false,
+                photoInstantSwitchEnabled = preferences[PHOTO_INSTANT_SWITCH_ENABLED] ?: true,
                 videoCodec = com.hinnka.mycamera.video.VideoCodec.valueOf(
                     preferences[VIDEO_CODEC] ?: com.hinnka.mycamera.video.VideoCodec.H264.name
                 ),
@@ -2491,6 +2494,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun saveNormalVideoUltraWideInstantSwitchEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[NORMAL_VIDEO_ULTRA_WIDE_INSTANT_SWITCH_ENABLED] = enabled
+        }
+    }
+
+    suspend fun savePhotoInstantSwitchEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PHOTO_INSTANT_SWITCH_ENABLED] = enabled
         }
     }
 
