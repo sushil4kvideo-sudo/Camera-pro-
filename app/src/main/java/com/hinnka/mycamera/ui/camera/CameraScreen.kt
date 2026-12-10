@@ -2572,7 +2572,9 @@ fun CameraScreen(
                                                 return true
                                             }
 
-                                            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                                            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                                viewModel.notifyPhotoInstantSwitchPreviewFrameReceived()
+                                            }
                                         }
                                     }
                                 },
