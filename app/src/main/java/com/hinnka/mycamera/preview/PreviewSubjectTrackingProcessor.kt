@@ -2,34 +2,30 @@ package com.hinnka.mycamera.preview
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import com.google.mediapipe.framework.image.BitmapImageBuilder
-import com.google.mediapipe.framework.image.MPImage
-import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.core.Delegate
-import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
-import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetectorResult
 import java.io.Closeable
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.objects.DetectedObject
+import com.google.mlkit.vision.objects.ObjectDetection
+import com.google.mlkit.vision.objects.ObjectDetector
+import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
 import kotlin.math.hypot
-import kotlin.math.sqrt
 
 /**
  * On-demand, single-frame-in-flight object detector for the live viewfinder.
  *
  * This processor is deliberately not created or prewarmed by Application startup.
- * The EfficientDet model is opened only after the user enables AI tracking and the
+ * The ML Kit detector is opened only after the user enables AI tracking and the
  * first preview frame arrives. Input bitmaps are always consumed by this class.
  */
-class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
+class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Context) : Closeable {
 
     data class Target(
         val left: Float,
@@ -50,6 +46,7 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         val bottom: Float,
         val label: String,
         val confidence: Float,
+        val detectorTrackingId: Int? = null,
     ) {
         val centerX: Float get() = (left + right) * 0.5f
         val centerY: Float get() = (top + bottom) * 0.5f
@@ -60,18 +57,17 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
 
     companion object {
         private const val TAG = "PreviewSubjectTracking"
-        private const val MODEL_ASSET = "efficientdet_lite0_int8.tflite"
         private const val MIN_SCORE = 0.32f
-        private const val MAX_RESULTS = 20
-        private const val LOST_FRAMES_BEFORE_RESET = 18
+        private const val LOST_FRAMES_BEFORE_RESET = 36
         private const val SMOOTHING_ALPHA = 0.55f
         private const val VISUAL_TRACK_INTERVAL_MS = 42L
-        private const val DETECTION_INTERVAL_MS = 320L
+        // OppoCam runs ML Kit Object Detection at roughly 8 FPS while the visual
+        // tracker fills the gaps between detector frames.
+        private const val DETECTION_INTERVAL_MS = 125L
         private const val MANUAL_DETECTION_MATCH_RADIUS = 0.24f
         private const val MAX_TARGET_CENTER_DISTANCE = 0.58f
     }
 
-    private val appContext = context.applicationContext
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -98,10 +94,10 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     var onDetectionsChanged: ((List<Target>) -> Unit)? = null
 
     private var detector: ObjectDetector? = null
-    private var pendingImage: MPImage? = null
     private var pendingBitmap: Bitmap? = null
     private var pendingGeneration = 0
-    private var lastTimestampMs = 0L
+    private var activeDetectorTrackingId: Int? = null
+    private var visualTrackingPaused = false
     private var lastBounds: Candidate? = null
     private var velocityX = 0f
     private var velocityY = 0f
@@ -116,7 +112,7 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     /**
      * The viewfinder stream is split into two lightweight paths:
      * - visual patch tracking runs continuously on fresh frames (throttled to 24 fps);
-     * - MediaPipe runs less often and is used only for first acquisition/reacquisition.
+     * - ML Kit runs less often and is used to identify/reacquire the selected subject.
      *
      * The incoming bitmap is consumed here. A second bitmap is made only for the slower
      * detector path, so detector latency never blocks visual tracking.
@@ -204,6 +200,8 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         )
         synchronized(lock) {
             manualSelectionActive = true
+            activeDetectorTrackingId = null
+            visualTrackingPaused = false
             lastBounds = Candidate(
                 left = selected.left,
                 top = selected.top,
@@ -226,6 +224,8 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             lastBounds = null
             pendingVisualSeed = null
             manualSelectionActive = false
+            activeDetectorTrackingId = null
+            visualTrackingPaused = false
             velocityX = 0f
             velocityY = 0f
             missingFrames = 0
@@ -244,24 +244,37 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             if (seed != null) {
                 pendingVisualSeed = null
                 patchTracker.initialize(bitmap, seed)
+                visualTrackingPaused = false
                 seed
             } else {
                 val fallback = lastBounds?.toTarget() ?: return@synchronized null
-                val tracked = patchTracker.track(bitmap, fallback)
-                if (tracked == null) {
-                    lastBounds = null
-                    manualSelectionActive = false
+                if (visualTrackingPaused) {
+                    // Re-seed the lightweight tracker after an extended visual miss.
+                    // The ML detector can subsequently tighten/reassociate this region.
+                    patchTracker.initialize(bitmap, fallback)
+                    visualTrackingPaused = false
+                    fallback
                 } else {
-                    lastBounds = Candidate(
-                        left = tracked.left,
-                        top = tracked.top,
-                        right = tracked.right,
-                        bottom = tracked.bottom,
-                        label = tracked.label,
-                        confidence = tracked.confidence,
-                    )
+                    val tracked = patchTracker.track(bitmap, fallback)
+                    if (tracked == null) {
+                        // Keep the last known region while the detector searches again.
+                        // Dropping it here would lose the identity lock after a short
+                        // occlusion or motion blur.
+                        visualTrackingPaused = true
+                        fallback
+                    } else {
+                        lastBounds = Candidate(
+                            left = tracked.left,
+                            top = tracked.top,
+                            right = tracked.right,
+                            bottom = tracked.bottom,
+                            label = tracked.label,
+                            confidence = tracked.confidence,
+                            detectorTrackingId = activeDetectorTrackingId,
+                        )
+                        tracked
+                    }
                 }
-                tracked
             }
         }
         if (!released.get() && frameGeneration == generation.get()) {
@@ -276,10 +289,8 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             return
         }
 
-        var preparedBitmap: Bitmap? = null
-        var image: MPImage? = null
-        try {
-            preparedBitmap = if (sourceBitmap.config == Bitmap.Config.ARGB_8888) {
+        val submittedBitmap = try {
+            if (sourceBitmap.config == Bitmap.Config.ARGB_8888) {
                 sourceBitmap
             } else {
                 val converted = sourceBitmap.copy(Bitmap.Config.ARGB_8888, false)
@@ -287,40 +298,39 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
                 recycle(sourceBitmap)
                 converted
             }
-            image = BitmapImageBuilder(checkNotNull(preparedBitmap)).build()
         } catch (error: RuntimeException) {
-            image?.close()
-            recycle(preparedBitmap)
-            if (preparedBitmap !== sourceBitmap) recycle(sourceBitmap)
+            recycle(sourceBitmap)
             frameInFlight.set(false)
             Log.w(TAG, "Unable to prepare tracking frame", error)
             return
         }
 
-        val submittedBitmap = checkNotNull(preparedBitmap)
-        val submittedImage = checkNotNull(image)
         val activeDetector = getOrCreateDetector()
         if (activeDetector == null || released.get()) {
-            submittedImage.close()
             recycle(submittedBitmap)
             frameInFlight.set(false)
             return
         }
 
-        val timestampMs = synchronized(lock) {
-            lastTimestampMs = maxOf(SystemClock.uptimeMillis(), lastTimestampMs + 1L)
-            pendingImage = submittedImage
+        val inputWidth = submittedBitmap.width
+        val inputHeight = submittedBitmap.height
+        synchronized(lock) {
             pendingBitmap = submittedBitmap
             pendingGeneration = frameGeneration
-            lastTimestampMs
         }
 
         try {
-            activeDetector.detectAsync(submittedImage, timestampMs)
+            activeDetector.process(InputImage.fromBitmap(submittedBitmap, 0))
+                .addOnSuccessListener { detectedObjects ->
+                    handleResult(detectedObjects, inputWidth, inputHeight)
+                }
+                .addOnFailureListener { error ->
+                    handleError(error)
+                }
         } catch (error: RuntimeException) {
             cleanupPendingInput()
             frameInFlight.set(false)
-            Log.w(TAG, "Object detector rejected a preview frame", error)
+            Log.w(TAG, "ML Kit Object Detector rejected a preview frame", error)
         }
     }
 
@@ -329,21 +339,14 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         if (detectorInitializationFailed || released.get()) return null
 
         return try {
-            val baseOptions = BaseOptions.builder()
-                .setDelegate(Delegate.CPU)
-                .setModelAssetPath(MODEL_ASSET)
+            val options = ObjectDetectorOptions.Builder()
+                .setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
+                .enableMultipleObjects()
+                .enableClassification()
                 .build()
-            val options = ObjectDetector.ObjectDetectorOptions.builder()
-                .setBaseOptions(baseOptions)
-                .setRunningMode(RunningMode.LIVE_STREAM)
-                .setScoreThreshold(MIN_SCORE)
-                .setMaxResults(MAX_RESULTS)
-                .setResultListener(::handleResult)
-                .setErrorListener(::handleError)
-                .build()
-            ObjectDetector.createFromOptions(appContext, options).also {
+            ObjectDetection.getClient(options).also {
                 detector = it
-                Log.i(TAG, "EfficientDet-Lite0 object detector initialized on demand")
+                Log.i(TAG, "OppoCam-compatible ML Kit Object Detector initialized on demand")
             }
         } catch (error: RuntimeException) {
             detectorInitializationFailed = true
@@ -353,10 +356,12 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         }
     }
 
-    private fun handleResult(result: ObjectDetectorResult, input: MPImage) {
-        val inputWidth = input.width
-        val inputHeight = input.height
-        val candidates = readCandidates(result, inputWidth, inputHeight)
+    private fun handleResult(
+        detectedObjects: List<DetectedObject>,
+        inputWidth: Int,
+        inputHeight: Int,
+    ) {
+        val candidates = readCandidates(detectedObjects, inputWidth, inputHeight)
         val detections = candidates.map { it.toTarget() }
         val nextTarget: Target?
         val resultGeneration: Int
@@ -379,21 +384,21 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     }
 
     private fun readCandidates(
-        result: ObjectDetectorResult,
+        detectedObjects: List<DetectedObject>,
         inputWidth: Int,
         inputHeight: Int,
     ): List<Candidate> {
         if (inputWidth <= 0 || inputHeight <= 0) return emptyList()
-        return result.detections().mapNotNull { detection ->
-            val box: RectF = detection.boundingBox()
-            val category = detection.categories().maxByOrNull { it.score() } ?: return@mapNotNull null
-            val confidence = category.score()
+        return detectedObjects.mapNotNull { detection ->
+            val box = detection.boundingBox
+            val label = detection.labels.maxByOrNull { it.confidence }
+            val confidence = label?.confidence ?: 0.65f
             if (!confidence.isFinite() || confidence < MIN_SCORE) return@mapNotNull null
 
-            val left = (box.left / inputWidth).coerceIn(0f, 1f)
-            val top = (box.top / inputHeight).coerceIn(0f, 1f)
-            val right = (box.right / inputWidth).coerceIn(0f, 1f)
-            val bottom = (box.bottom / inputHeight).coerceIn(0f, 1f)
+            val left = (box.left.toFloat() / inputWidth).coerceIn(0f, 1f)
+            val top = (box.top.toFloat() / inputHeight).coerceIn(0f, 1f)
+            val right = (box.right.toFloat() / inputWidth).coerceIn(0f, 1f)
+            val bottom = (box.bottom.toFloat() / inputHeight).coerceIn(0f, 1f)
             if (right - left < 0.015f || bottom - top < 0.015f) return@mapNotNull null
 
             Candidate(
@@ -401,35 +406,26 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
                 top = top,
                 right = right,
                 bottom = bottom,
-                // Labels are exposed to the viewfinder, but target association remains
-                // geometry/motion-based so a changing class does not break the visual lock.
-                label = category.categoryName().takeIf { it.isNotBlank() } ?: "Object",
+                label = label?.text?.takeIf { it.isNotBlank() } ?: "Object",
                 confidence = confidence.coerceIn(0f, 1f),
+                detectorTrackingId = detection.trackingId,
             )
         }
     }
 
     private fun selectTargetLocked(candidates: List<Candidate>): Target? {
-        val previous = lastBounds
+        // Unlike the previous model path, OppoCam only locks after a deliberate tap.
+        // The detector may still publish visible candidates before selection.
+        val previous = lastBounds ?: return null
+
         val selected = when {
-            previous == null -> {
-                // Automatic acquisition still works when the user has not tapped a target.
-                candidates.maxByOrNull { candidate ->
-                    val centrePenalty = centerDistanceToViewfinderCentre(candidate)
-                    candidate.confidence *
-                        (0.45f + sqrt(candidate.area.coerceAtLeast(0f))) *
-                        (1f - (centrePenalty * 0.30f).coerceIn(0f, 0.30f))
-                }
-            }
             manualSelectionActive -> {
-                // A tap locks the visual region first. If the detector sees an object nearby,
-                // use its tighter box; otherwise keep tracking the tapped region without
-                // requiring a category match.
                 val nearest = candidates.minByOrNull { centerDistance(previous, it) }
                 val match = nearest?.takeIf {
                     centerDistance(previous, it) <= MANUAL_DETECTION_MATCH_RADIUS
                 }
                 if (match == null) {
+                    // Keep the tapped visual ROI even when ML Kit has no category for it.
                     missingFrames = 0
                     return previous.toTarget()
                 }
@@ -437,8 +433,8 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
                 match
             }
             else -> {
-                // The visual tracker updates lastBounds between detector results, so this
-                // association gate stays around the moving object rather than a stale box.
+                // Prefer ML Kit STREAM_MODE identity; use motion/overlap association
+                // when the detector temporarily changes or omits a tracking ID.
                 val predictionFrames = 1f + missingFrames.coerceAtMost(5) * 0.65f
                 val predicted = previous.translated(
                     velocityX * predictionFrames,
@@ -446,7 +442,13 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
                 )
                 val maxDistance = (MAX_TARGET_CENTER_DISTANCE + missingFrames * 0.025f)
                     .coerceAtMost(0.82f)
-                candidates.maxByOrNull { candidate ->
+                val identityMatch = activeDetectorTrackingId?.let { activeId ->
+                    candidates.firstOrNull { candidate ->
+                        candidate.detectorTrackingId == activeId &&
+                            centerDistance(predicted, candidate) <= maxDistance
+                    }
+                }
+                identityMatch ?: candidates.maxByOrNull { candidate ->
                     val overlap = intersectionOverUnion(predicted, candidate)
                     val distance = centerDistance(predicted, candidate)
                     val motionSimilarity = 1f - (distance / maxDistance).coerceIn(0f, 1f)
@@ -468,54 +470,53 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             if (missingFrames >= LOST_FRAMES_BEFORE_RESET) {
                 lastBounds = null
                 pendingVisualSeed = null
+                activeDetectorTrackingId = null
+                visualTrackingPaused = false
+                manualSelectionActive = false
                 velocityX = 0f
                 velocityY = 0f
                 missingFrames = 0
+                patchTracker.reset()
                 return null
             }
 
-            // Brief detector dropouts do not remove the current visual lock.
+            // Predict through short detector dropouts while visual tracking fills gaps.
             velocityX *= 0.82f
             velocityY *= 0.82f
-            val predicted = previous?.translated(velocityX, velocityY)
+            val predicted = previous.translated(velocityX, velocityY)
             lastBounds = predicted
-            return predicted?.toTarget()
+            return predicted.toTarget()
         }
 
         missingFrames = 0
-        if (previous == null) {
-            velocityX = 0f
-            velocityY = 0f
-        } else {
-            val observedX = selected.centerX - previous.centerX
-            val observedY = selected.centerY - previous.centerY
-            velocityX = (velocityX * 0.35f + observedX * 0.65f).coerceIn(-0.20f, 0.20f)
-            velocityY = (velocityY * 0.35f + observedY * 0.65f).coerceIn(-0.20f, 0.20f)
-        }
+        selected.detectorTrackingId?.let { activeDetectorTrackingId = it }
+        visualTrackingPaused = false
 
-        val movement = previous?.let { centerDistance(it, selected) } ?: 0f
+        val observedX = selected.centerX - previous.centerX
+        val observedY = selected.centerY - previous.centerY
+        velocityX = (velocityX * 0.35f + observedX * 0.65f).coerceIn(-0.20f, 0.20f)
+        velocityY = (velocityY * 0.35f + observedY * 0.65f).coerceIn(-0.20f, 0.20f)
+
+        val movement = centerDistance(previous, selected)
         val smoothing = if (movement > 0.075f) 0.68f else SMOOTHING_ALPHA
-        val smoothed = if (previous == null) {
-            selected
-        } else {
-            Candidate(
-                left = lerp(previous.left, selected.left, smoothing),
-                top = lerp(previous.top, selected.top, smoothing),
-                right = lerp(previous.right, selected.right, smoothing),
-                bottom = lerp(previous.bottom, selected.bottom, smoothing),
-                label = selected.label,
-                confidence = selected.confidence,
-            )
-        }
+        val smoothed = Candidate(
+            left = lerp(previous.left, selected.left, smoothing),
+            top = lerp(previous.top, selected.top, smoothing),
+            right = lerp(previous.right, selected.right, smoothing),
+            bottom = lerp(previous.bottom, selected.bottom, smoothing),
+            label = selected.label,
+            confidence = selected.confidence,
+            detectorTrackingId = selected.detectorTrackingId ?: activeDetectorTrackingId,
+        )
         lastBounds = smoothed
         pendingVisualSeed = smoothed.toTarget()
         return smoothed.toTarget()
     }
 
-    private fun handleError(error: RuntimeException) {
+    private fun handleError(error: Exception) {
         cleanupPendingInput()
         frameInFlight.set(false)
-        Log.w(TAG, "Object detector inference failed; skipping this frame", error)
+        Log.w(TAG, "ML Kit object detection failed; skipping this frame", error)
     }
 
     private fun cleanupPendingInput() {
@@ -525,8 +526,6 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     }
 
     private fun cleanupPendingInputLocked() {
-        pendingImage?.close()
-        pendingImage = null
         pendingBitmap?.let(::recycle)
         pendingBitmap = null
     }
@@ -581,9 +580,6 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
 
     private fun centerDistance(a: Candidate, b: Candidate): Float =
         hypot(a.centerX - b.centerX, a.centerY - b.centerY)
-
-    private fun centerDistanceToViewfinderCentre(candidate: Candidate): Float =
-        hypot(candidate.centerX - 0.5f, candidate.centerY - 0.5f)
 
     private fun Candidate.translated(dx: Float, dy: Float): Candidate {
         val width = (right - left).coerceIn(0.015f, 1f)

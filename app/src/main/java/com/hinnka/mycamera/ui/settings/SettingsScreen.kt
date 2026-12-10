@@ -388,6 +388,7 @@ fun SettingsScreen(
     val keepUltraWideAeReady by viewModel.keepUltraWideAeReady.collectAsState()
     val normalVideoUltraWideInstantSwitchEnabled by
         viewModel.normalVideoUltraWideInstantSwitchEnabled.collectAsState()
+    val photoInstantSwitchEnabled by viewModel.photoInstantSwitchEnabled.collectAsState()
     val spatialVideoVirtualTelephotoEnabled by viewModel.spatialVideoVirtualTelephotoEnabled.collectAsState()
     val openAIApiKey by viewModel.openAIApiKey.collectAsState()
     val openAIUrl by viewModel.openAIUrl.collectAsState()
@@ -1177,6 +1178,20 @@ fun SettingsScreen(
                             description = stringResource(R.string.settings_keep_ultra_wide_ae_ready_description),
                             checked = keepUltraWideAeReady,
                             onCheckedChange = viewModel::setKeepUltraWideAeReady,
+                        )
+
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+
+                        SwitchSettingItem(
+                            title = stringResource(R.string.settings_photo_instant_ultra_wide_switch),
+                            description = stringResource(R.string.settings_photo_instant_ultra_wide_switch_description),
+                            checked = photoInstantSwitchEnabled,
+                            onCheckedChange = viewModel::setPhotoInstantSwitchEnabled,
+                            enabled = !state.videoRecordingState.isRecording &&
+                                !state.videoRecordingState.isProcessing,
                         )
 
                         HorizontalDivider(

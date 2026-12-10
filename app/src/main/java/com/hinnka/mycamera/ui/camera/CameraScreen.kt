@@ -310,6 +310,7 @@ fun CameraScreen(
     val spatialVideoEnabled by viewModel.spatialVideoEnabled.collectAsState()
     val normalVideoUltraWideInstantSwitchActive by
         viewModel.normalVideoUltraWideInstantSwitchActive.collectAsState()
+    val photoInstantSwitchEnabled by viewModel.photoInstantSwitchEnabled.collectAsState()
     val spatialVideoVirtualTelephotoEnabled by viewModel.spatialVideoVirtualTelephotoEnabled.collectAsState()
     val topOffZoomEnabled by viewModel.topOffZoomEnabled.collectAsState()
     val topOffPositionLockActive by viewModel.topOffPositionLockActive.collectAsState()
@@ -2974,6 +2975,61 @@ fun CameraScreen(
                     }
 
                     LutSwipeIndicator(state = lutSwipeState)
+
+                    if (state.captureMode == CaptureMode.PHOTO && photoInstantSwitchEnabled && !isXpan) {
+                        val selectedCameraForPhotoSwitches = activeCameraInfo
+                        val selectedIsFront =
+                            selectedCameraForPhotoSwitches?.lensFacing == CameraCharacteristics.LENS_FACING_FRONT
+                        val selectedIsUltraWide = selectedCameraForPhotoSwitches?.let { selected ->
+                            selected.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                selected.intrinsicZoomRatio.isFinite() &&
+                                selected.intrinsicZoomRatio in 0.2f..0.85f
+                        } == true
+                        val photoUltraWideCamera = remember(state.availableCameras) {
+                            state.availableCameras.asSequence()
+                                .filter {
+                                    it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                        it.intrinsicZoomRatio.isFinite() &&
+                                        it.intrinsicZoomRatio in 0.2f..0.85f
+                                }
+                                .minByOrNull { kotlin.math.abs(it.intrinsicZoomRatio - 0.5f) }
+                        }
+                        val photoMainCamera = remember(state.availableCameras) {
+                            state.availableCameras.asSequence()
+                                .filter {
+                                    it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                        it.intrinsicZoomRatio.isFinite()
+                                }
+                                .minByOrNull { kotlin.math.abs(it.intrinsicZoomRatio - 1f) }
+                        }
+                        val photoFrontCamera = remember(state.availableCameras) {
+                            state.availableCameras.firstOrNull {
+                                it.lensFacing == CameraCharacteristics.LENS_FACING_FRONT
+                            }
+                        }
+                        val ultraWideSwitchLabel = photoUltraWideCamera
+                            ?.takeIf { !selectedIsFront && !selectedIsUltraWide }
+                            ?.let {
+                                "${String.format(java.util.Locale.US, "%.1f", it.intrinsicZoomRatio)}× UW"
+                            }
+
+                        PhotoInstantSwitchOverlay(
+                            ultraWideLabel = ultraWideSwitchLabel,
+                            showFront = !selectedIsFront && photoFrontCamera != null,
+                            showMain = (selectedIsFront || selectedIsUltraWide) && photoMainCamera != null,
+                            mainLabel = if (selectedIsFront) "REAR" else "1× MAIN",
+                            instantSwitchReady = normalVideoUltraWideInstantSwitchActive && !selectedIsFront,
+                            onUltraWideClick = {
+                                photoUltraWideCamera?.let { viewModel.switchToLens(it.cameraId) }
+                            },
+                            onFrontClick = {
+                                photoFrontCamera?.let { viewModel.switchToLens(it.cameraId) }
+                            },
+                            onMainClick = {
+                                photoMainCamera?.let { viewModel.switchToLens(it.cameraId) }
+                            },
+                        )
+                    }
                 }
             }
 
@@ -3118,10 +3174,10 @@ fun CameraScreen(
                             aiTrackingPreviousTopOffPanX = topOffZoomPanX
                             aiTrackingPreviousTopOffPanY = topOffZoomPanY
                             aiTrackingShouldRestoreTopOffPan = true
-                            if (topOffZoomFactor < 2f && !recordingActive) {
+                            if (topOffZoomFactor < 3f && !recordingActive) {
                                 aiTrackingPreviousTopOffFactor = topOffZoomFactor
                                 aiTrackingChangedTopOffFactor = true
-                                viewModel.setTopOffZoomFactor(2f)
+                                viewModel.setTopOffZoomFactor(3f)
                             }
                         } else if (topOffZoomAvailable && !recordingActive) {
                             aiTrackingPreviousTopOffPanX = topOffZoomPanX
@@ -3129,17 +3185,17 @@ fun CameraScreen(
                             aiTrackingShouldRestoreTopOffPan = true
                             aiTrackingPreviousTopOffFactor = topOffZoomFactor
                             aiTrackingChangedTopOffFactor = true
-                            viewModel.setTopOffZoomFactor(maxOf(2f, topOffZoomFactor))
+                            viewModel.setTopOffZoomFactor(maxOf(3f, topOffZoomFactor))
                             aiTrackingOwnsTopOffZoom = true
                             viewModel.setTopOffZoomEnabled(true)
                         } else if (
                             !topOffZoomEnabled &&
                             !state.useRaw &&
                             cameraInfo?.supportsFreeformZoomPan == true &&
-                            state.zoomRatio <= 2f
+                            state.zoomRatio <= 3f
                         ) {
                             aiTrackingOriginalZoom = state.zoomRatio
-                            aiTrackingAssistZoom = maxOf(2.1f, state.zoomRatio)
+                            aiTrackingAssistZoom = maxOf(3.1f, state.zoomRatio)
                             viewModel.setZoomRatio(aiTrackingAssistZoom)
                         }
                         aiSubjectTrackingEnabled = true
