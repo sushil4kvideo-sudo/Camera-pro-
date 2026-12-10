@@ -3725,6 +3725,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun notifyPhotoInstantSwitchPreviewFrameReceived() =
+        cameraController.notifyNormalVideoUltraWideInstantSwitchPreviewFrameReceived()
+
     fun setPhotoInstantSwitchEnabled(enabled: Boolean) {
         if (state.value.captureMode == CaptureMode.PHOTO) {
             cameraController.setNormalVideoUltraWideInstantSwitchEnabled(enabled)
