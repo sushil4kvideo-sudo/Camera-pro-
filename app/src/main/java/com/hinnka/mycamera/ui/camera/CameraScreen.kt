@@ -3118,10 +3118,10 @@ fun CameraScreen(
                             aiTrackingPreviousTopOffPanX = topOffZoomPanX
                             aiTrackingPreviousTopOffPanY = topOffZoomPanY
                             aiTrackingShouldRestoreTopOffPan = true
-                            if (topOffZoomFactor < 2f && !recordingActive) {
+                            if (topOffZoomFactor < 3f && !recordingActive) {
                                 aiTrackingPreviousTopOffFactor = topOffZoomFactor
                                 aiTrackingChangedTopOffFactor = true
-                                viewModel.setTopOffZoomFactor(2f)
+                                viewModel.setTopOffZoomFactor(3f)
                             }
                         } else if (topOffZoomAvailable && !recordingActive) {
                             aiTrackingPreviousTopOffPanX = topOffZoomPanX
@@ -3129,17 +3129,17 @@ fun CameraScreen(
                             aiTrackingShouldRestoreTopOffPan = true
                             aiTrackingPreviousTopOffFactor = topOffZoomFactor
                             aiTrackingChangedTopOffFactor = true
-                            viewModel.setTopOffZoomFactor(maxOf(2f, topOffZoomFactor))
+                            viewModel.setTopOffZoomFactor(maxOf(3f, topOffZoomFactor))
                             aiTrackingOwnsTopOffZoom = true
                             viewModel.setTopOffZoomEnabled(true)
                         } else if (
                             !topOffZoomEnabled &&
                             !state.useRaw &&
                             cameraInfo?.supportsFreeformZoomPan == true &&
-                            state.zoomRatio <= 2f
+                            state.zoomRatio <= 3f
                         ) {
                             aiTrackingOriginalZoom = state.zoomRatio
-                            aiTrackingAssistZoom = maxOf(2.1f, state.zoomRatio)
+                            aiTrackingAssistZoom = maxOf(3.1f, state.zoomRatio)
                             viewModel.setZoomRatio(aiTrackingAssistZoom)
                         }
                         aiSubjectTrackingEnabled = true
