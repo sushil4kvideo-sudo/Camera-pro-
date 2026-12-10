@@ -655,12 +655,14 @@ class Camera2Controller(private val context: Context) {
             val capabilities = logicalCharacteristics?.get(
                 CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES
             )
+            val mainPhysicalId = resolvedPair.mainPhysicalCameraId
             val logicalPhysicalPairReady =
                 mainOpenId == logicalId &&
+                    mainPhysicalId != null &&
                     capabilities?.contains(
                         CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA
                     ) == true &&
-                    resolvedPair.mainPhysicalCameraId in physicalIds &&
+                    mainPhysicalId in physicalIds &&
                     resolvedPair.ultraWideCameraId in physicalIds
 
             if (logicalPhysicalPairReady) {
