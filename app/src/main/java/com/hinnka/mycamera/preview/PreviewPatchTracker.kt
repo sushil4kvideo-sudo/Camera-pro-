@@ -27,7 +27,7 @@ internal class PreviewPatchTracker {
         private const val GRID = 8
         private const val SAMPLE_COUNT = GRID * GRID
         private const val MIN_MATCH_SCORE = 0.34f
-        private const val MAX_LOST_FRAMES = 12
+        private const val MAX_LOST_FRAMES = 72
         private val SCALES = floatArrayOf(0.90f, 1.0f, 1.10f)
     }
 
