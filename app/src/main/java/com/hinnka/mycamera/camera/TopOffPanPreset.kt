@@ -92,8 +92,8 @@ data class TopOffPanPreset(
                 id = BUILTIN_AI_SUBJECT_TRACKING_ID,
                 name = "AI Subject Tracking",
                 points = listOf(
-                    TopOffPanWaypoint(0f, 0f, 2f),
-                    TopOffPanWaypoint(0f, 0f, 2f),
+                    TopOffPanWaypoint(0f, 0f, 3f),
+                    TopOffPanWaypoint(0f, 0f, 3f),
                 ),
                 segmentDurationMs = 0L,
                 aiSubjectTracking = true,
