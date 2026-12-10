@@ -11079,7 +11079,10 @@ class Camera2Controller(private val context: Context) {
         return pair != null
     }
 
-    fun setNormalVideoUltraWideInstantSwitchEnabled(enabled: Boolean) {
+    fun setNormalVideoUltraWideInstantSwitchEnabled(
+        enabled: Boolean,
+        activateImmediately: Boolean = true,
+    ) {
         val handler = cameraHandler
         if (handler != null && Looper.myLooper() != handler.looper) {
             handler.post { setNormalVideoUltraWideInstantSwitchEnabled(enabled) }
@@ -11099,9 +11102,12 @@ class Camera2Controller(private val context: Context) {
             (_state.value.captureMode != CaptureMode.VIDEO && _state.value.captureMode != CaptureMode.PHOTO)
         ) return
         if (_state.value.videoRecordingState.isRecording || _state.value.videoRecordingState.isProcessing) {
-            PLog.i(TAG, "Normal Video instant-switch setting will apply after recording finishes")
+            PLog.i(TAG, "Instant-switch setting will apply after recording finishes")
             return
         }
+        // During a capture-mode transition, the subsequent Camera2 session reconfigure
+        // activates the standby lens itself. Avoid creating an extra intermediate session.
+        if (!activateImmediately) return
         activateNormalVideoUltraWideInstantSwitch(
             reopenPrimaryIfNeeded = cameraDeviceLifecycle != CameraDeviceLifecycle.OPENING
         )
