@@ -1184,6 +1184,18 @@ fun SettingsScreen(
                             modifier = Modifier.padding(vertical = 8.dp)
                         )
 
+                        SwitchSettingItem(
+                            title = stringResource(R.string.settings_normal_video_instant_ultra_wide_switch),
+                            description = stringResource(R.string.settings_normal_video_instant_ultra_wide_switch_description),
+                            checked = normalVideoUltraWideInstantSwitchEnabled,
+                            onCheckedChange = viewModel::setNormalVideoUltraWideInstantSwitchEnabled,
+                        )
+
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+
                         DefaultFocalLengthSetting(
                             viewModel = viewModel,
                             currentFocalLength = defaultFocalLength,
@@ -1865,20 +1877,6 @@ fun SettingsScreen(
                             description = stringResource(R.string.settings_video_lock_lens_description),
                             checked = videoLensLockEnabled,
                             onCheckedChange = viewModel::setVideoLensLockEnabled
-                        )
-
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.1f),
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-
-                        SwitchSettingItem(
-                            title = stringResource(R.string.settings_normal_video_instant_ultra_wide_switch),
-                            description = stringResource(R.string.settings_normal_video_instant_ultra_wide_switch_description),
-                            checked = normalVideoUltraWideInstantSwitchEnabled,
-                            onCheckedChange = viewModel::setNormalVideoUltraWideInstantSwitchEnabled,
-                            enabled = !state.videoRecordingState.isRecording &&
-                                !state.videoRecordingState.isProcessing,
                         )
 
                         HorizontalDivider(
