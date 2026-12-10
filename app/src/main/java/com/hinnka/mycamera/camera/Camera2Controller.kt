@@ -5787,15 +5787,9 @@ class Camera2Controller(private val context: Context) {
             }
 
             _state.value = _state.value.copy(isPreviewActive = true)
-            _normalVideoUltraWideInstantSwitchReady.value =
-                normalVideoUltraWideInstantSwitchActive &&
-                    _state.value.captureMode == CaptureMode.PHOTO &&
-                    normalVideoStreamingMode == SpatialVideoStreamingMode.LOGICAL_MULTI_CAMERA_PHYSICAL &&
-                    currentUltraWideStandbyCameraId() != null &&
-                    spatialVideoStandbyPreviewSurface?.isValid == true
-            if (_normalVideoUltraWideInstantSwitchReady.value) {
-                PLog.i(TAG, "Photo instant-switch standby ready: ultraWide=$normalVideoUltraWidePhysicalCameraId")
-            }
+            // Do not mark Photo instant switch ready merely because Camera2 accepted the
+            // session. The hidden standby TextureView must receive an actual camera frame.
+            _normalVideoUltraWideInstantSwitchReady.value = false
             PLog.d(TAG, "Preview started")
 
 
@@ -12219,6 +12213,28 @@ class Camera2Controller(private val context: Context) {
         }, 120L)
     }
 
+    fun notifyNormalVideoUltraWideInstantSwitchPreviewFrameReceived() {
+        val handler = cameraHandler
+        if (handler != null && Looper.myLooper() != handler.looper) {
+            handler.post { notifyNormalVideoUltraWideInstantSwitchPreviewFrameReceived() }
+            return
+        }
+        if (!normalVideoUltraWideInstantSwitchActive ||
+            _state.value.captureMode != CaptureMode.PHOTO ||
+            normalVideoStreamingMode != SpatialVideoStreamingMode.LOGICAL_MULTI_CAMERA_PHYSICAL ||
+            cameraDevice == null ||
+            captureSession == null ||
+            spatialVideoStandbyPreviewSurface?.isValid != true
+        ) return
+        if (!_normalVideoUltraWideInstantSwitchReady.value) {
+            _normalVideoUltraWideInstantSwitchReady.value = true
+            PLog.i(
+                TAG,
+                "Photo instant-switch standby frame received: camera=$normalVideoUltraWidePhysicalCameraId",
+            )
+        }
+    }
+
     fun setSpatialVideoPreviewSurfaceTexture(surfaceTexture: SurfaceTexture?) {
         val handler = cameraHandler
         if (handler != null && Looper.myLooper() != handler.looper) {
@@ -12229,6 +12245,9 @@ class Camera2Controller(private val context: Context) {
         spatialVideoStandbyPreviewSurface?.release()
         spatialVideoStandbyPreviewSurface = null
         spatialVideoStandbyPreviewSurfaceTexture = surfaceTexture
+        if (_state.value.captureMode == CaptureMode.PHOTO && normalVideoUltraWideInstantSwitchActive) {
+            _normalVideoUltraWideInstantSwitchReady.value = false
+        }
         val wideId = currentUltraWideStandbyCameraId()
         if (surfaceTexture != null) {
             val targetSize = spatialVideoStandbyInputSize
