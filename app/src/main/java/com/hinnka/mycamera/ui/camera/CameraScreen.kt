@@ -310,6 +310,8 @@ fun CameraScreen(
     val spatialVideoEnabled by viewModel.spatialVideoEnabled.collectAsState()
     val normalVideoUltraWideInstantSwitchActive by
         viewModel.normalVideoUltraWideInstantSwitchActive.collectAsState()
+    val normalVideoUltraWideInstantSwitchReady by
+        viewModel.normalVideoUltraWideInstantSwitchReady.collectAsState()
     val photoInstantSwitchEnabled by viewModel.photoInstantSwitchEnabled.collectAsState()
     val spatialVideoVirtualTelephotoEnabled by viewModel.spatialVideoVirtualTelephotoEnabled.collectAsState()
     val topOffZoomEnabled by viewModel.topOffZoomEnabled.collectAsState()
@@ -1151,6 +1153,47 @@ fun CameraScreen(
         val targetZoom = targetCamera.displayIntrinsicZoomRatio.takeIf { it > 0f }
             ?: targetCamera.intrinsicZoomRatio.takeIf { it > 0f }
             ?: 1f
+
+        val currentCamera = state.getCurrentCameraInfo()
+        val currentIsUltraWide = currentCamera?.intrinsicZoomRatio
+            ?.let { it.isFinite() && it in 0.2f..0.85f } == true
+        val targetIsUltraWide = targetCamera.intrinsicZoomRatio
+            .let { it.isFinite() && it in 0.2f..0.85f }
+        val photoInstantPairReady =
+            state.captureMode == CaptureMode.PHOTO &&
+                photoInstantSwitchEnabled &&
+                normalVideoUltraWideInstantSwitchActive &&
+                normalVideoUltraWideInstantSwitchReady &&
+                targetCamera.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                viewModel.canSwitchLensWithoutReopen(cameraId)
+
+        if (photoInstantPairReady) {
+            if (targetIsUltraWide) {
+                val wideIntrinsic = state.availableCameras.asSequence()
+                    .filter {
+                        it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                            it.intrinsicZoomRatio.isFinite() &&
+                            it.intrinsicZoomRatio in 0.2f..0.85f
+                    }
+                    .minByOrNull { abs(it.intrinsicZoomRatio - NormalVideoUltraWideHandoffZoomRatio) }
+                    ?.intrinsicZoomRatio
+                // Promote the already-streaming standby feed directly into the main
+                // viewfinder. No inset/thumbnail or cross-fade preview is rendered.
+                normalVideoUltraWidePreviewVisible = true
+                normalVideoUltraWidePreviewScaleTarget =
+                    normalVideoUltraWideHandoffPreviewScale(wideIntrinsic, targetZoom)
+                normalVideoUltraWidePreviewScaleFrame = Float.NaN
+            } else if (currentIsUltraWide) {
+                // The main logical-camera feed is already warm behind the hidden wide
+                // TextureView; return to it immediately and hide the standby surface.
+                normalVideoUltraWidePreviewVisible = false
+                normalVideoUltraWidePreviewScaleTarget = Float.NaN
+                normalVideoUltraWidePreviewScaleFrame = Float.NaN
+            }
+            viewModel.switchToLensAndSetZoomRatio(cameraId, targetZoom)
+            return
+        }
+
         animateZoomStopTo(
             targetZoom = targetZoom,
             requestedCameraId = cameraId.takeUnless { viewModel.isVideoLensLocked() }
@@ -2374,7 +2417,8 @@ fun CameraScreen(
                                 selectedZoomRatio.isFinite() &&
                                 selectedZoomRatio in 0.2f..0.85f
                         val showUltraWideInset =
-                            spatialVideoEnabled && spatialVideoShowUltraWidePreview &&
+                            state.captureMode == CaptureMode.VIDEO &&
+                                spatialVideoEnabled && spatialVideoShowUltraWidePreview &&
                                 !isSpatialVideoUltraWideSelected
                         val showUltraWideFullScreen = isSpatialVideoUltraWideSelected
                         val normalVideoUltraWideHandoffPreviewActive =
@@ -2528,7 +2572,9 @@ fun CameraScreen(
                                                 return true
                                             }
 
-                                            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                                            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                                viewModel.notifyPhotoInstantSwitchPreviewFrameReceived()
+                                            }
                                         }
                                     }
                                 },
@@ -2976,7 +3022,13 @@ fun CameraScreen(
 
                     LutSwipeIndicator(state = lutSwipeState)
 
-                    if (state.captureMode == CaptureMode.PHOTO && photoInstantSwitchEnabled && !isXpan) {
+                    if (
+                        state.captureMode == CaptureMode.PHOTO &&
+                        photoInstantSwitchEnabled &&
+                        normalVideoUltraWideInstantSwitchActive &&
+                        normalVideoUltraWideInstantSwitchReady &&
+                        !isXpan
+                    ) {
                         val selectedCameraForPhotoSwitches = activeCameraInfo
                         val selectedIsFront =
                             selectedCameraForPhotoSwitches?.lensFacing == CameraCharacteristics.LENS_FACING_FRONT
@@ -3018,15 +3070,15 @@ fun CameraScreen(
                             showFront = !selectedIsFront && photoFrontCamera != null,
                             showMain = (selectedIsFront || selectedIsUltraWide) && photoMainCamera != null,
                             mainLabel = if (selectedIsFront) "REAR" else "1× MAIN",
-                            instantSwitchReady = normalVideoUltraWideInstantSwitchActive && !selectedIsFront,
+                            instantSwitchReady = normalVideoUltraWideInstantSwitchReady && !selectedIsFront,
                             onUltraWideClick = {
-                                photoUltraWideCamera?.let { viewModel.switchToLens(it.cameraId) }
+                                photoUltraWideCamera?.let { switchToLensWithPreviewTransition(it.cameraId) }
                             },
                             onFrontClick = {
                                 photoFrontCamera?.let { viewModel.switchToLens(it.cameraId) }
                             },
                             onMainClick = {
-                                photoMainCamera?.let { viewModel.switchToLens(it.cameraId) }
+                                photoMainCamera?.let { switchToLensWithPreviewTransition(it.cameraId) }
                             },
                         )
                     }

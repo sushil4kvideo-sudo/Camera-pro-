@@ -3671,6 +3671,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val topOffPanPresets = cameraController.topOffPanPresetsFlow
     val normalVideoUltraWideInstantSwitchActive =
         cameraController.normalVideoUltraWideInstantSwitchActiveFlow
+    val normalVideoUltraWideInstantSwitchReady =
+        cameraController.normalVideoUltraWideInstantSwitchReadyFlow
     val spatialVideoPreviewStreamSize = cameraController.spatialVideoPreviewStreamSize
     val spatialVideoPreviewSensorOrientationDegrees =
         cameraController.spatialVideoPreviewSensorOrientationDegrees
@@ -3722,6 +3724,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             userPreferencesRepository.saveNormalVideoUltraWideInstantSwitchEnabled(enabled)
         }
     }
+
+    fun notifyPhotoInstantSwitchPreviewFrameReceived() =
+        cameraController.notifyNormalVideoUltraWideInstantSwitchPreviewFrameReceived()
 
     fun setPhotoInstantSwitchEnabled(enabled: Boolean) {
         if (state.value.captureMode == CaptureMode.PHOTO) {
