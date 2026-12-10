@@ -310,6 +310,8 @@ fun CameraScreen(
     val spatialVideoEnabled by viewModel.spatialVideoEnabled.collectAsState()
     val normalVideoUltraWideInstantSwitchActive by
         viewModel.normalVideoUltraWideInstantSwitchActive.collectAsState()
+    val normalVideoUltraWideInstantSwitchReady by
+        viewModel.normalVideoUltraWideInstantSwitchReady.collectAsState()
     val photoInstantSwitchEnabled by viewModel.photoInstantSwitchEnabled.collectAsState()
     val spatialVideoVirtualTelephotoEnabled by viewModel.spatialVideoVirtualTelephotoEnabled.collectAsState()
     val topOffZoomEnabled by viewModel.topOffZoomEnabled.collectAsState()
@@ -2374,7 +2376,8 @@ fun CameraScreen(
                                 selectedZoomRatio.isFinite() &&
                                 selectedZoomRatio in 0.2f..0.85f
                         val showUltraWideInset =
-                            spatialVideoEnabled && spatialVideoShowUltraWidePreview &&
+                            state.captureMode == CaptureMode.VIDEO &&
+                                spatialVideoEnabled && spatialVideoShowUltraWidePreview &&
                                 !isSpatialVideoUltraWideSelected
                         val showUltraWideFullScreen = isSpatialVideoUltraWideSelected
                         val normalVideoUltraWideHandoffPreviewActive =
@@ -2976,7 +2979,13 @@ fun CameraScreen(
 
                     LutSwipeIndicator(state = lutSwipeState)
 
-                    if (state.captureMode == CaptureMode.PHOTO && photoInstantSwitchEnabled && !isXpan) {
+                    if (
+                        state.captureMode == CaptureMode.PHOTO &&
+                        photoInstantSwitchEnabled &&
+                        normalVideoUltraWideInstantSwitchActive &&
+                        normalVideoUltraWideInstantSwitchReady &&
+                        !isXpan
+                    ) {
                         val selectedCameraForPhotoSwitches = activeCameraInfo
                         val selectedIsFront =
                             selectedCameraForPhotoSwitches?.lensFacing == CameraCharacteristics.LENS_FACING_FRONT
@@ -3018,7 +3027,7 @@ fun CameraScreen(
                             showFront = !selectedIsFront && photoFrontCamera != null,
                             showMain = (selectedIsFront || selectedIsUltraWide) && photoMainCamera != null,
                             mainLabel = if (selectedIsFront) "REAR" else "1× MAIN",
-                            instantSwitchReady = normalVideoUltraWideInstantSwitchActive && !selectedIsFront,
+                            instantSwitchReady = normalVideoUltraWideInstantSwitchReady && !selectedIsFront,
                             onUltraWideClick = {
                                 photoUltraWideCamera?.let { viewModel.switchToLens(it.cameraId) }
                             },
