@@ -932,6 +932,7 @@ fun CameraTopSheet(
     }
 
 }
+}
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
