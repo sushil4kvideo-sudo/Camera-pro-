@@ -52,11 +52,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -73,7 +75,9 @@ import com.hinnka.mycamera.camera.AspectRatio
 import com.hinnka.mycamera.ui.icons.AppIcons
 import com.hinnka.mycamera.video.CaptureMode
 import com.hinnka.mycamera.video.VideoStabilizationMode
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private val ReferencePanelBrush = Brush.verticalGradient(
     listOf(Color(0xCC333336), Color(0xBF26262A))
@@ -174,34 +178,29 @@ internal fun CameraReferenceFloatingMenu(
                 ReferenceFlashGlyph(it, Modifier.size(28.dp), photoFlashMode == 0)
             },
             ReferenceMenuItem("LIVE", useLivePhoto, onClick = onLivePhotoToggle) {
-                androidx.compose.material3.Icon(
-                    painter = painterResource(R.drawable.ic_live_photo),
-                    contentDescription = null,
-                    tint = it,
-                    modifier = Modifier.size(28.dp)
-                )
+                ReferenceLiveGlyph(it, Modifier.size(28.dp))
             },
             ReferenceMenuItem("TIMER", timerSeconds > 0, onClick = { page = ReferenceMenuPage.TIMER }) {
-                androidx.compose.material3.Icon(AppIcons.Timer, contentDescription = null, tint = it, modifier = Modifier.size(28.dp))
+                ReferenceTimerGlyph(it, Modifier.size(28.dp))
             },
             ReferenceMenuItem("EXPOSURE", exposureCompensation != 0, onClick = { page = ReferenceMenuPage.EXPOSURE }) {
                 ReferenceExposureGlyph(it, Modifier.size(28.dp))
             },
             ReferenceMenuItem("STYLES", useRaw, onClick = { page = ReferenceMenuPage.STYLES }) {
-                androidx.compose.material3.Icon(AppIcons.AutoAwesome, contentDescription = null, tint = it, modifier = Modifier.size(28.dp))
+                ReferenceStylesGlyph(it, Modifier.size(28.dp))
             },
             ReferenceMenuItem("FILTER", false, onClick = { page = ReferenceMenuPage.FILTER }) {
-                androidx.compose.material3.Icon(AppIcons.Palette, contentDescription = null, tint = it, modifier = Modifier.size(28.dp))
+                ReferenceFilterGlyph(it, Modifier.size(28.dp))
             },
             ReferenceMenuItem("ASPECT", false, onClick = { page = ReferenceMenuPage.ASPECT }) {
-                ReferenceAspectGlyph(it, Modifier.size(28.dp))
+                ReferenceAspectGlyph(it, aspectRatio.getDisplayName(), Modifier.size(28.dp))
             },
             ReferenceMenuItem(
                 "CONFIG",
                 useRaw || ultraHdrEnabled || useJpgMax || useMultipleExposure,
                 onClick = { page = ReferenceMenuPage.CONFIG }
             ) {
-                androidx.compose.material3.Icon(AppIcons.Layers, contentDescription = null, tint = it, modifier = Modifier.size(28.dp))
+                ReferenceConfigGlyph(it, Modifier.size(28.dp))
             },
             // This project does not expose an actual Night extension. Keep
             // the reference tile present but honestly disabled.
@@ -209,7 +208,7 @@ internal fun CameraReferenceFloatingMenu(
                 ReferenceMoonGlyph(it, Modifier.size(28.dp))
             },
             ReferenceMenuItem("PENGATURAN", false, onClick = onMoreSettingsClick) {
-                androidx.compose.material3.Icon(Icons.Default.Settings, contentDescription = null, tint = it, modifier = Modifier.size(28.dp))
+                ReferenceGearGlyph(it, Modifier.size(28.dp))
             },
             ReferenceMenuItem("GRID", gridEnabled, onClick = onGridToggle) {
                 ReferenceGridGlyph(it, Modifier.size(28.dp))
@@ -229,7 +228,7 @@ internal fun CameraReferenceFloatingMenu(
                 enabled = videoActionModeAvailable,
                 onClick = { page = ReferenceMenuPage.ACTION }
             ) {
-                androidx.compose.material3.Icon(AppIcons.DirectionsWalk, contentDescription = null, tint = it, modifier = Modifier.size(28.dp))
+                ReferenceRunnerGlyph(it, Modifier.size(28.dp), off = false)
             },
             ReferenceMenuItem("PENGATURAN", false, onClick = onMoreSettingsClick) {
                 androidx.compose.material3.Icon(Icons.Default.Settings, contentDescription = null, tint = it, modifier = Modifier.size(28.dp))
@@ -732,25 +731,128 @@ private fun ReferenceFlashGlyph(color: Color, modifier: Modifier = Modifier, off
 
 @Composable
 private fun ReferenceExposureGlyph(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val c = Offset(size.width / 2f, size.height / 2f)
-        val r = size.minDimension * 0.36f
-        val sw = 1.8.dp.toPx()
-        drawCircle(color, r, c, style = Stroke(sw))
-        drawLine(color, Offset(c.x, 0f), Offset(c.x, size.height * 0.22f), sw, cap = StrokeCap.Round)
-        drawLine(color, Offset(c.x, size.height * 0.78f), Offset(c.x, size.height), sw, cap = StrokeCap.Round)
-        drawLine(color, Offset(0f, c.y), Offset(size.width * 0.22f, c.y), sw, cap = StrokeCap.Round)
-        drawLine(color, Offset(size.width * 0.78f, c.y), Offset(size.width, c.y), sw, cap = StrokeCap.Round)
-        drawCircle(color, size.minDimension * 0.07f, c)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Text(
+            "±",
+            color = color,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Light
+        )
     }
 }
 
 @Composable
-private fun ReferenceAspectGlyph(color: Color, modifier: Modifier = Modifier) {
+private fun ReferenceStylesGlyph(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
-        val sw = 1.8.dp.toPx()
-        drawRoundRect(color, topLeft = Offset(size.width * 0.12f, size.height * 0.24f), size = Size(size.width * 0.76f, size.height * 0.52f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension * 0.08f), style = Stroke(sw))
-        drawLine(color, Offset(size.width * 0.26f, size.height * 0.5f), Offset(size.width * 0.74f, size.height * 0.5f), sw, cap = StrokeCap.Round)
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.055f
+        val square = w * 0.34f
+        val offsets = listOf(0.10f, 0.28f, 0.46f)
+        for (offset in offsets) {
+            drawRoundRect(
+                color,
+                topLeft = Offset(w * offset, h * (0.62f - offset)),
+                size = Size(square, square),
+                cornerRadius = CornerRadius(w * 0.05f, w * 0.05f),
+                style = Stroke(width = sw)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReferenceFilterGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val radius = w * 0.20f
+        val stroke = w * 0.05f
+        drawCircle(color, radius, Offset(w * 0.50f, h * 0.34f), style = Stroke(stroke))
+        drawCircle(color, radius, Offset(w * 0.36f, h * 0.60f), style = Stroke(stroke))
+        drawCircle(color, radius, Offset(w * 0.64f, h * 0.60f), style = Stroke(stroke))
+    }
+}
+
+@Composable
+private fun ReferenceLiveGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val centre = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(
+            color,
+            w * 0.40f,
+            centre,
+            style = Stroke(
+                w * 0.05f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(w * 0.09f, w * 0.07f))
+            )
+        )
+        drawCircle(color, w * 0.22f, centre, style = Stroke(w * 0.055f))
+        drawCircle(color, w * 0.06f, centre)
+    }
+}
+
+@Composable
+private fun ReferenceTimerGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val centre = Offset(w / 2f, h / 2f)
+        val radius = w * 0.34f
+        drawCircle(color, radius, centre, style = Stroke(width = w * 0.055f))
+        drawLine(color, Offset(w / 2f, h * 0.06f), Offset(w / 2f, h * 0.18f), w * 0.07f)
+        drawLine(color, centre, Offset(w / 2f, h * 0.30f), w * 0.06f)
+        drawLine(color, centre, Offset(w * 0.68f, h * 0.60f), w * 0.06f)
+    }
+}
+
+@Composable
+private fun ReferenceAspectGlyph(
+    color: Color,
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val stroke = w * 0.055f
+            val length = w * 0.16f
+            val left = w * 0.16f
+            val right = w * 0.84f
+            val top = h * 0.18f
+            val bottom = h * 0.82f
+            drawLine(color, Offset(left, top), Offset(left + length, top), stroke)
+            drawLine(color, Offset(left, top), Offset(left, top + length), stroke)
+            drawLine(color, Offset(right, top), Offset(right - length, top), stroke)
+            drawLine(color, Offset(right, top), Offset(right, top + length), stroke)
+            drawLine(color, Offset(left, bottom), Offset(left + length, bottom), stroke)
+            drawLine(color, Offset(left, bottom), Offset(left, bottom - length), stroke)
+            drawLine(color, Offset(right, bottom), Offset(right - length, bottom), stroke)
+            drawLine(color, Offset(right, bottom), Offset(right, bottom - length), stroke)
+        }
+        Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun ReferenceConfigGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.055f
+        val rows = listOf(0.26f to 0.66f, 0.50f to 0.34f, 0.74f to 0.58f)
+        rows.forEach { (yFraction, knobFraction) ->
+            val y = h * yFraction
+            drawLine(color, Offset(w * 0.14f, y), Offset(w * 0.86f, y), stroke)
+            drawCircle(
+                color,
+                w * 0.085f,
+                Offset(w * (0.14f + 0.72f * knobFraction), y),
+                style = Stroke(stroke)
+            )
+        }
     }
 }
 
@@ -765,15 +867,40 @@ private fun ReferenceMoonGlyph(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun ReferenceGearGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val centre = Offset(w / 2f, h / 2f)
+        val stroke = w * 0.055f
+        drawCircle(color, w * 0.16f, centre, style = Stroke(stroke))
+        for (index in 0 until 8) {
+            val angle = Math.toRadians(index * 45.0)
+            val x1 = centre.x + w * 0.24f * cos(angle).toFloat()
+            val y1 = centre.y + w * 0.24f * sin(angle).toFloat()
+            val x2 = centre.x + w * 0.36f * cos(angle).toFloat()
+            val y2 = centre.y + w * 0.36f * sin(angle).toFloat()
+            drawLine(color, Offset(x1, y1), Offset(x2, y2), stroke)
+        }
+        drawCircle(color, w * 0.30f, centre, style = Stroke(stroke))
+    }
+}
+
+@Composable
 private fun ReferenceGridGlyph(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
-        val sw = 1.7.dp.toPx()
-        val l = size.width * 0.12f
-        val t = size.height * 0.12f
-        val r = size.width * 0.88f
-        val b = size.height * 0.88f
-        drawLine(color, Offset((l + r) / 2f, t), Offset((l + r) / 2f, b), sw, cap = StrokeCap.Round)
-        drawLine(color, Offset(l, (t + b) / 2f), Offset(r, (t + b) / 2f), sw, cap = StrokeCap.Round)
-        drawRoundRect(color, Offset(l, t), Size(r - l, b - t), androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = Stroke(sw))
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.05f
+        drawRect(
+            color,
+            topLeft = Offset(w * 0.14f, h * 0.14f),
+            size = Size(w * 0.72f, h * 0.72f),
+            style = Stroke(stroke)
+        )
+        drawLine(color, Offset(w * 0.38f, h * 0.14f), Offset(w * 0.38f, h * 0.86f), stroke)
+        drawLine(color, Offset(w * 0.62f, h * 0.14f), Offset(w * 0.62f, h * 0.86f), stroke)
+        drawLine(color, Offset(w * 0.14f, h * 0.38f), Offset(w * 0.86f, h * 0.38f), stroke)
+        drawLine(color, Offset(w * 0.14f, h * 0.62f), Offset(w * 0.86f, h * 0.62f), stroke)
     }
 }
