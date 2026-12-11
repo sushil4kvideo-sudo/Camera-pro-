@@ -273,7 +273,7 @@ fun CameraTopSheet(
 
                     QuickSettingGrid(
                         columns = 3,
-                        itemHeight = 84.dp,
+                        itemHeight = 92.dp,
                         horizontalSpacing = 5.dp,
                         verticalSpacing = 8.dp
                     ) { itemModifier ->
@@ -464,7 +464,7 @@ fun CameraTopSheet(
                             trailingIcon = AppIcons.AutoAwesome,
                             trailingTint = Color.White.copy(alpha = 0.75f),
                             onClick = onPhotoFilterClick,
-                            modifier = Modifier.weight(1f).height(35.dp)
+                            modifier = Modifier.weight(1f).height(92.dp)
                         )
                         PhotoMenuWideActionTile(
                             title = "DEPTH",
@@ -472,7 +472,7 @@ fun CameraTopSheet(
                             trailingIcon = AppIcons.Tune,
                             trailingTint = AccentColor,
                             onClick = onPhotoDepthClick,
-                            modifier = Modifier.weight(1f).height(38.dp)
+                            modifier = Modifier.weight(1f).height(92.dp)
                         )
                     }
 
@@ -562,7 +562,7 @@ fun CameraTopSheet(
 
                     QuickSettingGrid(
                         columns = 3,
-                        itemHeight = 84.dp,
+                        itemHeight = 92.dp,
                         horizontalSpacing = 5.dp,
                         verticalSpacing = 8.dp
                     ) { itemModifier ->
@@ -637,7 +637,7 @@ fun CameraTopSheet(
 
                     QuickSettingGrid(
                         columns = 3,
-                        itemHeight = 84.dp,
+                        itemHeight = 92.dp,
                         horizontalSpacing = 5.dp,
                         verticalSpacing = 8.dp
                     ) { itemModifier ->
@@ -1580,36 +1580,38 @@ private fun PhotoMenuWideActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    Column(
         modifier = modifier
-            .menuCardSurface(
-                shape = RoundedCornerShape(14.dp),
-                background = VideoMenuCard,
-                elevation = 3.dp
-            )
+            .fillMaxHeight()
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        leadingIcon(AccentColor)
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(Color(0xF238383B)),
+            contentAlignment = Alignment.Center
+        ) {
+            leadingIcon(Color.White)
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = trailingTint,
+                modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).size(12.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = title,
             color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1
-        )
-        Icon(
-            imageVector = trailingIcon,
-            contentDescription = null,
-            tint = trailingTint,
-            modifier = Modifier.size(18.dp)
         )
     }
 }
-
 @Composable
 private fun PhotoMenuHdrGlyph(tint: Color) {
     Box(
