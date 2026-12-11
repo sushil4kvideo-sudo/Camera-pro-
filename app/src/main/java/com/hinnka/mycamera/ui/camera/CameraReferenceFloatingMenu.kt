@@ -485,36 +485,44 @@ private fun ReferenceSubPanel(
                 val normalized = (
                     (exposureCompensation - lower).toFloat() / span * 2f - 1f
                 ).coerceIn(-1f, 1f)
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+                if (upper == lower) {
                     Text(
-                        String.format(
-                            java.util.Locale.US,
-                            "%+.1f",
-                            exposureCompensation * exposureCompensationStep
-                        ),
-                        color = ReferenceYellow,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
+                        "Exposure compensation is not supported by this camera.",
+                        color = Color.White.copy(alpha = 0.58f),
+                        fontSize = 12.sp
                     )
-                    Spacer(Modifier.height(4.dp))
-                    ReferenceExposureTickControl(
-                        norm = normalized,
-                        onNormChange = { value ->
-                            val index = lower + (((value + 1f) / 2f) * span).roundToInt()
-                            onExposureCompensationChange(index.coerceIn(lower, upper))
-                        }
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "DRAG TO ADJUST EXPOSURE",
-                        color = Color.White.copy(alpha = 0.48f),
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.7.sp
-                    )
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            String.format(
+                                java.util.Locale.US,
+                                "%+.1f",
+                                exposureCompensation * exposureCompensationStep
+                            ),
+                            color = ReferenceYellow,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        ReferenceExposureTickControl(
+                            norm = normalized,
+                            onNormChange = { value ->
+                                val index = lower + (((value + 1f) / 2f) * span).roundToInt()
+                                onExposureCompensationChange(index.coerceIn(lower, upper))
+                            }
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "DRAG TO ADJUST EXPOSURE",
+                            color = Color.White.copy(alpha = 0.48f),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.7.sp
+                        )
+                    }
                 }
             }
             ReferenceMenuPage.ASPECT -> {
