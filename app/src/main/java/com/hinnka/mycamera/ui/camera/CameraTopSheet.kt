@@ -89,6 +89,7 @@ fun CameraTopSheet(
     timerSelection: (Int) -> Unit,
     exposureCompensation: Int,
     exposureCompensationRange: IntRange,
+    exposureCompensationStep: Float,
     onExposureCompensationChange: (Int) -> Unit,
     gridEnabled: Boolean,
     onGridToggle: () -> Unit,
@@ -214,9 +215,16 @@ fun CameraTopSheet(
         onTimerSelect = timerSelection,
         exposureCompensation = exposureCompensation,
         exposureCompensationRange = exposureCompensationRange,
+        exposureCompensationStep = exposureCompensationStep,
         onExposureCompensationChange = onExposureCompensationChange,
         onPhotoFilterClick = onPhotoFilterClick,
-        onToolboxClick = onToolboxClick,
+        onStylesClick = {
+            if (useRaw && isRawSupported) {
+                showRenderingEngineSheet = true
+            } else {
+                showOppoPipelineSheet = true
+            }
+        },
         useRaw = useRaw,
         isRawSupported = isRawSupported,
         onRawToggle = onRawToggle,
