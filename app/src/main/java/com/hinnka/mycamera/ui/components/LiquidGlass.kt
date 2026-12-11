@@ -1,3 +1,5 @@
+// Adapted from PhotonCamera (https://github.com/bjzhou/PhotonCamera), Apache-2.0.
+// Modified for Camera-pro's existing editor state and preview/rendering pipeline.
 package com.hinnka.mycamera.ui.components
 
 import android.graphics.BlurMaskFilter

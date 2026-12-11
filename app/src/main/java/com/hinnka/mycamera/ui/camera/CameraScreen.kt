@@ -3787,7 +3787,7 @@ fun CameraScreen(
         }
 
         val videoEditPanelMaxHeight = maxHeight * 0.72f
-        val isVideoEditVisible = activePanel == ActivePanel.EDIT && isVideoMode
+        val isVideoEditVisible = activePanel == ActivePanel.EDIT
         val videoEditTransformOrigin = remember(videoEditPillBounds, cameraScreenBounds) {
             val pill = videoEditPillBounds
             val screen = cameraScreenBounds
@@ -3811,6 +3811,7 @@ fun CameraScreen(
         }
         if (isVideoEditVisible) {
             BackHandler {
+                if (!isVideoMode) previewRecipeParamsOverride = null
                 activePanel = ActivePanel.NONE
             }
         }
@@ -3861,30 +3862,12 @@ fun CameraScreen(
                         initialParams = effectiveRecipeParams,
                         onParamsPreviewChange = { previewRecipeParamsOverride = it },
                         showEffects = true,
-                        replaceVignetteWithVideoBrightness = true,
-                        videoOnly = true,
+                        replaceVignetteWithVideoBrightness = isVideoMode,
+                        videoOnly = isVideoMode,
                         transparentGlassSurface = true,
                     )
                 }
             }
-        }
-
-        if (activePanel == ActivePanel.EDIT && !isVideoMode) {
-            LutEditBottomSheet(
-                lutId = currentLutId,
-                initialParams = effectiveRecipeParams,
-                onParamsPreviewChange = { previewRecipeParamsOverride = it },
-                showEffects = true,
-                replaceVignetteWithVideoBrightness = state.captureMode == CaptureMode.VIDEO,
-                videoOnly = state.captureMode == CaptureMode.VIDEO,
-                onDismiss = {
-                    // Keep the Video preview override until the separate recipe reaches DataStore.
-                    if (state.captureMode != CaptureMode.VIDEO) {
-                        previewRecipeParamsOverride = null
-                    }
-                    activePanel = ActivePanel.NONE
-                }
-            )
         }
 
         captureAnimationSnapshot?.let { snapshot ->
