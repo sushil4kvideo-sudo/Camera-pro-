@@ -58,6 +58,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -255,6 +257,7 @@ internal fun CameraReferenceFloatingMenu(
                     .navigationBarsPadding()
                     .padding(horizontal = 10.dp, vertical = 10.dp)
                     .clip(RoundedCornerShape(34.dp))
+                    .onGloballyPositioned { onGlassBoundsChanged(it.boundsInRoot()) }
                     .background(ReferencePanelBrush)
                     .border(1.dp, ReferenceRim, RoundedCornerShape(34.dp))
                     .pointerInput(visible) {
@@ -353,10 +356,6 @@ internal fun CameraReferenceFloatingMenu(
         }
     }
 
-    // Keep the original callback in the contract for callers that also render
-    // legacy filter pages, even though this floating menu owns its own window.
-    @Suppress("UNUSED_VARIABLE")
-    val unusedGlassCallback = onGlassBoundsChanged
 }
 
 @Composable
