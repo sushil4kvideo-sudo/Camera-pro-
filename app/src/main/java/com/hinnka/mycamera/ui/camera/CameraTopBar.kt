@@ -93,29 +93,7 @@ fun CameraTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        GlassPill(
-            modifier = Modifier
-                .height(40.dp)
-                .clickable(enabled = rawSupported, onClick = onRawToggle),
-            hPad = 12.dp,
-            vPad = 1.dp
-        ) {
-            Text(
-                text = stringResource(
-                    if (useRaw && rawSupported) R.string.gallery_raw_badge
-                    else R.string.camera_capture_format_jpeg
-                ),
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = stringResource(R.string.camera_capture_resolution_12),
-                color = Color.White.copy(alpha = 0.65f),
-                fontSize = 9.sp
-            )
-        }
+        Spacer(Modifier.width(1.dp))
 
         GlassPill(hPad = 6.dp, vPad = 1.dp) {
             TopBarActionButton(
