@@ -4830,6 +4830,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    /** Select the photo flash mode directly from the floating camera menu. */
+    fun setPhotoFlashMode(mode: Int) {
+        cameraController.setFlashMode(mode.coerceIn(0, 2))
+    }
+
     /**
      * 设置曝光自动模式
      */
@@ -5912,6 +5917,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             else -> 0
         }
         cameraController.setTimerSeconds(nextTimer)
+    }
+
+    /** Select a supported shutter timer preset from the floating camera menu. */
+    fun setTimerSeconds(seconds: Int) {
+        val supported = setOf(0, 3, 5, 10)
+        cameraController.setTimerSeconds(seconds.takeIf { it in supported } ?: 0)
     }
 
     /**
