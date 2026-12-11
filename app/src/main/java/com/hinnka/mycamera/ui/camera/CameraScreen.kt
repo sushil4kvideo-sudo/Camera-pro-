@@ -3127,7 +3127,13 @@ fun CameraScreen(
                                         ActivePanel.FILTERS
                                     }
                                 } else {
-                                    activePanel = if (activePanel == ActivePanel.EDIT) ActivePanel.NONE else ActivePanel.EDIT
+                                    if (activePanel == ActivePanel.EDIT) {
+                                        previewRecipeParamsOverride = null
+                                        activePanel = ActivePanel.NONE
+                                    } else {
+                                        videoEditOpenedFromModePill = false
+                                        activePanel = ActivePanel.EDIT
+                                    }
                                 }
                             },
                             onFilterButtonBoundsChanged = { bounds ->
