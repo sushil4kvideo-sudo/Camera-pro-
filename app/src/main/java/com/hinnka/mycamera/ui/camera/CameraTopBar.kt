@@ -3,6 +3,7 @@ package com.hinnka.mycamera.ui.camera
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
@@ -52,6 +54,8 @@ fun CameraTopBar(
     onFlashToggle: () -> Unit,
     useLivePhoto: Boolean,
     onLivePhotoToggle: () -> Unit,
+    isFrontCamera: Boolean,
+    onStylesClick: () -> Unit,
     useRaw: Boolean,
     rawSupported: Boolean,
     onRawToggle: () -> Unit,
@@ -76,10 +80,6 @@ fun CameraTopBar(
             onVideoTorchToggle = onVideoTorchToggle,
             onVideoResolutionClick = onVideoResolutionClick,
             onVideoFpsClick = onVideoFpsClick,
-            videoHdrEnabled = videoHdrEnabled,
-            videoHdrAutoEnabled = videoHdrAutoEnabled,
-            onVideoHdrToggle = onVideoHdrToggle,
-            onVideoEffectsClick = onVideoEffectsClick,
             onSettingsClick = onSettingsClick,
             modifier = modifier
         )
@@ -89,20 +89,16 @@ fun CameraTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 32.dp, start = 8.dp, end = 8.dp, bottom = 8.dp),
+            .padding(top = 26.dp, start = 10.dp, end = 10.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // The left capsule is a single RAW/JPEG toggle. The small numeric label
-        // mirrors the compact 48 MP indicator in the reference camera UI.
-        Row(
+        GlassPill(
             modifier = Modifier
-                .height(36.dp)
-                .clip(CircleShape)
-                .background(Color(0xCC171717))
-                .clickable(enabled = rawSupported, onClick = onRawToggle)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .height(40.dp)
+                .clickable(enabled = rawSupported, onClick = onRawToggle),
+            hPad = 12.dp,
+            vPad = 1.dp
         ) {
             Text(
                 text = stringResource(
@@ -111,27 +107,17 @@ fun CameraTopBar(
                 ),
                 color = Color.White,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.SemiBold
             )
-            Spacer(modifier = Modifier.width(3.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = stringResource(R.string.camera_capture_resolution_12),
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Normal,
-                modifier = Modifier.padding(top = 3.dp)
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 9.sp
             )
         }
 
-        // One continuous capsule holds Flash, Motion Photo and the six-dot menu.
-        Row(
-            modifier = Modifier
-                .height(36.dp)
-                .background(Color(0xCC171717), CircleShape)
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        GlassPill(hPad = 6.dp, vPad = 1.dp) {
             TopBarActionButton(
                 onClick = onFlashToggle,
                 contentDescription = stringResource(R.string.flash)
@@ -143,32 +129,35 @@ fun CameraTopBar(
                         2 -> AppIcons.FlashlightOn
                         else -> AppIcons.FlashOff
                     },
-                    modifier = Modifier.size(16.dp).autoRotate(),
                     contentDescription = null,
-                    tint = Color.White
+                    modifier = Modifier.size(20.dp),
+                    tint = if (flashMode == 0) Color.White else AccentColor
                 )
             }
 
-            TopBarActionButton(
-                onClick = onLivePhotoToggle,
-                contentDescription = stringResource(R.string.settings_use_live_photo)
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_live_photo),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp).autoRotate(),
-                    tint = if (useLivePhoto) AccentColor else Color.White
-                )
-                if (!useLivePhoto) {
-                    Canvas(modifier = Modifier.size(20.dp)) {
-                        drawLine(
-                            color = Color.White,
-                            start = Offset(size.width * 0.22f, size.height * 0.22f),
-                            end = Offset(size.width * 0.78f, size.height * 0.78f),
-                            strokeWidth = 1.5.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                    }
+            if (isFrontCamera) {
+                TopBarActionButton(
+                    onClick = onLivePhotoToggle,
+                    contentDescription = stringResource(R.string.settings_use_live_photo)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_live_photo),
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = if (useLivePhoto) AccentColor else Color.White
+                    )
+                }
+            } else {
+                TopBarActionButton(
+                    onClick = onStylesClick,
+                    contentDescription = "Styles"
+                ) {
+                    Icon(
+                        imageVector = AppIcons.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = Color.White
+                    )
                 }
             }
 
@@ -182,6 +171,27 @@ fun CameraTopBar(
     }
 }
 
+@Composable
+private fun GlassPill(
+    modifier: Modifier = Modifier,
+    hPad: androidx.compose.ui.unit.Dp = 6.dp,
+    vPad: androidx.compose.ui.unit.Dp = 1.dp,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xE038383D), Color(0xD62B2B30))
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+            .padding(horizontal = hPad, vertical = vPad),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
 
 @Composable
 private fun TopBarActionButton(
@@ -189,67 +199,39 @@ private fun TopBarActionButton(
     contentDescription: String,
     content: @Composable BoxScope.() -> Unit
 ) {
-    // Keep the original 28 dp layout footprint, but let the invisible hit target
-    // extend vertically and slightly horizontally for easier tapping.
-    Layout(
-        modifier = Modifier.size(28.dp),
-        content = {
-            Box(
-                modifier = Modifier
-                    .size(width = 30.dp, height = 56.dp)
-                    .clickable(
-                        interactionSource = null,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onClick
-                    )
-                    .semantics { this.contentDescription = contentDescription },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .autoRotate(),
-                    contentAlignment = Alignment.Center,
-                    content = content
-                )
-            }
-        }
-    ) { measurables, _ ->
-        val touchWidth = 30.dp.roundToPx()
-        val touchHeight = 56.dp.roundToPx()
-        val visualSize = 28.dp.roundToPx()
-        val touchTarget = measurables.single().measure(
-            Constraints.fixed(width = touchWidth, height = touchHeight)
-        )
-
-        // The child extends outside the measured footprint; this does not change
-        // the Row's spacing or the visible capsule dimensions.
-        layout(visualSize, visualSize) {
-            touchTarget.placeRelative(
-                x = (visualSize - touchWidth) / 2,
-                y = (visualSize - touchHeight) / 2
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick
             )
-        }
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier.size(28.dp).autoRotate(),
+            contentAlignment = Alignment.Center,
+            content = content
+        )
     }
 }
 
 @Composable
 private fun SixDotMenuIcon() {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(2.5.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        repeat(2) {
-            Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
-                repeat(3) {
-                    Box(
-                        modifier = Modifier
-                            .size(2.5.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val radius = size.width * 0.075f
+        for (row in 0..2) {
+            for (column in 0..1) {
+                drawCircle(
+                    Color.White,
+                    radius,
+                    Offset(
+                        size.width * (0.34f + 0.32f * column),
+                        size.height * (0.26f + 0.24f * row)
                     )
-                }
+                )
             }
         }
     }
@@ -264,18 +246,14 @@ private fun VideoTopBar(
     onVideoTorchToggle: () -> Unit,
     onVideoResolutionClick: () -> Unit,
     onVideoFpsClick: () -> Unit,
-    videoHdrEnabled: Boolean,
-    videoHdrAutoEnabled: Boolean = false,
-    onVideoHdrToggle: () -> Unit,
-    onVideoEffectsClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 13.dp, start = 8.dp, end = 8.dp)
-            .height(40.dp),
+            .padding(top = 13.dp, start = 10.dp, end = 10.dp)
+            .height(42.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -284,8 +262,7 @@ private fun VideoTopBar(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             if (isRecording) {
-                // Keep the two remaining actions anchored to the right edge.
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
             } else {
                 VideoParameterCluster(
                     videoConfig = videoConfig,
@@ -294,72 +271,28 @@ private fun VideoTopBar(
                 )
             }
 
-            // During recording, leave only Flash/Torch and HDR visible.
-            Box(
-                modifier = Modifier
-                    .height(30.dp)
-                    .background(Color(0xCC171717), CircleShape)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .height(30.dp)
-                        .padding(horizontal = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            GlassPill(hPad = 6.dp, vPad = 1.dp) {
+                TopBarActionButton(
+                    onClick = onVideoTorchToggle,
+                    contentDescription = stringResource(R.string.video_torch_chip)
                 ) {
-                    TopBarActionButton(
-                        onClick = onVideoTorchToggle,
-                        contentDescription = stringResource(R.string.video_torch_chip)
-                    ) {
-                        Icon(
-                            imageVector = if (videoConfig.torchEnabled) AppIcons.FlashlightOn else AppIcons.FlashlightOff,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp).autoRotate(),
-                            tint = when {
-                                !videoCapabilities.supportsTorch -> Color.White.copy(alpha = 0.3f)
-                                videoConfig.torchEnabled -> AccentColor
-                                else -> Color.White
-                            }
-                        )
-                    }
-
-                    TopBarActionButton(
-                        onClick = {
-                            if (!videoConfig.logProfile.isEnabled && !videoHdrAutoEnabled) onVideoHdrToggle()
-                        },
-                        contentDescription = "HDR"
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Contrast,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp).autoRotate(),
-                            tint = when {
-                                videoConfig.logProfile.isEnabled -> Color.White.copy(alpha = 0.3f)
-                                videoHdrEnabled -> AccentColor
-                                else -> Color.White
-                            }
-                        )
-                    }
-
-                    TopBarActionButton(
-                        onClick = onVideoEffectsClick,
-                        contentDescription = "Video effects"
-                    ) {
-                        Text(
-                            text = "FX",
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-
-                    if (!isRecording) {
-                        TopBarActionButton(
-                            onClick = onSettingsClick,
-                            contentDescription = stringResource(R.string.settings)
-                        ) {
-                            SixDotMenuIcon()
+                    Icon(
+                        imageVector = if (videoConfig.torchEnabled) AppIcons.FlashlightOn else AppIcons.FlashlightOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = when {
+                            !videoCapabilities.supportsTorch -> Color.White.copy(alpha = 0.30f)
+                            videoConfig.torchEnabled -> AccentColor
+                            else -> Color.White
                         }
+                    )
+                }
+                if (!isRecording) {
+                    TopBarActionButton(
+                        onClick = onSettingsClick,
+                        contentDescription = stringResource(R.string.settings)
+                    ) {
+                        SixDotMenuIcon()
                     }
                 }
             }
@@ -380,88 +313,28 @@ private fun VideoParameterCluster(
     onResolutionClick: () -> Unit,
     onFpsClick: () -> Unit
 ) {
-    Box(
+    GlassPill(
         modifier = Modifier
-            .height(30.dp)
-                    .background(Color(0xCC171717), CircleShape)
+            .height(40.dp)
+            .clickable(onClick = onResolutionClick),
+        hPad = 13.dp,
+        vPad = 1.dp
     ) {
-        Row(
-            modifier = Modifier
-                .height(30.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            val isOpenGate = videoConfig.aspectRatio == VideoAspectRatio.OPEN_GATE
-            val resLabel = if (isOpenGate) {
-                stringResource(R.string.video_resolution_max)
-            } else when (videoConfig.resolution) {
-                VideoResolutionPreset.UHD_2160P -> "4K"
-                VideoResolutionPreset.THREE_K -> "3K"
-                VideoResolutionPreset.QHD_1440P -> "2K"
-                VideoResolutionPreset.FHD_1080P -> "1080p"
-                VideoResolutionPreset.HD_720P -> "720p"
-            }
-            ParameterText(resLabel, onResolutionClick, enabled = !isOpenGate)
-            ParameterText(videoConfig.fps.fps.toString(), onFpsClick)
+        val isOpenGate = videoConfig.aspectRatio == VideoAspectRatio.OPEN_GATE
+        val resolutionLabel = if (isOpenGate) {
+            stringResource(R.string.video_resolution_max)
+        } else when (videoConfig.resolution) {
+            VideoResolutionPreset.UHD_2160P -> "4K"
+            VideoResolutionPreset.THREE_K -> "3K"
+            VideoResolutionPreset.QHD_1440P -> "2K"
+            VideoResolutionPreset.FHD_1080P -> "HD"
+            VideoResolutionPreset.HD_720P -> "720p"
         }
-    }
-}
-
-@Composable
-private fun ParameterText(
-    text: String,
-    onClick: () -> Unit,
-    tint: Color = Color.White,
-    enabled: Boolean = true
-) {
-    Text(
-        text = text,
-        color = if (enabled) tint else tint.copy(alpha = 0.4f),
-        style = MaterialTheme.typography.labelLarge.copy(
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            fontFamily = FontFamily.Default,
-            letterSpacing = 0.sp
-        ),
-        modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 2.dp)
-    )
-}
-
-@Composable
-private fun ParameterDivider() {
-    Box(
-        modifier = Modifier
-            .size(1.dp, 12.dp)
-            .background(Color.White.copy(alpha = 0.2f))
-    )
-}
-
-@Composable
-private fun VideoActionIcon(
-    icon: ImageVector,
-    active: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    contentDescription: String
-) {
-    IconButton(
-        onClick = onClick,
-        enabled = enabled
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            modifier = Modifier.size(16.dp).autoRotate(),
-            tint = if (enabled) {
-                if (active) AccentColor else Color.White
-            } else {
-                Color.White.copy(alpha = 0.3f)
-            }
-        )
+        Text(resolutionLabel, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(" RES", color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
+        Spacer(Modifier.width(9.dp))
+        Text(videoConfig.fps.fps.toString(), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(" FPS", color = Color.White.copy(alpha = 0.55f), fontSize = 10.sp)
     }
 }
 
