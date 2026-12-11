@@ -265,13 +265,11 @@ private fun VideoTopBar(
                         }
                     )
                 }
-                if (!isRecording) {
-                    TopBarActionButton(
-                        onClick = onSettingsClick,
-                        contentDescription = stringResource(R.string.settings)
-                    ) {
-                        SixDotMenuIcon()
-                    }
+                TopBarActionButton(
+                    onClick = onSettingsClick,
+                    contentDescription = stringResource(R.string.settings)
+                ) {
+                    SixDotMenuIcon()
                 }
             }
         }
