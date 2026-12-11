@@ -3498,7 +3498,7 @@ fun CameraScreen(
             onPhotoFlashModeChange = viewModel::setPhotoFlashMode,
             timerSelection = viewModel::setTimerSeconds,
             exposureCompensation = state.exposureCompensation,
-            exposureCompensationRange = state.getExposureCompensationRange(),
+            exposureCompensationRange = state.getExposureCompensationRange().let { it.lower..it.upper },
             onExposureCompensationChange = viewModel::setExposureCompensation,
             gridEnabled = state.showGrid,
             onGridToggle = viewModel::toggleGrid,
