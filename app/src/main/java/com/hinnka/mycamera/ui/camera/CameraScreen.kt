@@ -3812,12 +3812,13 @@ fun CameraScreen(
         if (isVideoEditVisible) {
             BackHandler {
                 if (!isVideoMode) previewRecipeParamsOverride = null
+                videoEditOpenedFromModePill = false
                 activePanel = ActivePanel.NONE
             }
         }
         AnimatedVisibility(
             visible = isVideoEditVisible,
-            enter = if (videoEditOpenedFromModePill) {
+            enter = if (videoEditOpenedFromModePill && isVideoMode) {
                 scaleIn(
                     initialScale = 0.16f,
                     transformOrigin = videoEditTransformOrigin,
@@ -3826,7 +3827,7 @@ fun CameraScreen(
             } else {
                 slideInVertically(initialOffsetY = { it }) + fadeIn()
             },
-            exit = if (videoEditOpenedFromModePill) {
+            exit = if (videoEditOpenedFromModePill && isVideoMode) {
                 scaleOut(
                     targetScale = 0.16f,
                     transformOrigin = videoEditTransformOrigin,
