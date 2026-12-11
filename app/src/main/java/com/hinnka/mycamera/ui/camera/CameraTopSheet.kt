@@ -190,26 +190,44 @@ fun CameraTopSheet(
         }
     }
 
+    // The six-dot menu is a floating window in both capture modes. Keep the
+    // existing setting actions intact, but use the reference camera's bottom
+    // anchored glass card and spring-driven open/close motion.
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
-        modifier = modifier
+        enter = slideInVertically(
+            animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
+            initialOffsetY = { it },
+        ) + fadeIn(animationSpec = tween(170)),
+        exit = slideOutVertically(
+            animationSpec = spring(dampingRatio = 0.95f, stiffness = 420f),
+            targetOffsetY = { it },
+        ) + fadeOut(animationSpec = tween(120)),
+        modifier = modifier.fillMaxSize()
     ) {
-        OppoCameraGlassSurface(
-            modifier = Modifier.fillMaxWidth(),
-            transparency = glassTransparency,
-            blurStrength = glassBlurStrength,
-            onBoundsChanged = onGlassBoundsChanged,
-        ) {
-            Column(
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val panelMaxHeight = maxHeight * 0.76f
+            OppoCameraGlassSurface(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
-                    .padding(top = if (captureMode == CaptureMode.VIDEO) 24.dp else 26.dp)
-                    .autoRotate()
-                    .padding(horizontal = if (captureMode == CaptureMode.VIDEO) 20.dp else 24.dp)
-                    .padding(bottom = 10.dp)
+                    .heightIn(max = panelMaxHeight),
+                transparency = glassTransparency,
+                blurStrength = glassBlurStrength,
+                onBoundsChanged = onGlassBoundsChanged,
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = panelMaxHeight)
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = 14.dp)
+                        .autoRotate()
+                        .padding(horizontal = if (captureMode == CaptureMode.VIDEO) 20.dp else 24.dp)
+                        .padding(bottom = 14.dp)
+                ) {
             Column {
                 if (captureMode == CaptureMode.PHOTO) {
                     val isProfessionalMode = useRaw && isRawSupported
