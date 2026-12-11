@@ -1661,6 +1661,10 @@ fun CameraScreen(
                 },
                 useLivePhoto = useLivePhoto,
                 onLivePhotoToggle = { viewModel.setUseLivePhoto(!state.useLivePhoto) },
+                isFrontCamera = activeCameraInfo?.lensFacing == CameraCharacteristics.LENS_FACING_FRONT,
+                onStylesClick = {
+                    activePanel = if (activePanel == ActivePanel.FILTERS) ActivePanel.NONE else ActivePanel.FILTERS
+                },
                 useRaw = useRaw && state.isRawSupported,
                 rawSupported = state.isRawSupported,
                 onRawToggle = { viewModel.toggleRaw() },
