@@ -186,7 +186,7 @@ internal fun CameraReferenceFloatingMenu(
             ReferenceMenuItem("EXPOSURE", exposureCompensation != 0, onClick = { page = ReferenceMenuPage.EXPOSURE }) {
                 ReferenceExposureGlyph(it, Modifier.size(28.dp))
             },
-            ReferenceMenuItem("STYLES", useRaw, onClick = { page = ReferenceMenuPage.STYLES }) {
+            ReferenceMenuItem("STYLES", false, onClick = { page = ReferenceMenuPage.STYLES }) {
                 ReferenceStylesGlyph(it, Modifier.size(28.dp))
             },
             ReferenceMenuItem("FILTER", false, onClick = { page = ReferenceMenuPage.FILTER }) {
@@ -228,10 +228,14 @@ internal fun CameraReferenceFloatingMenu(
                 enabled = videoActionModeAvailable,
                 onClick = { page = ReferenceMenuPage.ACTION }
             ) {
-                ReferenceRunnerGlyph(it, Modifier.size(28.dp), off = false)
+                ReferenceRunnerGlyph(
+                    it,
+                    Modifier.size(28.dp),
+                    off = videoStabilizationMode != VideoStabilizationMode.ENHANCED
+                )
             },
             ReferenceMenuItem("PENGATURAN", false, onClick = onMoreSettingsClick) {
-                androidx.compose.material3.Icon(Icons.Default.Settings, contentDescription = null, tint = it, modifier = Modifier.size(28.dp))
+                ReferenceGearGlyph(it, Modifier.size(28.dp))
             },
             ReferenceMenuItem("GRID", gridEnabled, onClick = onGridToggle) {
                 ReferenceGridGlyph(it, Modifier.size(28.dp))
