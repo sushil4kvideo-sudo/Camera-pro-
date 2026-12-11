@@ -1661,7 +1661,7 @@ fun CameraScreen(
                 },
                 useLivePhoto = useLivePhoto,
                 onLivePhotoToggle = { viewModel.setUseLivePhoto(!state.useLivePhoto) },
-                isFrontCamera = activeCameraInfo?.lensFacing == CameraCharacteristics.LENS_FACING_FRONT,
+                isFrontCamera = state.getCurrentCameraInfo()?.lensFacing == CameraCharacteristics.LENS_FACING_FRONT,
                 onStylesClick = {
                     activePanel = if (activePanel == ActivePanel.FILTERS) ActivePanel.NONE else ActivePanel.FILTERS
                 },
