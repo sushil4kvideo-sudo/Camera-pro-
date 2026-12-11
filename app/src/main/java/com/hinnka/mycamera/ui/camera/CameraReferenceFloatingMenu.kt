@@ -16,6 +16,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +43,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -114,9 +116,10 @@ internal fun CameraReferenceFloatingMenu(
     onTimerSelect: (Int) -> Unit,
     exposureCompensation: Int,
     exposureCompensationRange: IntRange,
+    exposureCompensationStep: Float,
     onExposureCompensationChange: (Int) -> Unit,
     onPhotoFilterClick: () -> Unit,
-    onToolboxClick: () -> Unit,
+    onStylesClick: () -> Unit,
     useRaw: Boolean,
     isRawSupported: Boolean,
     onRawToggle: () -> Unit,
@@ -320,6 +323,7 @@ internal fun CameraReferenceFloatingMenu(
                             onTimerSelect = onTimerSelect,
                             exposureCompensation = exposureCompensation,
                             exposureCompensationRange = exposureCompensationRange,
+                            exposureCompensationStep = exposureCompensationStep,
                             onExposureCompensationChange = onExposureCompensationChange,
                             aspectRatio = aspectRatio,
                             topSheetAspectRatios = topSheetAspectRatios,
@@ -346,7 +350,7 @@ internal fun CameraReferenceFloatingMenu(
                             onVideoDualCaptureClick = onVideoDualCaptureClick,
                             onVideoEditClick = onVideoEditClick,
                             onPhotoFilterClick = onPhotoFilterClick,
-                            onToolboxClick = onToolboxClick,
+                            onStylesClick = onStylesClick,
                             onBack = { page = null }
                         )
                     }
@@ -403,6 +407,7 @@ private fun ReferenceSubPanel(
     onTimerSelect: (Int) -> Unit,
     exposureCompensation: Int,
     exposureCompensationRange: IntRange,
+    exposureCompensationStep: Float,
     onExposureCompensationChange: (Int) -> Unit,
     aspectRatio: AspectRatio,
     topSheetAspectRatios: List<AspectRatio>,
@@ -429,7 +434,7 @@ private fun ReferenceSubPanel(
     onVideoDualCaptureClick: () -> Unit,
     onVideoEditClick: () -> Unit,
     onPhotoFilterClick: () -> Unit,
-    onToolboxClick: () -> Unit,
+    onStylesClick: () -> Unit,
     onBack: () -> Unit
 ) {
     Column(
@@ -473,45 +478,42 @@ private fun ReferenceSubPanel(
                 }
             }
             ReferenceMenuPage.EXPOSURE -> {
-                val lower = minOf(exposureCompensationRange.first, exposureCompensationRange.last)
-                val upper = maxOf(exposureCompensationRange.first, exposureCompensationRange.last)
-                val safeUpper = maxOf(lower + 1, upper)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                val lower = exposureCompensationRange.first
+                val upper = exposureCompensationRange.last
+                val span = (upper - lower).coerceAtLeast(1)
+                val normalized = (
+                    (exposureCompensation - lower).toFloat() / span * 2f - 1f
+                ).coerceIn(-1f, 1f)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(
-                        "EV",
-                        color = Color.White.copy(alpha = 0.62f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        exposureCompensation.toString(),
+                        String.format(
+                            java.util.Locale.US,
+                            "%+.1f",
+                            exposureCompensation * exposureCompensationStep
+                        ),
                         color = ReferenceYellow,
-                        fontSize = 15.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
-                }
-                Slider(
-                    value = exposureCompensation.toFloat().coerceIn(lower.toFloat(), safeUpper.toFloat()),
-                    onValueChange = { onExposureCompensationChange(it.roundToInt()) },
-                    valueRange = lower.toFloat()..safeUpper.toFloat(),
-                    steps = (safeUpper - lower - 1).coerceAtLeast(0),
-                    colors = SliderDefaults.colors(
-                        thumbColor = ReferenceYellow,
-                        activeTrackColor = Color.White.copy(alpha = 0.85f),
-                        inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                    Spacer(Modifier.height(4.dp))
+                    ReferenceExposureTickControl(
+                        norm = normalized,
+                        onNormChange = { value ->
+                            val index = lower + (((value + 1f) / 2f) * span).roundToInt()
+                            onExposureCompensationChange(index.coerceIn(lower, upper))
+                        }
                     )
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ReferenceOptionChip("− 1 EV", false) {
-                        onExposureCompensationChange((exposureCompensation - 1).coerceAtLeast(lower))
-                    }
-                    ReferenceOptionChip("+ 1 EV", false) {
-                        onExposureCompensationChange((exposureCompensation + 1).coerceAtMost(upper))
-                    }
-                    ReferenceOptionChip("RESET", exposureCompensation == 0) {
-                        onExposureCompensationChange(0.coerceIn(lower, upper))
-                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "DRAG TO ADJUST EXPOSURE",
+                        color = Color.White.copy(alpha = 0.48f),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.7.sp
+                    )
                 }
             }
             ReferenceMenuPage.ASPECT -> {
@@ -530,7 +532,7 @@ private fun ReferenceSubPanel(
                     fontSize = 12.sp
                 )
                 Spacer(Modifier.height(12.dp))
-                ReferenceOptionChip("OPEN STYLES", false, onToolboxClick)
+                ReferenceOptionChip("OPEN STYLES", false, onStylesClick)
             }
             ReferenceMenuPage.FILTER -> {
                 Text(
@@ -575,6 +577,61 @@ private fun ReferenceSubPanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReferenceExposureTickControl(
+    norm: Float,
+    onNormChange: (Float) -> Unit
+) {
+    val currentNorm by rememberUpdatedState(norm)
+    var gestureStartNorm by remember { mutableFloatStateOf(0f) }
+    var dragAcc by remember { mutableFloatStateOf(0f) }
+
+    Canvas(
+        Modifier
+            .width(118.dp)
+            .height(24.dp)
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        gestureStartNorm = currentNorm
+                        dragAcc = 0f
+                    },
+                    onDragEnd = { },
+                    onDragCancel = { }
+                ) { change, drag ->
+                    change.consume()
+                    dragAcc += drag
+                    onNormChange(
+                        (gestureStartNorm + dragAcc / 130f).coerceIn(-1f, 1f)
+                    )
+                }
+            }
+    ) {
+        val ticks = 21
+        val stepX = size.width / (ticks - 1)
+        val centre = (ticks - 1) / 2
+        val shift = -norm * size.width / 2f
+        for (i in 0 until ticks) {
+            val x = i * stepX + shift
+            if (x < -4f || x > size.width + 4f) continue
+            val isCentre = i == centre
+            val height = if (isCentre) size.height * 0.92f else size.height * 0.52f
+            drawLine(
+                color = Color.White.copy(alpha = if (isCentre) 0.95f else 0.5f),
+                start = Offset(x, (size.height - height) / 2f),
+                end = Offset(x, (size.height + height) / 2f),
+                strokeWidth = if (isCentre) 2.2f else 1.4f
+            )
+        }
+        drawLine(
+            color = ReferenceYellow,
+            start = Offset(size.width / 2f, 0f),
+            end = Offset(size.width / 2f, size.height),
+            strokeWidth = 2.4f
+        )
     }
 }
 
