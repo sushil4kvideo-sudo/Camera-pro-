@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -100,16 +102,9 @@ fun CameraTopBar(
                 onClick = onFlashToggle,
                 contentDescription = stringResource(R.string.flash)
             ) {
-                Icon(
-                    imageVector = when (flashMode) {
-                        0 -> AppIcons.FlashOff
-                        1 -> AppIcons.FlashOn
-                        2 -> AppIcons.FlashlightOn
-                        else -> AppIcons.FlashOff
-                    },
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = if (flashMode == 0) Color.White else AccentColor
+                TopBarFlashGlyph(
+                    color = if (flashMode == 0) Color.White else AccentColor,
+                    off = flashMode == 0
                 )
             }
 
@@ -118,11 +113,8 @@ fun CameraTopBar(
                     onClick = onLivePhotoToggle,
                     contentDescription = stringResource(R.string.settings_use_live_photo)
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_live_photo),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = if (useLivePhoto) AccentColor else Color.White
+                    TopBarLiveGlyph(
+                        color = if (useLivePhoto) AccentColor else Color.White
                     )
                 }
             } else {
@@ -130,12 +122,7 @@ fun CameraTopBar(
                     onClick = onStylesClick,
                     contentDescription = "Styles"
                 ) {
-                    Icon(
-                        imageVector = AppIcons.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = Color.White
-                    )
+                    TopBarStylesGlyph(color = Color.White)
                 }
             }
 
@@ -145,6 +132,73 @@ fun CameraTopBar(
             ) {
                 SixDotMenuIcon()
             }
+        }
+    }
+}
+
+@Composable
+private fun TopBarFlashGlyph(
+    color: Color,
+    off: Boolean
+) {
+    Canvas(Modifier.size(20.dp)) {
+        val w = size.width
+        val h = size.height
+        val bolt = Path().apply {
+            moveTo(w * 0.58f, h * 0.02f)
+            lineTo(w * 0.20f, h * 0.57f)
+            lineTo(w * 0.42f, h * 0.57f)
+            lineTo(w * 0.32f, h * 0.98f)
+            lineTo(w * 0.82f, h * 0.40f)
+            lineTo(w * 0.56f, h * 0.40f)
+            close()
+        }
+        drawPath(bolt, color)
+        if (off) {
+            drawLine(
+                color,
+                Offset(w * 0.12f, h * 0.92f),
+                Offset(w * 0.88f, h * 0.08f),
+                strokeWidth = w * 0.09f
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopBarLiveGlyph(color: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val w = size.width
+        val centre = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(
+            color,
+            w * 0.40f,
+            centre,
+            style = Stroke(
+                w * 0.05f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(w * 0.09f, w * 0.07f))
+            )
+        )
+        drawCircle(color, w * 0.22f, centre, style = Stroke(w * 0.055f))
+        drawCircle(color, w * 0.06f, centre)
+    }
+}
+
+@Composable
+private fun TopBarStylesGlyph(color: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.055f
+        val square = w * 0.34f
+        listOf(0.10f, 0.28f, 0.46f).forEach { offset ->
+            drawRoundRect(
+                color,
+                topLeft = Offset(w * offset, h * (0.62f - offset)),
+                size = Size(square, square),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.05f),
+                style = Stroke(width = stroke)
+            )
         }
     }
 }
@@ -254,15 +308,13 @@ private fun VideoTopBar(
                     onClick = onVideoTorchToggle,
                     contentDescription = stringResource(R.string.video_torch_chip)
                 ) {
-                    Icon(
-                        imageVector = if (videoConfig.torchEnabled) AppIcons.FlashlightOn else AppIcons.FlashlightOff,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = when {
+                    TopBarFlashGlyph(
+                        color = when {
                             !videoCapabilities.supportsTorch -> Color.White.copy(alpha = 0.30f)
                             videoConfig.torchEnabled -> AccentColor
                             else -> Color.White
-                        }
+                        },
+                        off = !videoConfig.torchEnabled
                     )
                 }
                 TopBarActionButton(
