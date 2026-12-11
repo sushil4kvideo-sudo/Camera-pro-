@@ -4,10 +4,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -24,45 +24,57 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hinnka.mycamera.camera.TopOffPanPreset
-import com.hinnka.mycamera.ui.components.OppoCameraGlassSurface
-import com.hinnka.mycamera.video.VideoAspectRatio
 import com.hinnka.mycamera.video.VideoCapabilities
 import com.hinnka.mycamera.video.VideoConfig
 import com.hinnka.mycamera.video.VideoFpsPreset
 import com.hinnka.mycamera.video.VideoResolutionPreset
 
-private val VideoSelectorGold = Color(0xFFFFC107)
-private val VideoSelectorLabel = Color.White.copy(alpha = 0.72f)
-private val VideoSelectorText = Color.White
-private val VideoSelectorDescription = Color.White.copy(alpha = 0.85f)
+private val ResolutionGlassBrush = Brush.verticalGradient(
+    listOf(Color(0xCC333336), Color(0xBF26262A))
+)
+private val ResolutionGlassRim = Color.White.copy(alpha = 0.20f)
+private val ResolutionYellow = Color(0xFFFFD60A)
+private val ResolutionSpringEnter = spring<IntOffset>(
+    dampingRatio = 0.80f,
+    stiffness = Spring.StiffnessMediumLow
+)
+private val ResolutionSpringExit = spring<IntOffset>(
+    dampingRatio = 0.95f,
+    stiffness = Spring.StiffnessMedium
+)
 
 /**
- * OPPO Cam-style floating video selector. Choices are limited to modes supported
- * by the active camera. The frosted material reuses the current GL preview; it
- * does not open a second camera stream or create a separate preview renderer.
+ * iOS-camera style Resolution / Frame Rate window. It uses the same preview
+ * beneath the glass and keeps the camera's actual supported combinations as
+ * the source of truth. Advanced lens options remain available in a collapsed
+ * section so the existing camera features are not lost.
  */
 @Composable
 fun FloatingVideoSettingsPanel(
@@ -84,19 +96,20 @@ fun FloatingVideoSettingsPanel(
     onGlassBoundsChanged: (Rect?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (!isOpen) return
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
 
-    val resolutionOptions = videoCapabilities.availableResolutions
+    val resolutionOptions = VideoResolutionPreset.entries
+    val supportedResolutions = videoCapabilities.availableResolutions.toSet()
     val fpsOptions = videoCapabilities.availableFpsByResolution[videoConfig.resolution]
         ?.takeIf { it.isNotEmpty() }
         ?: videoCapabilities.availableFps
-    val visibleFpsOptions = fpsOptions.ifEmpty { listOf(videoConfig.fps) }
-    val description = when (videoConfig.resolution) {
-        VideoResolutionPreset.UHD_2160P -> "Ultra HD recording output"
-        VideoResolutionPreset.THREE_K -> "3K recording output"
-        VideoResolutionPreset.QHD_1440P -> "2K QHD recording output"
-        VideoResolutionPreset.FHD_1080P -> "Full HD recording output"
-        VideoResolutionPreset.HD_720P -> "720p HD recording output"
+    val supportedFps = fpsOptions.toSet()
+
+    androidx.compose.runtime.LaunchedEffect(isOpen) {
+        if (!isOpen) {
+            advancedExpanded = false
+            onGlassBoundsChanged(null)
+        }
     }
 
     Box(
@@ -105,253 +118,154 @@ fun FloatingVideoSettingsPanel(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onDismiss,
-            ),
+                onClick = onDismiss
+            )
     ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                ),
+        AnimatedVisibility(
+            visible = isOpen,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = slideInVertically(
+                animationSpec = ResolutionSpringEnter,
+                initialOffsetY = { -it }
+            ) + fadeIn(),
+            exit = slideOutVertically(
+                animationSpec = ResolutionSpringExit,
+                targetOffsetY = { -it }
+            ) + fadeOut(tween(120))
         ) {
-            AnimatedVisibility(
-                visible = isOpen,
-                enter = fadeIn(tween(170)) +
-                    scaleIn(
-                        initialScale = 0.78f,
-                        animationSpec = spring(dampingRatio = 0.52f, stiffness = 430f),
-                    ) +
-                    expandVertically(
-                        expandFrom = Alignment.Top,
-                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
-                    ) +
-                    slideInVertically(
-                        initialOffsetY = { -it / 5 },
-                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
-                    ),
-                exit = fadeOut(tween(120)) +
-                    scaleOut(targetScale = 0.94f, animationSpec = tween(120)) +
-                    shrinkVertically(
-                        shrinkTowards = Alignment.Top,
-                        animationSpec = tween(130),
-                    ),
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 300.dp, max = 420.dp)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { onGlassBoundsChanged(it.boundsInRoot()) }
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(ResolutionGlassBrush)
+                    .border(1.dp, ResolutionGlassRim, RoundedCornerShape(24.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { }
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
-                OppoCameraGlassSurface(
-                    modifier = Modifier
-                        .widthIn(min = 300.dp, max = 340.dp)
-                        .padding(horizontal = 12.dp)
-                        .testTag("floating_video_settings_panel"),
-                    transparency = glassTransparency,
-                    blurStrength = glassBlurStrength,
-                    onBoundsChanged = onGlassBoundsChanged,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "RESOLUTION",
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.width(88.dp)
+                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Output",
-                                color = VideoSelectorLabel,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.width(46.dp),
+                        resolutionOptions.forEach { option ->
+                            val supported = option in supportedResolutions
+                            val selected = supported && videoConfig.resolution == option
+                            ResolutionChoice(
+                                label = when (option) {
+                                    VideoResolutionPreset.UHD_2160P -> "4K"
+                                    VideoResolutionPreset.THREE_K -> "3K"
+                                    VideoResolutionPreset.QHD_1440P -> "2K"
+                                    VideoResolutionPreset.FHD_1080P -> "HD"
+                                    VideoResolutionPreset.HD_720P -> "720p"
+                                },
+                                selected = selected,
+                                enabled = supported,
+                                onClick = { if (supported) onResolutionSelected(option) }
                             )
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                            ) {
-                                if (videoConfig.aspectRatio == VideoAspectRatio.OPEN_GATE ||
-                                    resolutionOptions.isEmpty()
-                                ) {
-                                    Text(
-                                        text = if (videoConfig.aspectRatio == VideoAspectRatio.OPEN_GATE) "MAX" else "—",
-                                        color = VideoSelectorText,
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                } else {
-                                    resolutionOptions.forEach { resolution ->
-                                        val selected = resolution == videoConfig.resolution
-                                        val label = when (resolution) {
-                                            VideoResolutionPreset.UHD_2160P -> "UHD"
-                                            VideoResolutionPreset.THREE_K -> "3K"
-                                            VideoResolutionPreset.QHD_1440P -> "2K"
-                                            VideoResolutionPreset.FHD_1080P -> "FHD"
-                                            VideoResolutionPreset.HD_720P -> "720p"
-                                        }
-                                        Box(
-                                            modifier = Modifier.weight(1f),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                color = if (selected) VideoSelectorGold else VideoSelectorText,
-                                                fontSize = 14.5.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                                letterSpacing = 0.2.sp,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable { onResolutionSelected(resolution) }
-                                                    .padding(horizontal = 6.dp, vertical = 5.dp)
-                                                    .testTag("video_resolution_$label"),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                         }
+                    }
+                }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "FPS",
-                                color = VideoSelectorLabel,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.width(46.dp),
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "FRAME RATE",
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.width(88.dp)
+                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        VideoFpsPreset.entries.forEach { option ->
+                            val supported = option in supportedFps
+                            val selected = supported && videoConfig.fps == option
+                            ResolutionChoice(
+                                label = option.fps.toString(),
+                                selected = selected,
+                                enabled = supported,
+                                onClick = { if (supported) onFpsSelected(option) }
                             )
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                            ) {
-                                visibleFpsOptions.forEach { fps ->
-                                    val selected = fps == videoConfig.fps
-                                    Box(
-                                        modifier = Modifier.weight(1f),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = fps.fps.toString(),
-                                            color = if (selected) VideoSelectorGold else VideoSelectorText,
-                                            fontSize = 14.5.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                            letterSpacing = 0.2.sp,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { onFpsSelected(fps) }
-                                                .padding(horizontal = 6.dp, vertical = 5.dp)
-                                                .testTag("video_fps_" + fps.fps),
-                                        )
-                                    }
-                                }
-                                repeat((4 - visibleFpsOptions.size).coerceAtLeast(0)) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
                         }
+                    }
+                }
 
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = description,
-                            color = VideoSelectorDescription,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Normal,
-                            letterSpacing = 0.2.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("video_resolution_description"),
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .clickable { advancedExpanded = !advancedExpanded }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "ADVANCED LENS OPTIONS",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (advancedExpanded) "−" else "+",
+                        color = ResolutionYellow,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = advancedExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Column {
+                        Spacer(Modifier.height(10.dp))
+                        ResolutionToggleRow(
+                            title = "Virtual telephoto",
+                            subtitle = "Enable the 3.5× lens for Special Video",
+                            checked = virtualTelephotoEnabled,
+                            onCheckedChange = onVirtualTelephotoEnabledChange
                         )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("special_video_virtual_telephoto_row"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = "Virtual telephoto",
-                                    color = VideoSelectorText,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = "Include the 3.5× lens in Special Video",
-                                    color = VideoSelectorDescription,
-                                    fontSize = 11.5.sp,
-                                )
-                            }
-                            Switch(
-                                checked = virtualTelephotoEnabled,
-                                onCheckedChange = onVirtualTelephotoEnabledChange,
-                                modifier = Modifier.testTag("special_video_virtual_telephoto_toggle"),
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = VideoSelectorGold,
-                                    checkedTrackColor = VideoSelectorGold.copy(alpha = 0.34f),
-                                    uncheckedThumbColor = Color.White.copy(alpha = 0.78f),
-                                    uncheckedTrackColor = Color.White.copy(alpha = 0.18f),
-                                ),
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(Modifier.height(8.dp))
                         if (topOffZoomAvailable) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("top_off_zoom_row"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = "Top Off Zoom",
-                                        color = VideoSelectorText,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                Switch(
-                                    checked = topOffZoomEnabled,
-                                    onCheckedChange = onTopOffZoomEnabledChange,
-                                    modifier = Modifier.testTag("top_off_zoom_toggle"),
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = VideoSelectorGold,
-                                        checkedTrackColor = VideoSelectorGold.copy(alpha = 0.34f),
-                                        uncheckedThumbColor = Color.White.copy(alpha = 0.78f),
-                                        uncheckedTrackColor = Color.White.copy(alpha = 0.18f),
-                                    ),
-                                )
-                            }
+                            ResolutionToggleRow(
+                                title = "Top Off Zoom",
+                                subtitle = "Hold a selected crop while recording",
+                                checked = topOffZoomEnabled,
+                                onCheckedChange = onTopOffZoomEnabledChange
+                            )
                             if (topOffZoomEnabled) {
+                                Spacer(Modifier.height(6.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    Text("Zoom value", color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
                                     Text(
-                                        text = "Zoom value",
-                                        color = VideoSelectorLabel,
-                                        fontSize = 12.5.sp,
-                                    )
-                                    Text(
-                                        text = String.format(java.util.Locale.US, "%.1fx", topOffZoomFactor),
-                                        color = VideoSelectorGold,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        String.format(java.util.Locale.US, "%.1fx", topOffZoomFactor),
+                                        color = ResolutionYellow,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                                 Slider(
@@ -359,20 +273,88 @@ fun FloatingVideoSettingsPanel(
                                     onValueChange = onTopOffZoomFactorChange,
                                     valueRange = 1f..TopOffPanPreset.MAX_ZOOM_RATIO,
                                     steps = 17,
-                                    modifier = Modifier.testTag("top_off_zoom_factor_slider"),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = ResolutionYellow,
+                                        activeTrackColor = Color.White.copy(alpha = 0.85f),
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                                    )
                                 )
                             }
                         } else {
                             Text(
-                                text = "Top Off Zoom is unavailable while logical multi-camera, Special Video, or Dual Capture is active.",
-                                color = VideoSelectorDescription,
-                                fontSize = 11.5.sp,
-                                modifier = Modifier.testTag("top_off_zoom_unavailable"),
+                                "Top Off Zoom is unavailable in the current camera configuration.",
+                                color = Color.White.copy(alpha = 0.45f),
+                                fontSize = 10.sp
                             )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ResolutionChoice(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(
+                enabled = true,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 5.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        if (selected) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(ResolutionYellow))
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            label,
+            color = when {
+                !enabled -> Color.White.copy(alpha = 0.30f)
+                selected -> ResolutionYellow
+                else -> Color.White
+            },
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+private fun ResolutionToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = Color.White.copy(alpha = 0.48f), fontSize = 10.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = ResolutionYellow,
+                uncheckedThumbColor = Color.White.copy(alpha = 0.82f),
+                uncheckedTrackColor = Color.White.copy(alpha = 0.18f)
+            )
+        )
     }
 }
