@@ -867,6 +867,37 @@ private fun ReferenceMoonGlyph(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun ReferenceRunnerGlyph(
+    color: Color,
+    modifier: Modifier = Modifier,
+    off: Boolean = false
+) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.06f
+        drawCircle(color, w * 0.075f, Offset(w * 0.58f, h * 0.16f))
+        drawLine(color, Offset(w * 0.54f, h * 0.26f), Offset(w * 0.46f, h * 0.52f), stroke)
+        drawLine(color, Offset(w * 0.52f, h * 0.34f), Offset(w * 0.72f, h * 0.44f), stroke)
+        drawLine(color, Offset(w * 0.52f, h * 0.34f), Offset(w * 0.36f, h * 0.50f), stroke)
+        drawLine(color, Offset(w * 0.46f, h * 0.52f), Offset(w * 0.66f, h * 0.66f), stroke)
+        drawLine(color, Offset(w * 0.66f, h * 0.66f), Offset(w * 0.64f, h * 0.86f), stroke)
+        drawLine(color, Offset(w * 0.46f, h * 0.52f), Offset(w * 0.30f, h * 0.72f), stroke)
+        drawLine(color, Offset(w * 0.30f, h * 0.72f), Offset(w * 0.16f, h * 0.70f), stroke)
+        drawLine(color, Offset(w * 0.06f, h * 0.36f), Offset(w * 0.24f, h * 0.36f), stroke)
+        drawLine(color, Offset(w * 0.10f, h * 0.50f), Offset(w * 0.26f, h * 0.50f), stroke)
+        if (off) {
+            drawLine(
+                color,
+                Offset(w * 0.10f, h * 0.92f),
+                Offset(w * 0.90f, h * 0.08f),
+                w * 0.055f
+            )
+        }
+    }
+}
+
+@Composable
 private fun ReferenceGearGlyph(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width
