@@ -210,6 +210,7 @@ fun CameraTopSheet(
             OppoCameraGlassSurface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
                     .padding(horizontal = 10.dp, vertical = 10.dp)
                     .widthIn(max = 420.dp)
                     .fillMaxWidth()
@@ -271,10 +272,10 @@ fun CameraTopSheet(
                     Spacer(modifier = Modifier.height(5.dp))
 
                     QuickSettingGrid(
-                        columns = 4,
-                        itemHeight = 52.dp,
+                        columns = 3,
+                        itemHeight = 84.dp,
                         horizontalSpacing = 5.dp,
-                        verticalSpacing = 4.dp
+                        verticalSpacing = 8.dp
                     ) { itemModifier ->
                         if (isProfessionalMode) {
                             PhotoMenuQuickTile(
@@ -560,10 +561,10 @@ fun CameraTopSheet(
                     Spacer(modifier = Modifier.height(7.dp))
 
                     QuickSettingGrid(
-                        columns = 4,
-                        itemHeight = 56.dp,
+                        columns = 3,
+                        itemHeight = 84.dp,
                         horizontalSpacing = 5.dp,
-                        verticalSpacing = 4.dp
+                        verticalSpacing = 8.dp
                     ) { itemModifier ->
                         VideoSettingTile(
                             leadingIcon = { tint ->
@@ -635,10 +636,10 @@ fun CameraTopSheet(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     QuickSettingGrid(
-                        columns = 4,
-                        itemHeight = 42.dp,
+                        columns = 3,
+                        itemHeight = 84.dp,
                         horizontalSpacing = 5.dp,
-                        verticalSpacing = 4.dp
+                        verticalSpacing = 8.dp
                     ) { itemModifier ->
                         VideoMenuToggleTile(
                             title = "FLASH",
@@ -1457,142 +1458,119 @@ private fun PhotoMenuQuickTile(
     accentTitle: Boolean = subtitle != null || label != null,
     trailingIcon: ImageVector? = null
 ) {
-    val shape = RoundedCornerShape(10.dp)
-    val contentAlpha = if (enabled) 1f else 0.42f
-    val foreground = if (selected) OnAccentColor else Color.White.copy(alpha = contentAlpha)
-    val iconTint = if (selected) OnAccentColor else AccentColor.copy(alpha = contentAlpha)
+    val contentAlpha = if (enabled) 1f else 0.38f
     val displayedTitle = label?.substringBefore(' ') ?: title
     val displayedSubtitle = label?.substringAfter(' ', "")?.takeIf { it.isNotBlank() } ?: subtitle
+    val active = selected || checked
+    val activeTint = Color(0xFFFFD60A)
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxHeight()
-            .then(
-                if (selected) Modifier.clip(shape).background(AccentColor)
-                else Modifier.menuCardSurface(
-                    shape = shape,
-                    background = VideoMenuCard,
-                    elevation = 2.dp
-                )
-            )
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Top
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(Color(0xF238383B).copy(alpha = contentAlpha)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                leadingIcon(iconTint)
+            Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                leadingIcon(if (active) activeTint else Color.White.copy(alpha = contentAlpha))
             }
-            if (displayedSubtitle != null) {
-                QuickSettingLabel(
-                    text = displayedTitle,
-                    color = if (selected) OnAccentColor else if (accentTitle) AccentColor else foreground,
-                    fontWeight = FontWeight.SemiBold,
-                    maxFontSize = 9.sp,
-                    maxLines = 1,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                QuickSettingLabel(
-                    text = displayedSubtitle,
-                    color = foreground,
-                    fontWeight = FontWeight.Bold,
-                    maxFontSize = 9.sp,
-                    maxLines = 1,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                QuickSettingLabel(
-                    text = displayedTitle,
-                    color = foreground,
-                    fontWeight = FontWeight.Bold,
-                    maxFontSize = 9.5.sp,
-                    maxLines = 1,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            if (showStatusDot || trailingIcon != null) {
+                if (showStatusDot) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(7.dp)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                (if (active) activeTint else Color.White.copy(alpha = 0.38f))
+                                    .copy(alpha = contentAlpha)
+                            )
+                    )
+                } else if (trailingIcon != null) {
+                    Icon(
+                        imageVector = trailingIcon,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = contentAlpha),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(12.dp)
+                    )
+                }
             }
         }
-        when {
-            showStatusDot -> {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                selected -> OnAccentColor
-                                checked -> AccentColor
-                                else -> Color(0xFF77777D)
-                            }.copy(alpha = contentAlpha)
-                        )
-                )
-            }
-            trailingIcon != null -> {
-                Icon(
-                    imageVector = trailingIcon,
-                    contentDescription = null,
-                    tint = foreground,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(3.dp)
-                        .size(11.dp)
-                )
-            }
+        Spacer(modifier = Modifier.height(6.dp))
+        QuickSettingLabel(
+            text = displayedTitle,
+            color = if (active) activeTint else Color.White.copy(alpha = contentAlpha),
+            fontWeight = FontWeight.Medium,
+            maxFontSize = 10.sp,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (displayedSubtitle != null) {
+            QuickSettingLabel(
+                text = displayedSubtitle,
+                color = Color.White.copy(alpha = 0.72f * contentAlpha),
+                fontWeight = FontWeight.Normal,
+                maxFontSize = 9.sp,
+                maxLines = 1,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
-
 @Composable
 private fun PhotoMenuContentManagementTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Column(
         modifier = modifier
             .fillMaxHeight()
-            .menuCardSurface(
-                shape = RoundedCornerShape(10.dp),
-                background = VideoMenuCard,
-                elevation = 2.dp
-            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(Color(0xF238383B)),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = AppIcons.Tune,
                 contentDescription = null,
-                tint = AccentColor,
-                modifier = Modifier.size(18.dp)
-            )
-            QuickSettingLabel(
-                text = "Content",
-                color = AccentColor,
-                fontWeight = FontWeight.SemiBold,
-                maxFontSize = 9.sp,
-                modifier = Modifier.fillMaxWidth()
-            )
-            QuickSettingLabel(
-                text = "Management",
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                maxFontSize = 9.sp,
-                modifier = Modifier.fillMaxWidth()
+                tint = Color.White,
+                modifier = Modifier.size(28.dp)
             )
         }
+        Spacer(modifier = Modifier.height(6.dp))
+        QuickSettingLabel(
+            text = "CONTENT",
+            color = Color.White,
+            fontWeight = FontWeight.Medium,
+            maxFontSize = 10.sp,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth()
+        )
+        QuickSettingLabel(
+            text = "MANAGEMENT",
+            color = Color.White.copy(alpha = 0.72f),
+            fontWeight = FontWeight.Normal,
+            maxFontSize = 9.sp,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
-
 @Composable
 private fun PhotoMenuWideActionTile(
     title: String,
@@ -1743,47 +1721,40 @@ private fun VideoSettingTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(10.dp)
-    Box(
+    val activeTint = Color(0xFFFFD60A)
+    Column(
         modifier = modifier
             .fillMaxHeight()
-            .then(
-                if (expanded) Modifier.clip(shape).background(AccentColor)
-                else Modifier.menuCardSurface(
-                    shape = shape,
-                    background = VideoMenuCard,
-                    elevation = 2.dp
-                )
-            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 3.dp),
-        contentAlignment = Alignment.Center
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(Color(0xF238383B)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                leadingIcon(if (expanded) OnAccentColor else AccentColor)
-            }
-            QuickSettingLabel(
-                text = title,
-                color = if (expanded) OnAccentColor.copy(alpha = 0.82f) else AccentColor,
-                fontWeight = FontWeight.SemiBold,
-                maxFontSize = 9.sp,
-                maxLines = 1,
-                modifier = Modifier.fillMaxWidth()
-            )
-            QuickSettingLabel(
-                text = summary,
-                color = if (expanded) OnAccentColor else Color.White,
-                maxFontSize = 10.sp,
-                maxLines = 1,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.fillMaxWidth()
-            )
+            leadingIcon(if (expanded) activeTint else Color.White)
         }
+        Spacer(modifier = Modifier.height(6.dp))
+        QuickSettingLabel(
+            text = title,
+            color = if (expanded) activeTint else Color.White,
+            fontWeight = FontWeight.Medium,
+            maxFontSize = 10.sp,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth()
+        )
+        QuickSettingLabel(
+            text = summary,
+            color = Color.White.copy(alpha = 0.72f),
+            fontWeight = FontWeight.Normal,
+            maxFontSize = 9.sp,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -1796,60 +1767,34 @@ private fun VideoMenuToggleTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(10.dp)
-    val alpha = if (enabled) 1f else 0.42f
-    val selected = checked && enabled
-    val foreground = if (selected) OnAccentColor else Color.White.copy(alpha = alpha)
-    val iconTint = if (selected) OnAccentColor else AccentColor.copy(alpha = alpha)
-    Box(
+    val alpha = if (enabled) 1f else 0.38f
+    val active = checked && enabled
+    val activeTint = Color(0xFFFFD60A)
+    Column(
         modifier = modifier
             .fillMaxHeight()
-            .then(
-                if (selected) Modifier.clip(shape).background(AccentColor)
-                else Modifier.menuCardSurface(
-                    shape = shape,
-                    background = VideoMenuCard,
-                    elevation = 2.dp
-                )
-            )
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(Color(0xF238383B).copy(alpha = alpha)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                leadingIcon(iconTint)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                QuickSettingLabel(
-                    text = title,
-                    color = foreground,
-                    fontWeight = FontWeight.SemiBold,
-                    maxFontSize = 9.5.sp,
-                    maxLines = 1
-                )
-                Spacer(Modifier.width(3.dp))
-                Box(
-                    modifier = Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                !enabled -> Color.White.copy(alpha = 0.14f)
-                                selected -> OnAccentColor
-                                else -> Color(0xFF77777D)
-                            }
-                        )
-                )
-            }
+            leadingIcon(if (active) activeTint else Color.White.copy(alpha = alpha))
         }
+        Spacer(modifier = Modifier.height(6.dp))
+        QuickSettingLabel(
+            text = title,
+            color = if (active) activeTint else Color.White.copy(alpha = alpha),
+            fontWeight = FontWeight.Medium,
+            maxFontSize = 10.sp,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -1861,42 +1806,39 @@ private fun VideoMenuActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(10.dp)
-    Box(
+    Column(
         modifier = modifier
             .fillMaxHeight()
-            .menuCardSurface(
-                shape = shape,
-                background = VideoMenuCard,
-                elevation = 2.dp
-            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(0.dp)
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(Color(0xF238383B)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.size(17.dp), contentAlignment = Alignment.Center) {
-                leadingIcon(AccentColor)
-            }
-            QuickSettingLabel(
-                text = title,
-                color = AccentColor,
-                maxFontSize = 9.sp,
-                maxLines = 1,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.fillMaxWidth()
-            )
-            QuickSettingLabel(
-                text = value,
-                color = Color.White.copy(alpha = 0.72f),
-                maxFontSize = 8.5.sp,
-                maxLines = 1
-            )
+            leadingIcon(Color.White)
         }
+        Spacer(modifier = Modifier.height(6.dp))
+        QuickSettingLabel(
+            text = title,
+            color = Color.White,
+            fontWeight = FontWeight.Medium,
+            maxFontSize = 10.sp,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth()
+        )
+        QuickSettingLabel(
+            text = value,
+            color = Color.White.copy(alpha = 0.72f),
+            fontWeight = FontWeight.Normal,
+            maxFontSize = 9.sp,
+            maxLines = 1,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
