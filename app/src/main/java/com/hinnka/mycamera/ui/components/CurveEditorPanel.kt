@@ -1,11 +1,15 @@
+// Adapted from PhotonCamera (https://github.com/bjzhou/PhotonCamera), Apache-2.0.
+// Modified for Camera-pro's existing editor state and preview/rendering pipeline.
 package com.hinnka.mycamera.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -20,8 +24,10 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,27 +60,56 @@ fun CurveEditorPanel(
     onCurveChange: (CurveChannel, FloatArray?) -> Unit,
     imageHistogram: ImageHistogram? = null,
     onDragStateChange: (Boolean) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     var activeChannel by remember { mutableStateOf(CurveChannel.MASTER) }
     var visibleChannels by remember { mutableStateOf(CurveChannel.entries.toSet()) }
 
-    Column(
+    val currentPoints = currentParams.getCurvePoints(activeChannel)
+    val inactiveCurves = visibleChannels
+        .asSequence()
+        .filter { it != activeChannel }
+        .map { channel ->
+            DisplayCurve(
+                points = currentParams.getCurvePoints(channel) ?: identityPoints(),
+                color = channel.color,
+            )
+        }
+        .toList()
+
+    Row(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalArrangement = Arrangement.Absolute.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val currentPoints = currentParams.getCurvePoints(activeChannel)
-        val inactiveCurves = visibleChannels
-            .asSequence()
-            .filter { it != activeChannel }
-            .map { channel ->
-                DisplayCurve(
-                    points = currentParams.getCurvePoints(channel) ?: identityPoints(),
-                    color = channel.color,
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CurveChannel.entries.forEach { channel ->
+                val channelPoints = currentParams.getCurvePoints(channel)
+                val isModified = channelPoints != null && !CurveUtils.isIdentityCurve(channelPoints)
+                CurveChannelButton(
+                    channel = channel,
+                    isVisible = channel in visibleChannels,
+                    isActive = activeChannel == channel,
+                    isModified = isModified,
+                    onClick = {
+                        when {
+                            channel !in visibleChannels -> {
+                                visibleChannels = visibleChannels + channel
+                                activeChannel = channel
+                            }
+                            activeChannel != channel -> activeChannel = channel
+                            visibleChannels.size > 1 -> {
+                                visibleChannels = visibleChannels - channel
+                                activeChannel = visibleChannels.first()
+                            }
+                        }
+                    },
+                    onDoubleClick = {
+                        onCurveChange(channel, null)
+                    }
                 )
             }
-            .toList()
+        }
 
         key(activeChannel) {
             CurveCanvas(
@@ -93,59 +128,64 @@ fun CurveEditorPanel(
                     }
                     onCurveChange(activeChannel, arr)
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .widthIn(max = 288.dp)
+                    .fillMaxWidth(),
             )
         }
+    }
+}
 
-        // 参考移动端修图应用，通道放到大画布下方，不再挤占横向编辑空间。
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CurveChannel.entries.forEach { channel ->
-                val isVisible = channel in visibleChannels
-                val isActive = activeChannel == channel
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            when {
-                                isActive -> channel.color.copy(alpha = 0.28f)
-                                isVisible -> channel.color.copy(alpha = 0.12f)
-                                else -> Color.Transparent
-                            }
-                        )
-                        .clickable {
-                            when {
-                                !isVisible -> {
-                                    visibleChannels = visibleChannels + channel
-                                    activeChannel = channel
-                                }
-                                !isActive -> activeChannel = channel
-                                visibleChannels.size > 1 -> {
-                                    visibleChannels = visibleChannels - channel
-                                    activeChannel = visibleChannels.first()
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = channel.label,
-                        color = if (isVisible) {
-                            channel.color
-                        } else {
-                            channel.color.copy(alpha = 0.45f)
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                    )
+@Composable
+private fun CurveChannelButton(
+    channel: CurveChannel,
+    isVisible: Boolean,
+    isActive: Boolean,
+    isModified: Boolean,
+    onClick: () -> Unit,
+    onDoubleClick: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(
+                when {
+                    isActive -> channel.color.copy(alpha = 0.26f)
+                    isVisible -> channel.color.copy(alpha = 0.10f)
+                    else -> Color.White.copy(alpha = 0.03f)
                 }
-            }
+            )
+            .pointerInput(channel) {
+                detectTapGestures(
+                    onTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClick()
+                    },
+                    onDoubleTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDoubleClick()
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = channel.label,
+            color = if (isVisible) channel.color else channel.color.copy(alpha = 0.4f),
+            fontSize = 12.sp,
+            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+        )
+        if (isModified) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(4.5.dp)
+                    .clip(CircleShape)
+                    .background(channel.color)
+            )
         }
     }
 }
@@ -167,7 +207,7 @@ private fun CurveCanvas(
 ) {
     val density = LocalDensity.current
     val hitThresholdPx = with(density) { 30.dp.toPx() }
-    val graphInsetPx = with(density) { 16.dp.toPx() }
+    val graphInsetPx = with(density) { 10.dp.toPx() }
 
     // 内部拖动状态；pointerInput key 使用 state 对象引用（稳定）
     val controlPointsState = remember { mutableStateOf(parsePoints(points)) }
@@ -202,7 +242,7 @@ private fun CurveCanvas(
     var lastTapTime by remember { mutableLongStateOf(0L) }
     var lastTapIndex by remember { mutableIntStateOf(-1) }
 
-    Box(modifier = modifier.padding(vertical = 4.dp)) {
+    Box(modifier = modifier) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()

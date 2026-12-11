@@ -3127,7 +3127,13 @@ fun CameraScreen(
                                         ActivePanel.FILTERS
                                     }
                                 } else {
-                                    activePanel = if (activePanel == ActivePanel.EDIT) ActivePanel.NONE else ActivePanel.EDIT
+                                    if (activePanel == ActivePanel.EDIT) {
+                                        previewRecipeParamsOverride = null
+                                        activePanel = ActivePanel.NONE
+                                    } else {
+                                        videoEditOpenedFromModePill = false
+                                        activePanel = ActivePanel.EDIT
+                                    }
                                 }
                             },
                             onFilterButtonBoundsChanged = { bounds ->
@@ -3787,7 +3793,7 @@ fun CameraScreen(
         }
 
         val videoEditPanelMaxHeight = maxHeight * 0.72f
-        val isVideoEditVisible = activePanel == ActivePanel.EDIT && isVideoMode
+        val isVideoEditVisible = activePanel == ActivePanel.EDIT
         val videoEditTransformOrigin = remember(videoEditPillBounds, cameraScreenBounds) {
             val pill = videoEditPillBounds
             val screen = cameraScreenBounds
@@ -3811,12 +3817,14 @@ fun CameraScreen(
         }
         if (isVideoEditVisible) {
             BackHandler {
+                if (!isVideoMode) previewRecipeParamsOverride = null
+                videoEditOpenedFromModePill = false
                 activePanel = ActivePanel.NONE
             }
         }
         AnimatedVisibility(
             visible = isVideoEditVisible,
-            enter = if (videoEditOpenedFromModePill) {
+            enter = if (videoEditOpenedFromModePill && isVideoMode) {
                 scaleIn(
                     initialScale = 0.16f,
                     transformOrigin = videoEditTransformOrigin,
@@ -3825,7 +3833,7 @@ fun CameraScreen(
             } else {
                 slideInVertically(initialOffsetY = { it }) + fadeIn()
             },
-            exit = if (videoEditOpenedFromModePill) {
+            exit = if (videoEditOpenedFromModePill && isVideoMode) {
                 scaleOut(
                     targetScale = 0.16f,
                     transformOrigin = videoEditTransformOrigin,
@@ -3861,30 +3869,12 @@ fun CameraScreen(
                         initialParams = effectiveRecipeParams,
                         onParamsPreviewChange = { previewRecipeParamsOverride = it },
                         showEffects = true,
-                        replaceVignetteWithVideoBrightness = true,
-                        videoOnly = true,
+                        replaceVignetteWithVideoBrightness = isVideoMode,
+                        videoOnly = isVideoMode,
                         transparentGlassSurface = true,
                     )
                 }
             }
-        }
-
-        if (activePanel == ActivePanel.EDIT && !isVideoMode) {
-            LutEditBottomSheet(
-                lutId = currentLutId,
-                initialParams = effectiveRecipeParams,
-                onParamsPreviewChange = { previewRecipeParamsOverride = it },
-                showEffects = true,
-                replaceVignetteWithVideoBrightness = state.captureMode == CaptureMode.VIDEO,
-                videoOnly = state.captureMode == CaptureMode.VIDEO,
-                onDismiss = {
-                    // Keep the Video preview override until the separate recipe reaches DataStore.
-                    if (state.captureMode != CaptureMode.VIDEO) {
-                        previewRecipeParamsOverride = null
-                    }
-                    activePanel = ActivePanel.NONE
-                }
-            )
         }
 
         captureAnimationSnapshot?.let { snapshot ->

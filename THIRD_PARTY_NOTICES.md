@@ -11,3 +11,10 @@ The pretrained checkpoint at `app/src/main/assets/time_aware_awb/model-awb.pt` a
 - Changes: The model is executed by a Kotlin CPU inference implementation in this app; the checkpoint is converted to a flat float32 asset at build time. Preview-image input and camera-control integration are adaptations for Camera-pro and are not the upstream Android implementation.
 
 This notice is not legal advice. The upstream license restricts commercial use and requires attribution. Obtain separate permission from the rights holder before commercial distribution or use.
+
+## PhotonCamera editor components
+
+- Project: https://github.com/bjzhou/PhotonCamera
+- License: Apache License 2.0 (see the repository root `LICENSE`).
+- Adapted components: color recipe workspace, precision rulers and tool dock, palette workspace, color grading workspace, curve editor, and liquid-glass editor surface.
+- Changes: integrated with Camera-pro's existing `ColorRecipeParams`, `EffectParams`, live preview, and video-brightness state. Camera capture code is not replaced by these UI components.
