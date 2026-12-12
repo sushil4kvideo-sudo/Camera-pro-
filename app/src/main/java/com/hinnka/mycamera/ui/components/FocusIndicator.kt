@@ -233,8 +233,8 @@ fun FocusIndicator(
                                     meteringPoint.second * size.height
                                 )
                                 val touchesFocusBox =
-                                    abs(focusDelta.x) <= focusHitHalfSize &&
-                                        abs(focusDelta.y) <= focusHitHalfSize
+                                    abs(down.position.x - focusCenter.x) <= focusHitHalfSize &&
+                                        abs(down.position.y - focusCenter.y) <= focusHitHalfSize
                                 val touchesMeteringCircle =
                                     (down.position - meteringCenter).getDistance() <= hitRadius
                                 if (!touchesFocusBox && !touchesMeteringCircle) {
