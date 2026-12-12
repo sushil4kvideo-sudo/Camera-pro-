@@ -2303,7 +2303,7 @@ fun CameraScreen(
                                     }
                                     // A fresh tap replaces the previous AF point and clears
                                     // the previous EV offset and any long-press AE/AF lock.
-                                    if (state.isAutoExposure && state.exposureCompensation != 0) {
+                                    if (state.exposureCompensation != 0) {
                                         viewModel.setExposureCompensation(0)
                                     }
                                     viewModel.focusOnPoint(x, y, w, h)
