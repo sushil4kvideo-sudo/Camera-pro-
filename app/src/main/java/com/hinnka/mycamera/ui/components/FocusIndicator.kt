@@ -211,13 +211,11 @@ fun FocusIndicator(
                                     return@awaitEachGesture
                                 }
 
-                                try {
-                                    updateExposure(dragStart.position.y)
-                                    drag(dragStart.id) { change ->
-                                        if (change.pressed) {
-                                            change.consume()
-                                            updateExposure(change.position.y)
-                                        }
+                                updateExposure(dragStart.position.y)
+                                drag(dragStart.id) { change ->
+                                    if (change.pressed) {
+                                        change.consume()
+                                        updateExposure(change.position.y)
                                     }
                                 }
                                 return@awaitEachGesture
