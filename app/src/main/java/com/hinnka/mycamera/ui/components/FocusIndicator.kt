@@ -10,15 +10,15 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
@@ -37,48 +38,12 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// Keep the focus-box-height portion of the rail deliberately precise.
-// The outer portions cover more EV range so large corrections remain quick.
-private const val EXPOSURE_SLOW_ZONE_START = 0.18f
-private const val EXPOSURE_SLOW_ZONE_END = 0.82f
-private const val EXPOSURE_SLOW_ZONE_VALUE_START = 0.275f
-private const val EXPOSURE_SLOW_ZONE_VALUE_END = 0.725f
+// The reference camera uses a direct, linear EV scale from the bottom to the top of the sun rail.
+private fun exposureTrackProgressToValueProgress(trackProgress: Float): Float =
+    trackProgress.coerceIn(0f, 1f)
 
-private fun exposureTrackProgressToValueProgress(trackProgress: Float): Float {
-    val progress = trackProgress.coerceIn(0f, 1f)
-    return when {
-        progress < EXPOSURE_SLOW_ZONE_START ->
-            progress / EXPOSURE_SLOW_ZONE_START * EXPOSURE_SLOW_ZONE_VALUE_START
-        progress <= EXPOSURE_SLOW_ZONE_END ->
-            EXPOSURE_SLOW_ZONE_VALUE_START +
-                (progress - EXPOSURE_SLOW_ZONE_START) /
-                (EXPOSURE_SLOW_ZONE_END - EXPOSURE_SLOW_ZONE_START) *
-                (EXPOSURE_SLOW_ZONE_VALUE_END - EXPOSURE_SLOW_ZONE_VALUE_START)
-        else ->
-            EXPOSURE_SLOW_ZONE_VALUE_END +
-                (progress - EXPOSURE_SLOW_ZONE_END) /
-                (1f - EXPOSURE_SLOW_ZONE_END) *
-                (1f - EXPOSURE_SLOW_ZONE_VALUE_END)
-    }.coerceIn(0f, 1f)
-}
-
-private fun exposureValueProgressToTrackProgress(valueProgress: Float): Float {
-    val progress = valueProgress.coerceIn(0f, 1f)
-    return when {
-        progress < EXPOSURE_SLOW_ZONE_VALUE_START ->
-            progress / EXPOSURE_SLOW_ZONE_VALUE_START * EXPOSURE_SLOW_ZONE_START
-        progress <= EXPOSURE_SLOW_ZONE_VALUE_END ->
-            EXPOSURE_SLOW_ZONE_START +
-                (progress - EXPOSURE_SLOW_ZONE_VALUE_START) /
-                (EXPOSURE_SLOW_ZONE_VALUE_END - EXPOSURE_SLOW_ZONE_VALUE_START) *
-                (EXPOSURE_SLOW_ZONE_END - EXPOSURE_SLOW_ZONE_START)
-        else ->
-            EXPOSURE_SLOW_ZONE_END +
-                (progress - EXPOSURE_SLOW_ZONE_VALUE_END) /
-                (1f - EXPOSURE_SLOW_ZONE_VALUE_END) *
-                (1f - EXPOSURE_SLOW_ZONE_END)
-    }.coerceIn(0f, 1f)
-}
+private fun exposureValueProgressToTrackProgress(valueProgress: Float): Float =
+    valueProgress.coerceIn(0f, 1f)
 
 /**
  * 对焦指示器
@@ -147,10 +112,8 @@ fun FocusIndicator(
         label = "focusScale"
     )
     
-    // 颜色
-    // Keep the manual focus brackets consistently white; eye tracking keeps
-    // its distinct yellow reticle.
-    val color = if (source == FocusPointSource.EYE) Color(0xFFFFD54F) else Color.White
+    // The reference camera uses one consistent yellow focus/exposure reticle.
+    val color = Color(0xFFFFD54F)
 
     LaunchedEffect(position, isExposureSliderDragging) {
         if (position != null) {
@@ -194,7 +157,7 @@ fun FocusIndicator(
                         val focusHitHalfSize = 38.dp.toPx()
                         val mergeRadius = 16.dp.toPx()
                         val sliderSideOffset = 50.dp.toPx()
-                        val sliderHalfTrack = 47.dp.toPx()
+                        val sliderHalfTrack = 28.dp.toPx()
                         val sliderHitRadius = 25.dp.toPx()
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -332,65 +295,40 @@ fun FocusIndicator(
                 val y = displayPosition.second * size.height
                 val boxSize = (if (source == FocusPointSource.EYE) 24.dp else 60.dp).toPx() * scale
                 val halfSize = boxSize / 2
-                val cornerLength = (if (source == FocusPointSource.EYE) 6.dp else 15.dp).toPx()
-                val strokeWidth = (if (source == FocusPointSource.EYE) 1.5.dp else 2.dp).toPx()
-
+                val strokeWidth = (if (source == FocusPointSource.EYE) 1.5.dp else 1.6.dp).toPx()
                 val drawColor = color.copy(alpha = alpha)
 
-                // 左上角
-                drawLine(
+                // Full yellow focus box with the four small centre ticks, matching the ZIP camera.
+                drawRect(
                     color = drawColor,
-                    start = Offset(x - halfSize, y - halfSize),
-                    end = Offset(x - halfSize + cornerLength, y - halfSize),
-                    strokeWidth = strokeWidth
+                    topLeft = Offset(x - halfSize, y - halfSize),
+                    size = Size(boxSize, boxSize),
+                    style = Stroke(width = strokeWidth)
+                )
+                val centreTickLength = boxSize * 0.09f
+                drawLine(
+                    drawColor,
+                    Offset(x, y - halfSize),
+                    Offset(x, y - halfSize + centreTickLength),
+                    strokeWidth
                 )
                 drawLine(
-                    color = drawColor,
-                    start = Offset(x - halfSize, y - halfSize),
-                    end = Offset(x - halfSize, y - halfSize + cornerLength),
-                    strokeWidth = strokeWidth
-                )
-
-                // 右上角
-                drawLine(
-                    color = drawColor,
-                    start = Offset(x + halfSize, y - halfSize),
-                    end = Offset(x + halfSize - cornerLength, y - halfSize),
-                    strokeWidth = strokeWidth
+                    drawColor,
+                    Offset(x, y + halfSize - centreTickLength),
+                    Offset(x, y + halfSize),
+                    strokeWidth
                 )
                 drawLine(
-                    color = drawColor,
-                    start = Offset(x + halfSize, y - halfSize),
-                    end = Offset(x + halfSize, y - halfSize + cornerLength),
-                    strokeWidth = strokeWidth
-                )
-
-                // 左下角
-                drawLine(
-                    color = drawColor,
-                    start = Offset(x - halfSize, y + halfSize),
-                    end = Offset(x - halfSize + cornerLength, y + halfSize),
-                    strokeWidth = strokeWidth
+                    drawColor,
+                    Offset(x - halfSize, y),
+                    Offset(x - halfSize + centreTickLength, y),
+                    strokeWidth
                 )
                 drawLine(
-                    color = drawColor,
-                    start = Offset(x - halfSize, y + halfSize),
-                    end = Offset(x - halfSize, y + halfSize - cornerLength),
-                    strokeWidth = strokeWidth
-                )
-
-                // 右下角
-                drawLine(
-                    color = drawColor,
-                    start = Offset(x + halfSize, y + halfSize),
-                    end = Offset(x + halfSize - cornerLength, y + halfSize),
-                    strokeWidth = strokeWidth
-                )
-                drawLine(
-                    color = drawColor,
-                    start = Offset(x + halfSize, y + halfSize),
-                    end = Offset(x + halfSize, y + halfSize - cornerLength),
-                    strokeWidth = strokeWidth
+                    drawColor,
+                    Offset(x + halfSize - centreTickLength, y),
+                    Offset(x + halfSize, y),
+                    strokeWidth
                 )
 
                 if (
@@ -401,8 +339,8 @@ fun FocusIndicator(
                     val sliderSide = if (x + 50.dp.toPx() <= size.width - 18.dp.toPx()) 1f else -1f
                     val sliderX = (x + sliderSide * 50.dp.toPx())
                         .coerceIn(18.dp.toPx(), (size.width - 18.dp.toPx()).coerceAtLeast(18.dp.toPx()))
-                    val trackTop = (y - 47.dp.toPx()).coerceAtLeast(12.dp.toPx())
-                    val trackBottom = (y + 47.dp.toPx())
+                    val trackTop = (y - 28.dp.toPx()).coerceAtLeast(12.dp.toPx())
+                    val trackBottom = (y + 28.dp.toPx())
                         .coerceAtMost((size.height - 12.dp.toPx()).coerceAtLeast(12.dp.toPx()))
                     if (trackBottom > trackTop) {
                         val range = exposureCompensationRange
@@ -412,7 +350,7 @@ fun FocusIndicator(
                             ).coerceIn(0f, 1f)
                         val trackProgress = exposureValueProgressToTrackProgress(valueProgress)
                         val thumbY = trackBottom - trackProgress * (trackBottom - trackTop)
-                        val railColor = Color.White.copy(alpha = 0.72f * alpha)
+                        val railColor = color.copy(alpha = 0.55f * alpha)
                         val thumbRadius = 9.dp.toPx()
                         val thumbGap = thumbRadius + 2.dp.toPx()
                         if (thumbY - thumbGap > trackTop) {
@@ -439,7 +377,7 @@ fun FocusIndicator(
                             val directionX = kotlin.math.cos(angle).toFloat()
                             val directionY = kotlin.math.sin(angle).toFloat()
                             drawLine(
-                                color = Color.White.copy(alpha = alpha),
+                                color = color.copy(alpha = alpha),
                                 start = Offset(
                                     sunCenter.x + directionX * rayInner,
                                     sunCenter.y + directionY * rayInner,
@@ -452,7 +390,7 @@ fun FocusIndicator(
                             )
                         }
                         drawCircle(
-                            color = Color.White.copy(alpha = alpha),
+                            color = color.copy(alpha = alpha),
                             radius = 3.5.dp.toPx(),
                             center = sunCenter,
                         )
@@ -492,31 +430,34 @@ fun FocusIndicator(
             }
 
             if (source == FocusPointSource.MANUAL && isFocusLocked && position != null) {
-                val badgeSize = 24.dp
-                val badgeSizePx = with(density) { badgeSize.toPx() }
+                val badgeWidth = 68.dp
+                val badgeHeight = 16.dp
+                val badgeWidthPx = with(density) { badgeWidth.toPx() }
+                val badgeHeightPx = with(density) { badgeHeight.toPx() }
                 val focusHalfSizePx = with(density) { 30.dp.toPx() }
+                val gapPx = with(density) { 5.dp.toPx() }
                 val maxWidthPx = constraints.maxWidth.toFloat()
                 val maxHeightPx = constraints.maxHeight.toFloat()
-                val offsetX = (displayPosition.first * maxWidthPx + focusHalfSizePx - badgeSizePx * 0.55f)
-                    .coerceIn(0f, (maxWidthPx - badgeSizePx).coerceAtLeast(0f))
-                val offsetY = (displayPosition.second * maxHeightPx - focusHalfSizePx - badgeSizePx * 0.45f)
-                    .coerceIn(0f, (maxHeightPx - badgeSizePx).coerceAtLeast(0f))
-                val badgeColor = color.copy(alpha = alpha.coerceAtLeast(0.75f))
+                val focusX = displayPosition.first * maxWidthPx
+                val focusY = displayPosition.second * maxHeightPx
+                val offsetX = (focusX - badgeWidthPx / 2f)
+                    .coerceIn(0f, (maxWidthPx - badgeWidthPx).coerceAtLeast(0f))
+                val offsetY = (focusY - focusHalfSizePx - badgeHeightPx - gapPx)
+                    .coerceIn(0f, (maxHeightPx - badgeHeightPx).coerceAtLeast(0f))
 
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-                        .size(badgeSize)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .border(1.dp, badgeColor, CircleShape),
+                        .size(width = badgeWidth, height = badgeHeight)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(color.copy(alpha = alpha.coerceAtLeast(0.75f))),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Lock,
-                        contentDescription = null,
-                        tint = badgeColor,
-                        modifier = Modifier.size(14.dp)
+                    Text(
+                        text = "AE/AF LOCK",
+                        color = Color.Black,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }

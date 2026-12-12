@@ -143,7 +143,7 @@ private fun TopBarFlashGlyph(
     color: Color,
     off: Boolean
 ) {
-    Canvas(Modifier.size(20.dp)) {
+    Canvas(Modifier.size(16.dp)) {
         val w = size.width
         val h = size.height
         val bolt = Path().apply {
@@ -169,7 +169,7 @@ private fun TopBarFlashGlyph(
 
 @Composable
 private fun TopBarLiveGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
+    Canvas(Modifier.size(16.dp)) {
         val w = size.width
         val centre = Offset(size.width / 2f, size.height / 2f)
         drawCircle(
@@ -188,7 +188,7 @@ private fun TopBarLiveGlyph(color: Color) {
 
 @Composable
 private fun TopBarStylesGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
+    Canvas(Modifier.size(16.dp)) {
         val w = size.width
         val h = size.height
         val stroke = w * 0.055f
@@ -254,7 +254,7 @@ private fun TopBarActionButton(
 
 @Composable
 private fun SixDotMenuIcon() {
-    Canvas(modifier = Modifier.size(20.dp)) {
+    Canvas(modifier = Modifier.size(16.dp)) {
         val radius = size.width * 0.075f
         for (row in 0..2) {
             for (column in 0..1) {
