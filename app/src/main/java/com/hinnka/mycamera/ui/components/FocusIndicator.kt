@@ -222,6 +222,60 @@ fun FocusIndicator(
                                 return@awaitEachGesture
                             }
 
+                            // Match the reference camera's full-preview vertical EV gesture:
+                            // once a focus point exists, an upward/downward swipe adjusts compensation
+                            // in discrete 26dp steps, even when the finger starts away from the small rail.
+                            if (hasExposureSlider) {
+                                val meteringPoint = currentMeteringPosition ?: focus
+                                val meteringCenter = Offset(
+                                    meteringPoint.first * size.width,
+                                    meteringPoint.second * size.height
+                                )
+                                val touchesFocusBox =
+                                    abs(focusDelta.x) <= focusHitHalfSize &&
+                                        abs(focusDelta.y) <= focusHitHalfSize
+                                val touchesMeteringCircle =
+                                    (down.position - meteringCenter).getDistance() <= hitRadius
+                                if (!touchesFocusBox && !touchesMeteringCircle) {
+                                    val start = awaitTouchSlopOrCancellation(down.id) { change, overSlop ->
+                                        if (abs(overSlop.y) > abs(overSlop.x)) change.consume()
+                                    }
+                                    if (start != null) {
+                                        val stepPixels = 26.dp.toPx()
+                                        var accumulatedPixels = 0f
+                                        var exposureValue = currentExposureCompensation
+
+                                        fun applyVerticalExposureDrag(deltaY: Float) {
+                                            accumulatedPixels -= deltaY
+                                            val steps = (accumulatedPixels / stepPixels).toInt()
+                                            if (steps != 0) {
+                                                accumulatedPixels -= steps * stepPixels
+                                                exposureValue = (exposureValue + steps)
+                                                    .coerceIn(
+                                                        currentExposureCompensationRange.first,
+                                                        currentExposureCompensationRange.last
+                                                    )
+                                                currentOnExposureCompensationChange(exposureValue)
+                                            }
+                                        }
+
+                                        applyVerticalExposureDrag(start.position.y - down.position.y)
+                                        drag(start.id) { change ->
+                                            if (
+                                                change.pressed &&
+                                                currentEvent.changes.count { it.pressed } == 1
+                                            ) {
+                                                applyVerticalExposureDrag(
+                                                    change.position.y - change.previousPosition.y
+                                                )
+                                                change.consume()
+                                            }
+                                        }
+                                    }
+                                    return@awaitEachGesture
+                                }
+                            }
+
                             if (!canMoveMeteringPoint) return@awaitEachGesture
                             val point = currentMeteringPosition ?: return@awaitEachGesture
                             val meteringCenter = Offset(point.first * size.width, point.second * size.height)
