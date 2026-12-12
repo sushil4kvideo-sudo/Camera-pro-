@@ -142,7 +142,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     private var quickMenuGlassTextureId: Int = 0
     private var quickMenuGlassWidth: Int = 0
     private var quickMenuGlassHeight: Int = 0
-    // Quarter-resolution ping-pong targets keep the live Gaussian blur GPU-efficient.
+    // Half-resolution ping-pong targets use a clean 2x bilinear downsample before the live Gaussian passes.
     private var quickMenuGlassBlurFboId: Int = 0
     private var quickMenuGlassBlurTextureId: Int = 0
     private var quickMenuGlassBlurTempFboId: Int = 0
@@ -2084,8 +2084,11 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     }
 
     private fun ensureQuickMenuGlassBlurTargets(width: Int, height: Int): Boolean {
-        val targetWidth = ((width + 3) / 4).coerceAtLeast(1)
-        val targetHeight = ((height + 3) / 4).coerceAtLeast(1)
+        // Quarter-resolution sampling can alias high-frequency camera detail into visible
+        // horizontal/vertical bands. A half-resolution target lets GL_LINEAR prefilter a
+        // true 2x reduction while keeping the blur workload at one quarter of full resolution.
+        val targetWidth = ((width + 1) / 2).coerceAtLeast(1)
+        val targetHeight = ((height + 1) / 2).coerceAtLeast(1)
         if (
             quickMenuGlassBlurFboId != 0 &&
             quickMenuGlassBlurTextureId != 0 &&
