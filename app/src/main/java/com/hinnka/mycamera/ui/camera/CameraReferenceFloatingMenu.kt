@@ -123,7 +123,7 @@ internal fun CameraReferenceFloatingMenu(
     exposureCompensationRange: IntRange,
     exposureCompensationStep: Float,
     onExposureCompensationChange: (Int) -> Unit,
-    onPhotoFilterClick: () -> Unit,
+    lutFilterContent: @Composable () -> Unit,
     onStylesClick: () -> Unit,
     useRaw: Boolean,
     isRawSupported: Boolean,
@@ -353,7 +353,7 @@ internal fun CameraReferenceFloatingMenu(
                             onVideoSpatialVideoClick = onVideoSpatialVideoClick,
                             onVideoDualCaptureClick = onVideoDualCaptureClick,
                             onVideoEditClick = onVideoEditClick,
-                            onPhotoFilterClick = onPhotoFilterClick,
+                            lutFilterContent = lutFilterContent,
                             onStylesClick = onStylesClick,
                             onBack = { page = null }
                         )
@@ -547,13 +547,8 @@ private fun ReferenceSubPanel(
                 ReferenceOptionChip("OPEN STYLES", false, onStylesClick)
             }
             ReferenceMenuPage.FILTER -> {
-                Text(
-                    "Choose a look or filter from the camera's live filter library.",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 12.sp
-                )
-                Spacer(Modifier.height(12.dp))
-                ReferenceOptionChip("OPEN FILTERS", false, onPhotoFilterClick)
+                // Keep LUT browsing inside the compact floating control sheet.
+                lutFilterContent()
             }
             ReferenceMenuPage.CONFIG -> {
                 ReferenceToggleRow("RAW capture", useRaw, isRawSupported, onRawToggle)

@@ -3481,6 +3481,33 @@ fun CameraScreen(
             previewBounds
         }
 
+        // The floating FILTER page hosts the existing LUT selector in-place.
+        // Keep this compact picker focused on LUT looks, without switching to
+        // the separate full-height filter management panel.
+        val lutFilterContent: @Composable () -> Unit = {
+            LutSelector(
+                availableLuts = viewModel.selectableLutList,
+                currentLutId = currentLutId,
+                thumbnail = viewModel.previewThumbnail,
+                onLutSelected = { viewModel.setLut(it) },
+                presetModeEnabled = false,
+                selectedMode = LutSelectorMode.Style,
+                onEditClick = {
+                    videoEditOpenedFromModePill = false
+                    activePanel = ActivePanel.EDIT
+                },
+                showEditButtonWhenNoLut = isVideoMode,
+                onManageClick = { lutId ->
+                    activePanel = ActivePanel.NONE
+                    onFilterManagementClick(lutId)
+                },
+                categoryOrder = categoryOrder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 150.dp)
+            )
+        }
+
         if (activePanel != ActivePanel.NONE) {
             PanelDismissPreviewOverlay(
                 bounds = panelDismissBounds,
@@ -3539,7 +3566,7 @@ fun CameraScreen(
             onLivePhotoToggle = { viewModel.setUseLivePhoto(!useLivePhoto) },
             timerSeconds = state.timerSeconds,
             onTimerToggle = viewModel::toggleTimer,
-            onPhotoFilterClick = { activePanel = ActivePanel.FILTERS },
+            lutFilterContent = lutFilterContent,
             onPhotoDepthClick = {
                 android.widget.Toast.makeText(
                     context,

@@ -111,7 +111,7 @@ fun CameraTopSheet(
     onLivePhotoToggle: () -> Unit,
     timerSeconds: Int,
     onTimerToggle: () -> Unit,
-    onPhotoFilterClick: () -> Unit,
+    lutFilterContent: @Composable () -> Unit,
     onPhotoDepthClick: () -> Unit,
     videoTorchEnabled: Boolean,
     onVideoTorchToggle: () -> Unit,
@@ -217,7 +217,7 @@ fun CameraTopSheet(
         exposureCompensationRange = exposureCompensationRange,
         exposureCompensationStep = exposureCompensationStep,
         onExposureCompensationChange = onExposureCompensationChange,
-        onPhotoFilterClick = onPhotoFilterClick,
+        lutFilterContent = lutFilterContent,
         onStylesClick = {
             if (useRaw && isRawSupported) {
                 showRenderingEngineSheet = true
