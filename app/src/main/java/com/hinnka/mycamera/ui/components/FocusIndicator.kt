@@ -1,6 +1,5 @@
 package com.hinnka.mycamera.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,6 +8,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hinnka.mycamera.R
 import com.hinnka.mycamera.camera.FocusPointSource
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -64,10 +63,10 @@ fun FocusIndicator(
     exposureCompensationRange: IntRange = 0..0,
     isExposureAdjustmentEnabled: Boolean = false,
     onExposureCompensationChange: (Int) -> Unit = {},
+    onPreviewTap: (Float, Float, Int, Int) -> Unit = { _, _, _, _ -> },
+    onPreviewLongPress: (Float, Float, Int, Int) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    var visible by remember { mutableStateOf(position != null) }
-    var isExposureSliderDragging by remember { mutableStateOf(false) }
     var lastKnownFocusPosition by remember { mutableStateOf(position) }
     val isSeparated = source == FocusPointSource.MANUAL && meteringPosition != null
     val currentFocusPosition by rememberUpdatedState(position ?: lastKnownFocusPosition)
@@ -80,6 +79,8 @@ fun FocusIndicator(
     val currentExposureCompensation by rememberUpdatedState(exposureCompensation)
     val currentIsExposureAdjustmentEnabled by rememberUpdatedState(isExposureAdjustmentEnabled)
     val currentOnExposureCompensationChange by rememberUpdatedState(onExposureCompensationChange)
+    val currentOnPreviewTap by rememberUpdatedState(onPreviewTap)
+    val currentOnPreviewLongPress by rememberUpdatedState(onPreviewLongPress)
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = TextStyle(
         color = Color.White,
@@ -99,6 +100,7 @@ fun FocusIndicator(
             focusSuccess == true -> 0.8f
             isFocusLocked -> 0.6f
             focusSuccess == false -> 0.5f
+            position != null -> 1f
             else -> 0f
         },
         animationSpec = tween(300),
@@ -115,23 +117,27 @@ fun FocusIndicator(
     // The reference camera uses one consistent yellow focus/exposure reticle.
     val color = Color(0xFFFFD54F)
 
-    LaunchedEffect(position, isExposureSliderDragging) {
-        if (position != null) {
-            lastKnownFocusPosition = position
-            visible = true
-        } else if (!isExposureSliderDragging) {
-            delay(200)
-            if (!isExposureSliderDragging) visible = false
-        }
+    LaunchedEffect(position) {
+        position?.let { lastKnownFocusPosition = it }
     }
 
-    // Keep the last reticle anchor while a finger is adjusting EV. A transient AF
-    // state clear must not move the active slider to (0, 0) or cancel its gesture.
+    // Keep the last reticle anchor when AF briefly clears its live state.
+    // The canvas remains composed so preview taps always reach the camera.
     val displayPosition = position ?: lastKnownFocusPosition ?: Pair(0f, 0f)
     val density = LocalDensity.current
 
-    AnimatedVisibility(visible = visible, modifier = modifier.fillMaxSize()) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize().pointerInput(Unit) {
+            detectTapGestures(
+                onTap = { tap ->
+                    currentOnPreviewTap(tap.x, tap.y, size.width, size.height)
+                },
+                onLongPress = { tap ->
+                    currentOnPreviewLongPress(tap.x, tap.y, size.width, size.height)
+                }
+            )
+        }
+    ) {
             Canvas(
                 modifier = Modifier.fillMaxSize()
                     .pointerInput(
@@ -200,15 +206,11 @@ fun FocusIndicator(
                                     if (currentEvent.changes.count { it.pressed } == 1) change.consume()
                                 }
                                 if (dragStart == null) {
-                                    if (currentExposureCompensation != 0) {
-                                        currentOnExposureCompensationChange(0)
-                                    } else {
-                                        updateExposure(down.position.y)
-                                    }
+                                    // Every tap on the sun rail returns to Auto / 0 EV.
+                                    currentOnExposureCompensationChange(0)
                                     return@awaitEachGesture
                                 }
 
-                                isExposureSliderDragging = true
                                 try {
                                     updateExposure(dragStart.position.y)
                                     drag(dragStart.id) { change ->
@@ -217,8 +219,6 @@ fun FocusIndicator(
                                             updateExposure(change.position.y)
                                         }
                                     }
-                                } finally {
-                                    isExposureSliderDragging = false
                                 }
                                 return@awaitEachGesture
                             }
@@ -516,5 +516,4 @@ fun FocusIndicator(
                 }
             }
         }
-    }
 }

@@ -5,14 +5,12 @@ import android.os.SystemClock
 import android.util.Size
 import androidx.compose.foundation.background
 import com.hinnka.mycamera.utils.PLog
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -115,8 +113,6 @@ fun CameraPreviewGL(
     val lifecycleOwner = LocalLifecycleOwner.current
     var glSurfaceViewRef by remember { mutableStateOf<CameraGLSurfaceView?>(null) }
     var resumeGeneration by remember { mutableIntStateOf(0) }
-    val currentOnTap by rememberUpdatedState(onTap)
-    val currentOnLongPress by rememberUpdatedState(onLongPress)
     val currentOnPositionLockSensorCropUpdated by rememberUpdatedState(onPositionLockSensorCropUpdated)
     val currentOnPositionLockPreviewTransitionFrameApplied by
         rememberUpdatedState(onPositionLockPreviewTransitionFrameApplied)
@@ -174,16 +170,6 @@ fun CameraPreviewGL(
                 .onSizeChanged { size ->
                     viewWidth = size.width
                     viewHeight = size.height
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onLongPress = { offset ->
-                            currentOnLongPress(offset.x, offset.y, viewWidth, viewHeight)
-                        },
-                        onTap = { offset ->
-                            currentOnTap(offset.x, offset.y, viewWidth, viewHeight)
-                        }
-                    )
                 }
         ) {
             // Keep one GL/EGL surface for the lifetime of this preview slot. Buffer-size and
@@ -400,6 +386,8 @@ fun CameraPreviewGL(
                 exposureCompensationRange = exposureCompensationRange,
                 isExposureAdjustmentEnabled = isExposureAdjustmentEnabled,
                 onExposureCompensationChange = onExposureCompensationChange,
+                onPreviewTap = onTap,
+                onPreviewLongPress = onLongPress,
                 modifier = Modifier.fillMaxSize()
             )
 

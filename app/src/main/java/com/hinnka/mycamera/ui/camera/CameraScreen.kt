@@ -2301,8 +2301,11 @@ fun CameraScreen(
                                             normalizedY = y / h.toFloat(),
                                         )
                                     }
-                                    // A fresh tap always replaces the previous AF point and
-                                    // clears any long-press AE/AF lock in the same Camera2 request.
+                                    // A fresh tap replaces the previous AF point and clears
+                                    // the previous EV offset and any long-press AE/AF lock.
+                                    if (state.isAutoExposure && state.exposureCompensation != 0) {
+                                        viewModel.setExposureCompensation(0)
+                                    }
                                     viewModel.focusOnPoint(x, y, w, h)
                                 }
                             },
