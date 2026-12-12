@@ -437,7 +437,7 @@ private fun ReferenceSubPanel(
     onVideoSpatialVideoClick: () -> Unit,
     onVideoDualCaptureClick: () -> Unit,
     onVideoEditClick: () -> Unit,
-    onPhotoFilterClick: () -> Unit,
+    lutFilterContent: @Composable () -> Unit,
     onStylesClick: () -> Unit,
     onBack: () -> Unit
 ) {
