@@ -163,6 +163,7 @@ fun FocusIndicator(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val focus = currentFocusPosition ?: return@awaitEachGesture
                             val focusCenter = Offset(focus.first * size.width, focus.second * size.height)
+                            val focusDelta = down.position - focusCenter
 
                             // The EV rail sits just outside the focus brackets. Keep it inside
                             // the preview and mirror it to the left when the subject is near an edge.
@@ -280,7 +281,6 @@ fun FocusIndicator(
                             val point = currentMeteringPosition ?: return@awaitEachGesture
                             val meteringCenter = Offset(point.first * size.width, point.second * size.height)
                             val meteringDistance = (down.position - meteringCenter).getDistance()
-                            val focusDelta = down.position - focusCenter
                             val hitsMetering = meteringDistance <= hitRadius
                             val hitsFocus = currentIsSeparated &&
                                 abs(focusDelta.x) <= focusHitHalfSize && abs(focusDelta.y) <= focusHitHalfSize
