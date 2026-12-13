@@ -155,6 +155,7 @@ class VideoRecorder(
     private var requestedRecordingTreeUri: String? = null
     private var preferredAudioInputId: String = VIDEO_AUDIO_INPUT_AUTO
     private var requestedColorConfig: VideoEncoderColorRequest = VideoEncoderColorRequest()
+    @Volatile private var requestedHumanVisionDepthEnabled: Boolean = false
     @Volatile private var requestedCameraInputIsHlg10: Boolean = false
     private var preparedEncoderColorConfig: VideoEncoderColorConfig? = null
     private var requestedOutputSize = Size(1080, 1920)
@@ -602,6 +603,17 @@ class VideoRecorder(
                 "recordingStartedWithEis=$requestedEnhancedStabilization, " +
                 "currentCameraUsesEis=$currentCameraUsesEnhancedStabilization",
         )
+    }
+
+    /** Applies HVDE live without restarting the recording EGL context or encoder. */
+    fun setHumanVisionDepthEnabled(enabled: Boolean) {
+        requestedHumanVisionDepthEnabled = enabled
+        if (!isRecording || stopRequested) return
+        scope.launch(renderDispatcher) {
+            if (isRecording && !stopRequested) {
+                renderer?.setHumanVisionDepthEnabled(enabled)
+            }
+        }
     }
 
     fun setSwitchableCameraInputActive(active: Boolean) {
@@ -1153,6 +1165,7 @@ class VideoRecorder(
             colorLayers = requestedColorLayers,
             videoLogProfile = requestedColorConfig.logProfile,
             cameraInputIsHlg10 = requestedCameraInputIsHlg10,
+            humanVisionDepthEnabled = requestedHumanVisionDepthEnabled,
             mirrorHorizontally =
                 requestedFlipEncodedFrame && requestedOrientationHintDegrees % 180 == 0,
             mirrorVertically =
