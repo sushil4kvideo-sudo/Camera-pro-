@@ -902,6 +902,7 @@ fun CameraScreen(
         val normalInstantPairHandoff = normalVideoUltraWideInstantSwitchActive &&
             !spatialVideoEnabled &&
             (state.captureMode == CaptureMode.VIDEO || state.captureMode == CaptureMode.PHOTO) &&
+            (state.captureMode != CaptureMode.PHOTO || normalVideoUltraWideInstantSwitchReady) &&
             shouldSwitchLens &&
             targetCamera != null &&
             viewModel.canSwitchLensWithoutReopen(targetCamera.cameraId)
@@ -1161,31 +1162,43 @@ fun CameraScreen(
             .let { it.isFinite() && it in 0.2f..0.85f }
         val photoInstantPairReady =
             state.captureMode == CaptureMode.PHOTO &&
+                state.isPreviewActive &&
                 photoInstantSwitchEnabled &&
                 normalVideoUltraWideInstantSwitchActive &&
-                normalVideoUltraWideInstantSwitchReady &&
                 targetCamera.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
                 viewModel.canSwitchLensWithoutReopen(cameraId)
 
         if (photoInstantPairReady) {
-            if (targetIsUltraWide) {
-                val wideIntrinsic = state.availableCameras.asSequence()
-                    .filter {
-                        it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
-                            it.intrinsicZoomRatio.isFinite() &&
-                            it.intrinsicZoomRatio in 0.2f..0.85f
-                    }
-                    .minByOrNull { abs(it.intrinsicZoomRatio - NormalVideoUltraWideHandoffZoomRatio) }
-                    ?.intrinsicZoomRatio
-                // Promote the already-streaming standby feed directly into the main
-                // viewfinder. No inset/thumbnail or cross-fade preview is rendered.
-                normalVideoUltraWidePreviewVisible = true
-                normalVideoUltraWidePreviewScaleTarget =
-                    normalVideoUltraWideHandoffPreviewScale(wideIntrinsic, targetZoom)
-                normalVideoUltraWidePreviewScaleFrame = Float.NaN
-            } else if (currentIsUltraWide) {
-                // The main logical-camera feed is already warm behind the hidden wide
-                // TextureView; return to it immediately and hide the standby surface.
+            // A quick lens tap supersedes any still-running zoom-stop animation. Otherwise
+            // its queued frames can overwrite the just-selected camera and make the tap
+            // appear to be ignored.
+            zoomStopAnimationJob?.cancel()
+            if (normalVideoUltraWideInstantSwitchReady) {
+                if (targetIsUltraWide) {
+                    val wideIntrinsic = state.availableCameras.asSequence()
+                        .filter {
+                            it.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                it.intrinsicZoomRatio.isFinite() &&
+                                it.intrinsicZoomRatio in 0.2f..0.85f
+                        }
+                        .minByOrNull { abs(it.intrinsicZoomRatio - NormalVideoUltraWideHandoffZoomRatio) }
+                        ?.intrinsicZoomRatio
+                    // Promote the already-streaming standby feed directly into the main
+                    // viewfinder only after it has actually delivered a frame.
+                    normalVideoUltraWidePreviewVisible = true
+                    normalVideoUltraWidePreviewScaleTarget =
+                        normalVideoUltraWideHandoffPreviewScale(wideIntrinsic, targetZoom)
+                    normalVideoUltraWidePreviewScaleFrame = Float.NaN
+                } else if (currentIsUltraWide) {
+                    normalVideoUltraWidePreviewVisible = false
+                    normalVideoUltraWidePreviewScaleTarget = Float.NaN
+                    normalVideoUltraWidePreviewScaleFrame = Float.NaN
+                }
+            } else {
+                // The logical CameraDevice already streams the main GL preview. When the
+                // optional standby TextureView is not ready, switch the sensor through the
+                // active Camera2 request instead of promoting an empty surface or reopening
+                // the CameraDevice.
                 normalVideoUltraWidePreviewVisible = false
                 normalVideoUltraWidePreviewScaleTarget = Float.NaN
                 normalVideoUltraWidePreviewScaleFrame = Float.NaN
@@ -3031,9 +3044,9 @@ fun CameraScreen(
 
                     if (
                         state.captureMode == CaptureMode.PHOTO &&
+                        state.isPreviewActive &&
                         photoInstantSwitchEnabled &&
                         normalVideoUltraWideInstantSwitchActive &&
-                        normalVideoUltraWideInstantSwitchReady &&
                         !isXpan
                     ) {
                         val selectedCameraForPhotoSwitches = activeCameraInfo

@@ -5509,15 +5509,29 @@ class Camera2Controller(private val context: Context) {
                 (currentUltraWideStandbyStreamingMode() == SpatialVideoStreamingMode.LOGICAL_MULTI_CAMERA_PHYSICAL ||
                     spatialVideoStandbyCameraDevice?.id == normalVideoUltraWidePhysicalCameraId)
             val widePreviewReady = spatialVideoStandbyPreviewSurface?.isValid == true
-            val photoHandoffReady = primaryReady && wideDeviceReady && widePreviewReady
+            val photoLogicalZoomReady =
+                _state.value.captureMode == CaptureMode.PHOTO &&
+                    normalVideoStreamingMode == SpatialVideoStreamingMode.LOGICAL_MULTI_CAMERA_PHYSICAL &&
+                    isCurrentNormalVideoPairLens(currentCamera) &&
+                    primaryReady &&
+                    logicalMultiCameraAutoSwitchActive &&
+                    activeOutputPhysicalCameraId == null
+            val photoStandbyPreviewReady =
+                primaryReady && wideDeviceReady && widePreviewReady &&
+                    _normalVideoUltraWideInstantSwitchReady.value
             PLog.i(
                 TAG,
                 "Photo/Video lens preview handoff in-place: selected=${targetCamera.cameraId}, " +
-                    "primaryReady=$primaryReady, wideDeviceReady=$wideDeviceReady, " +
-                    "widePreviewReady=$widePreviewReady, ready=$photoHandoffReady, mode=$normalVideoStreamingMode"
+                    "primaryReady=$primaryReady, logicalPhotoZoomReady=$photoLogicalZoomReady, " +
+                    "standbyDeviceReady=$wideDeviceReady, standbyPreviewReady=$photoStandbyPreviewReady, " +
+                    "mode=$normalVideoStreamingMode"
             )
+            // Photo mode can switch the selected physical sensor through the existing logical
+            // CameraDevice. Do not force a close/reopen just because the optional hidden
+            // TextureView has not delivered its first frame yet; the main GL preview remains
+            // live and Camera2 applies the new zoom/sensor selection in-place.
             return if (_state.value.captureMode == CaptureMode.PHOTO) {
-                photoHandoffReady && _normalVideoUltraWideInstantSwitchReady.value
+                photoLogicalZoomReady
             } else {
                 true
             }
