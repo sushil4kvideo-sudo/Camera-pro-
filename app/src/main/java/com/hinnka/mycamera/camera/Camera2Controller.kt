@@ -4162,13 +4162,11 @@ class Camera2Controller(private val context: Context) {
             if (currentState.isCapturing || currentState.flashMode == CameraMetadata.FLASH_MODE_TORCH) {
                 return
             }
-            val measuredLuminance = if (totalWeight > 0.0) weightedSumLuminance / totalWeight else 0.0
             val histogram = currentState.histogram ?: return
             val means = zoneMeanLuma ?: return
             val highlightCoverage = zoneHighlightCoverage ?: return
             val decision = sceneAdaptiveExposureController.update(
                 histogram = histogram,
-                weightedLuminance = measuredLuminance,
                 zoneMeanLuma = means,
                 zoneHighlightCoverage = highlightCoverage,
                 focusPoint = currentState.meteringReferencePoint,

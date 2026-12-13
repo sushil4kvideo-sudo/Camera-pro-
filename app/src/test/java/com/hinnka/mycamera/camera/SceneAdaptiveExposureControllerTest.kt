@@ -15,7 +15,7 @@ class SceneAdaptiveExposureControllerTest {
         val coverage = floatArrayOf(.38f, .32f, .30f, .01f, .01f, .01f, 0f, 0f, 0f)
 
         val decision = controller.update(
-            histogram, 124.0, zones, coverage, 0.5f to 0.82f,
+            histogram, zones, coverage, 0.5f to 0.82f,
             nowElapsedMs = 1_000L, contextKey = "rear:photo", exposureCompensationStepEv = 1.0 / 6.0,
         )
 
@@ -32,7 +32,7 @@ class SceneAdaptiveExposureControllerTest {
         val coverage = FloatArray(9) { .28f }
 
         val decision = controller.update(
-            histogram, 226.0, zones, coverage, null,
+            histogram, zones, coverage, null,
             nowElapsedMs = 1_000L, contextKey = "rear:photo", exposureCompensationStepEv = 1.0 / 6.0,
         )
 
@@ -49,7 +49,7 @@ class SceneAdaptiveExposureControllerTest {
         val coverage = floatArrayOf(.02f, .01f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
 
         val decision = controller.update(
-            histogram, 112.0, zones, coverage, null,
+            histogram, zones, coverage, null,
             nowElapsedMs = 1_000L, contextKey = "rear:video", exposureCompensationStepEv = 1.0 / 6.0,
         )
 
@@ -62,7 +62,7 @@ class SceneAdaptiveExposureControllerTest {
         val controller = SceneAdaptiveExposureController()
         assertNull(
             controller.update(
-                IntArray(256), 100.0, FloatArray(8), FloatArray(9), null,
+                IntArray(256), FloatArray(8), FloatArray(9), null,
                 nowElapsedMs = 1L, contextKey = "rear:photo", exposureCompensationStepEv = 1.0 / 6.0,
             )
         )
@@ -74,13 +74,13 @@ class SceneAdaptiveExposureControllerTest {
         val darkHistogram = histogram(20..70 to 800, 71..140 to 224)
         val coverage = FloatArray(9)
         controller.update(
-            darkHistogram, 45.0, FloatArray(9) { 45f }, coverage, null,
+            darkHistogram, FloatArray(9) { 45f }, coverage, null,
             1_000L, "rear:photo", 1.0 / 6.0,
         )
         assertTrue(controller.currentBiasEv() > 0f)
 
         controller.update(
-            histogram(150..220 to 1024), 180.0, FloatArray(9) { 180f }, coverage,
+            histogram(150..220 to 1024), FloatArray(9) { 180f }, coverage,
             null, 2_000L, "front:photo", 1.0 / 6.0,
         )
         assertTrue(controller.currentBiasEv() <= 0f)

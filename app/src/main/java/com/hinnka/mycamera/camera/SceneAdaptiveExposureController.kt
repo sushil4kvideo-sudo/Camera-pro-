@@ -47,7 +47,6 @@ internal class SceneAdaptiveExposureController(
 
     fun update(
         histogram: IntArray,
-        weightedLuminance: Double,
         zoneMeanLuma: FloatArray,
         zoneHighlightCoverage: FloatArray,
         focusPoint: Pair<Float, Float>?,
@@ -58,15 +57,15 @@ internal class SceneAdaptiveExposureController(
         if (histogram.size < HISTOGRAM_BINS ||
             zoneMeanLuma.size < ZONE_COUNT ||
             zoneHighlightCoverage.size < ZONE_COUNT ||
-            !weightedLuminance.isFinite() ||
-            weightedLuminance <= 0.0
         ) return null
 
         var totalPixels = 0L
         var highlightPixels = 0L
+        var histogramLumaSum = 0.0
         for (index in 0 until HISTOGRAM_BINS) {
             val count = histogram[index].coerceAtLeast(0).toLong()
             totalPixels += count
+            histogramLumaSum += index * count.toDouble()
             if (index >= HIGHLIGHT_START_BIN) highlightPixels += count
         }
         if (totalPixels < MIN_SAMPLES) return null
@@ -84,6 +83,7 @@ internal class SceneAdaptiveExposureController(
         }
         val p50 = percentile(histogram, totalPixels, 0.50)
         val p95 = percentile(histogram, totalPixels, 0.95)
+        val globalMeanLuma = histogramLumaSum / totalPixels.toDouble()
         val highlightCoverage = (highlightPixels.toDouble() / totalPixels).toFloat()
 
         val upperLuma = (safeZones[0] + safeZones[1] + safeZones[2]) / 3f
@@ -104,11 +104,13 @@ internal class SceneAdaptiveExposureController(
         }
 
         val upperFrameIsBright = upperLuma >= UPPER_BRIGHT_LUMA &&
-            (upperCoverage >= MIN_UPPER_HIGHLIGHT_COVERAGE || p95 >= UPPER_P95_TRIGGER)
+            (upperCoverage >= MIN_UPPER_HIGHLIGHT_COVERAGE ||
+                p95 >= UPPER_P95_TRIGGER ||
+                upperLuma >= STRONG_UPPER_LUMA)
         val backlitUpperFrame = upperFrameIsBright &&
             upperLuma - subjectLuma >= BACKLIGHT_ZONE_GAP
 
-        val globalErrorEv = log2(TARGET_GLOBAL_LUMA / weightedLuminance.coerceIn(1.0, 255.0))
+        val globalErrorEv = log2(TARGET_GLOBAL_LUMA / globalMeanLuma.coerceIn(1.0, 255.0))
         val subjectErrorEv = log2(TARGET_SUBJECT_LUMA / subjectLuma.toDouble().coerceAtLeast(1.0))
         var errorEv = if (backlitUpperFrame) {
             globalErrorEv * 0.18 + subjectErrorEv * 0.82
@@ -210,6 +212,7 @@ internal class SceneAdaptiveExposureController(
         const val UPPER_BRIGHT_LUMA = 142f
         const val MIN_UPPER_HIGHLIGHT_COVERAGE = 0.035f
         const val UPPER_P95_TRIGGER = 222
+        const val STRONG_UPPER_LUMA = 168f
         const val BACKLIGHT_ZONE_GAP = 32f
         const val DARK_SUBJECT_LUMA = 108f
         const val BROAD_HIGHLIGHT_P95 = 224

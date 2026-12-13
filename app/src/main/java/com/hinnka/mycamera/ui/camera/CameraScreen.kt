@@ -1695,7 +1695,11 @@ fun CameraScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(CameraControlsLayoutDefaults.ZoomBarHeight),
+                        .height(
+                            if (!topOffZoomEnabled && (isVideoMode || topOffPositionLockActive)) {
+                                CameraControlsLayoutDefaults.ZoomBarHeight + 37.dp
+                            } else CameraControlsLayoutDefaults.ZoomBarHeight
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -1712,6 +1716,7 @@ fun CameraScreen(
                         allowLensSwitch = !topOffPositionLockActive,
                         modifier = Modifier
                             .weight(1f)
+                            .align(Alignment.Bottom)
                             .onGloballyPositioned { coordinates ->
                                 zoomBarBounds = coordinates.boundsInRoot()
                             }
@@ -3435,7 +3440,11 @@ fun CameraScreen(
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .padding(bottom = 8.dp)
-                                .height(CameraControlsLayoutDefaults.ZoomBarHeight)
+                                .height(
+                                    if (!topOffZoomEnabled && (isVideoMode || topOffPositionLockActive)) {
+                                        CameraControlsLayoutDefaults.ZoomBarHeight + 37.dp
+                                    } else CameraControlsLayoutDefaults.ZoomBarHeight
+                                )
                                 .offset(y = -VideoViewfinderAdditionalOffset),
                             contentAlignment = Alignment.Center
                         ) {
@@ -3462,7 +3471,11 @@ fun CameraScreen(
                             Box(
                                 modifier = if (isXpan) Modifier else Modifier
                                     .fillMaxWidth()
-                                    .height(CameraControlsLayoutDefaults.ZoomBarHeight)
+                                    .height(
+                                        if (!topOffZoomEnabled && (isVideoMode || topOffPositionLockActive)) {
+                                            CameraControlsLayoutDefaults.ZoomBarHeight + 37.dp
+                                        } else CameraControlsLayoutDefaults.ZoomBarHeight
+                                    )
                             ) {
                                 zoomBarWithDualCaptureLayout()
                             }
