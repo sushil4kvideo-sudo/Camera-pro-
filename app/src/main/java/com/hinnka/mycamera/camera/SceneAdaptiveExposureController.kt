@@ -56,7 +56,7 @@ internal class SceneAdaptiveExposureController(
     ): Decision? {
         if (histogram.size < HISTOGRAM_BINS ||
             zoneMeanLuma.size < ZONE_COUNT ||
-            zoneHighlightCoverage.size < ZONE_COUNT ||
+            zoneHighlightCoverage.size < ZONE_COUNT
         ) return null
 
         var totalPixels = 0L
