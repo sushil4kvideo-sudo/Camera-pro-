@@ -40,6 +40,9 @@ internal object PreviewColorShader {
             uniform int uLutColorSpace;
             uniform bool uVideoLogEnabled;
             uniform bool uHumanVisionDepthEnabled;
+            uniform sampler2D uHumanVisionDepthTexture;
+            uniform bool uHumanVisionDepthMapAvailable;
+            uniform float uHumanVisionDepthIntensity;
             uniform int uVideoLogCurve;
             uniform int uVideoColorSpace;
 
@@ -157,13 +160,13 @@ internal object PreviewColorShader {
                 return sampled;
             }
 
-            // HVDE is a single-frame, monocular depth-cue pass, not a metric depth map.
-            // It uses local YUV-derived edge/chroma boundaries and changes chroma only.
-            // The Rec.709 luma of every pixel is preserved; no global tone/exposure curve is applied.
+            // HVDE: relative-depth-guided chroma volume with a safe local-cue fallback.
+            // It never changes per-pixel Rec.709 luma, so exposure, global contrast,
+            // black level, and white level remain independent of this effect.
             vec3 applyHumanVisionDepth(vec3 outputColor, vec2 uv) {
                 vec3 base = clamp(outputColor, 0.0, 1.0);
                 float baseLuma = dot(base, W);
-                vec2 texel = max(uTexelSize * 1.5, vec2(1.0 / 8192.0));
+                vec2 texel = max(uTexelSize * 1.35, vec2(1.0 / 8192.0));
                 vec3 leftColor = samplePreviewSource(clamp(uv - vec2(texel.x, 0.0), 0.0, 1.0)).rgb;
                 vec3 rightColor = samplePreviewSource(clamp(uv + vec2(texel.x, 0.0), 0.0, 1.0)).rgb;
                 vec3 upColor = samplePreviewSource(clamp(uv + vec2(0.0, texel.y), 0.0, 1.0)).rgb;
@@ -175,18 +178,45 @@ internal object PreviewColorShader {
                     vec3(dot(rightColor - leftColor, W));
                 vec3 verticalChromaEdge = (upColor - downColor) -
                     vec3(dot(upColor - downColor, W));
-                float boundaryStrength =
-                    (horizontalLumaEdge + verticalLumaEdge) * 1.35 +
-                    (length(horizontalChromaEdge) + length(verticalChromaEdge)) * 0.42;
-                float boundaryMask = smoothstep(0.014, 0.12, boundaryStrength);
-                float midtoneMask = smoothstep(0.035, 0.22, baseLuma) *
-                    (1.0 - smoothstep(0.80, 0.97, baseLuma));
-                float chromaMask = smoothstep(0.018, 0.16, length(base - vec3(baseLuma)));
-                float requestedScale = 1.0 + 0.075 * boundaryMask * midtoneMask *
-                    mix(0.55, 1.0, chromaMask);
+                float imageBoundary = smoothstep(
+                    0.012, 0.105,
+                    (horizontalLumaEdge + verticalLumaEdge) * 1.2 +
+                    (length(horizontalChromaEdge) + length(verticalChromaEdge)) * 0.46
+                );
+                float midtoneMask = smoothstep(0.025, 0.20, baseLuma) *
+                    (1.0 - smoothstep(0.80, 0.975, baseLuma));
+                float chromaMask = smoothstep(0.012, 0.15, length(base - vec3(baseLuma)));
 
-                // Limit chroma expansion to the display gamut without clipping; this keeps
-                // the original pixel luma invariant even near black and white.
+                float depthNear = 0.5;
+                float depthBoundary = 0.0;
+                if (uHumanVisionDepthMapAvailable) {
+                    // Depth map originates from the EIS-aligned preview capture; flip Y
+                    // because Bitmap rows are top-down while GL texture coordinates are bottom-up.
+                    vec2 depthUv = vec2(uv.x, 1.0 - uv.y);
+                    float depth = texture(uHumanVisionDepthTexture, depthUv).r;
+                    vec2 depthTexel = 1.0 / vec2(textureSize(uHumanVisionDepthTexture, 0));
+                    float depthLeft = texture(uHumanVisionDepthTexture, clamp(depthUv - vec2(depthTexel.x, 0.0), 0.0, 1.0)).r;
+                    float depthRight = texture(uHumanVisionDepthTexture, clamp(depthUv + vec2(depthTexel.x, 0.0), 0.0, 1.0)).r;
+                    float depthUp = texture(uHumanVisionDepthTexture, clamp(depthUv + vec2(0.0, depthTexel.y), 0.0, 1.0)).r;
+                    float depthDown = texture(uHumanVisionDepthTexture, clamp(depthUv - vec2(0.0, depthTexel.y), 0.0, 1.0)).r;
+                    depthNear = smoothstep(0.22, 0.82, depth);
+                    float depthGradient = max(max(abs(depthRight - depthLeft), abs(depthUp - depthDown)),
+                                              abs(depthRight - depthDown) * 0.5);
+                    depthBoundary = smoothstep(0.012, 0.105, depthGradient);
+                }
+
+                // AI depth boundaries dominate when available. Without a model, the same
+                // pipeline falls back to edge/chroma cues rather than showing a dead toggle.
+                float boundaryMask = uHumanVisionDepthMapAvailable
+                    ? max(depthBoundary, imageBoundary * 0.24)
+                    : imageBoundary;
+                float nearVolume = uHumanVisionDepthMapAvailable ? depthNear : 0.5;
+                float depthSeparation = (nearVolume - 0.5) * 0.13 + boundaryMask * 0.11;
+                float requestedScale = 1.0 + uHumanVisionDepthIntensity *
+                    midtoneMask * mix(0.55, 1.0, chromaMask) * depthSeparation;
+
+                // Chroma-only transform. Gamut limiting prevents RGB clipping and leaves
+                // neutral black/white pixels unchanged.
                 vec3 chroma = base - vec3(baseLuma);
                 float scaleLimit = 1000.0;
                 if (chroma.r > 0.00001) scaleLimit = min(scaleLimit, (1.0 - baseLuma) / chroma.r);
@@ -195,7 +225,9 @@ internal object PreviewColorShader {
                 else if (chroma.g < -0.00001) scaleLimit = min(scaleLimit, baseLuma / -chroma.g);
                 if (chroma.b > 0.00001) scaleLimit = min(scaleLimit, (1.0 - baseLuma) / chroma.b);
                 else if (chroma.b < -0.00001) scaleLimit = min(scaleLimit, baseLuma / -chroma.b);
-                float safeScale = min(requestedScale, max(1.0, scaleLimit));
+                float safeScale = requestedScale >= 1.0
+                    ? min(requestedScale, max(1.0, scaleLimit))
+                    : max(0.82, requestedScale);
                 return vec3(baseLuma) + chroma * safeScale;
             }
 
