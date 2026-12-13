@@ -75,6 +75,9 @@ private enum class VideoSettingPanel {
 }
 
 private val CameraTopSheetContentTopPadding = 32.dp
+private val HvdeMenuText = Color.White
+private val HvdeMenuAccent = Color(0xFFFFC107)
+private val HvdeMenuDescription = Color.White.copy(alpha = 0.72f)
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -719,7 +722,7 @@ fun CameraTopSheet(
                             ) {
                                 Text(
                                     text = "HUMAN VISION DEPTH",
-                                    color = VideoMenuText,
+                                    color = HvdeMenuText,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 0.6.sp,
@@ -727,7 +730,7 @@ fun CameraTopSheet(
                                 Spacer(Modifier.weight(1f))
                                 Text(
                                     text = "${(humanVisionDepthIntensity.coerceIn(0f, 1f) * 100f).toInt()}%",
-                                    color = VideoSelectorGold,
+                                    color = HvdeMenuAccent,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -745,7 +748,7 @@ fun CameraTopSheet(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "AI RELATIVE DEPTH · DEPTH ANYTHING V2",
-                                        color = VideoMenuText,
+                                        color = HvdeMenuText,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -756,7 +759,7 @@ fun CameraTopSheet(
                                             humanVisionAiDepthFailed -> "Model download failed · local depth cues remain active"
                                             else -> "Local depth cues active · AI model optional"
                                         },
-                                        color = VideoSelectorDescription,
+                                        color = HvdeMenuDescription,
                                         fontSize = 10.sp,
                                     )
                                 }
@@ -767,7 +770,7 @@ fun CameraTopSheet(
                                     ) {
                                         Text(
                                             text = if (humanVisionAiDepthFailed) "RETRY" else "GET AI",
-                                            color = VideoSelectorGold,
+                                            color = HvdeMenuAccent,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                         )
@@ -776,13 +779,13 @@ fun CameraTopSheet(
                             }
                             if (humanVisionAiDepthDownloading) {
                                 LinearProgressIndicator(
-                                    progress = { humanVisionAiDepthProgress?.coerceIn(0f, 1f) ?: 0f },
+                                    progress = humanVisionAiDepthProgress?.coerceIn(0f, 1f) ?: 0f,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Text(
                                     text = humanVisionAiDepthProgress?.let { "${(it.coerceIn(0f, 1f) * 100f).toInt()}% · model is about 95 MB" }
                                         ?: "Model is about 95 MB",
-                                    color = VideoSelectorDescription,
+                                    color = HvdeMenuDescription,
                                     fontSize = 9.sp,
                                 )
                             }
