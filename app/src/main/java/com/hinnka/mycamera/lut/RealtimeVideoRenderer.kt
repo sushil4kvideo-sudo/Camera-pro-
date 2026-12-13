@@ -57,6 +57,7 @@ class RealtimeVideoRenderer(
     @Volatile private var positionLockEnabled: Boolean = false,
     positionLockCropZoom: Float = POSITION_LOCK_CROP_ZOOM,
     cameraInputIsHlg10: Boolean = false,
+    humanVisionDepthEnabled: Boolean = false,
     dualCaptureInputSize: Size? = null,
     dualCaptureSensorOrientationDegrees: Int = 0,
     dualCaptureLayout: DualCaptureLayout = DualCaptureLayout.PICTURE_IN_PICTURE,
@@ -108,6 +109,7 @@ class RealtimeVideoRenderer(
 
     private val appContext = context.applicationContext
     @Volatile private var cameraInputAlreadyHlg10 = cameraInputIsHlg10
+    @Volatile private var currentHumanVisionDepthEnabled = humanVisionDepthEnabled
     private val layers = colorLayers
         .map { layer ->
             LayerResources(
@@ -241,6 +243,11 @@ class RealtimeVideoRenderer(
 
     val switchableCameraInputSurface: Surface?
         get() = switchableCameraSurface
+
+    /** Changes only the final color shader uniform; the EGL/EIS/encoder session stays alive. */
+    fun setHumanVisionDepthEnabled(enabled: Boolean) {
+        currentHumanVisionDepthEnabled = enabled
+    }
 
     fun setSwitchableCameraInputActive(active: Boolean) {
         if (active && switchableCameraSurfaceTexture == null) {
@@ -1354,6 +1361,10 @@ class RealtimeVideoRenderer(
         GLES30.glUniform1i(
             locations.uVideoLogEnabledLocation,
             if (enableVideoLog && videoLogProfile.isEnabled) 1 else 0,
+        )
+        GLES30.glUniform1i(
+            locations.uHumanVisionDepthEnabledLocation,
+            if (currentHumanVisionDepthEnabled) 1 else 0,
         )
         GLES30.glUniform1i(
             locations.uVideoLogCurveLocation,
