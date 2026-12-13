@@ -379,6 +379,7 @@ fun CameraScreen(
     val humanVisionDepthModelState by humanVisionDepthModelFlow.collectAsState()
     val humanVisionAiDepthReady = humanVisionDepthModelState is DepthModelDownloadState.Ready
     val humanVisionAiDepthDownloading = humanVisionDepthModelState is DepthModelDownloadState.Downloading
+    val humanVisionAiDepthImporting = humanVisionDepthModelState is DepthModelDownloadState.Importing
     val humanVisionAiDepthProgress = (humanVisionDepthModelState as? DepthModelDownloadState.Downloading)?.progress
     val humanVisionAiDepthFailed = humanVisionDepthModelState is DepthModelDownloadState.Failed
     val autoVideoHdrEnabled by viewModel.autoVideoHdrEnabled.collectAsState()
@@ -3702,6 +3703,7 @@ fun CameraScreen(
             onHumanVisionDepthIntensityChange = { humanVisionDepthIntensity = it },
             humanVisionAiDepthReady = humanVisionAiDepthReady,
             humanVisionAiDepthDownloading = humanVisionAiDepthDownloading,
+            humanVisionAiDepthImporting = humanVisionAiDepthImporting,
             humanVisionAiDepthProgress = humanVisionAiDepthProgress,
             humanVisionAiDepthFailed = humanVisionAiDepthFailed,
             onHumanVisionAiDepthDownload = { DepthModelManager.download(context) },
