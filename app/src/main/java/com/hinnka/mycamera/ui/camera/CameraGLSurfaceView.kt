@@ -653,6 +653,20 @@ class CameraGLSurfaceView @JvmOverloads constructor(
         }
     }
 
+    fun setHumanVisionDepthIntensity(intensity: Float) {
+        queueEvent {
+            renderer.humanVisionDepthIntensity = intensity.coerceIn(0f, 1f)
+            requestRender()
+        }
+    }
+
+    fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        queueEvent {
+            renderer.setHumanVisionDepthMap(depthMap)
+            requestRender()
+        }
+    }
+
     fun setCaptureMode(mode: CaptureMode) {
         if (currentCaptureMode == mode) return
         currentCaptureMode = mode
