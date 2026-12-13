@@ -450,6 +450,11 @@ fun CameraScreen(
     var cameraGLSurfaceView by remember { mutableStateOf<CameraGLSurfaceView?>(null) }
     var humanVisionDepthEnabled by rememberSaveable { mutableStateOf(false) }
     var humanVisionDepthIntensity by rememberSaveable { mutableFloatStateOf(1f) }
+    var humanVisionDepthCompareOriginal by remember { mutableStateOf(false) }
+
+    LaunchedEffect(humanVisionDepthCompareOriginal, cameraGLSurfaceView) {
+        viewModel.setHumanVisionDepthPreviewBypass(humanVisionDepthCompareOriginal)
+    }
 
     LaunchedEffect(
         humanVisionDepthEnabled,
@@ -3699,6 +3704,7 @@ fun CameraScreen(
             onVideoHdrToggle = { viewModel.setVideoHdrEnabled(!videoHdrEnabled) },
             humanVisionDepthEnabled = humanVisionDepthEnabled,
             onHumanVisionDepthToggle = { humanVisionDepthEnabled = !humanVisionDepthEnabled },
+            onHumanVisionDepthComparePress = { humanVisionDepthCompareOriginal = it },
             humanVisionDepthIntensity = humanVisionDepthIntensity,
             onHumanVisionDepthIntensityChange = { humanVisionDepthIntensity = it },
             humanVisionAiDepthReady = humanVisionAiDepthReady,
