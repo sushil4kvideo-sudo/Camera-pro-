@@ -82,7 +82,7 @@ fun CameraPreviewGL(
     onTap: (Float, Float, Int, Int) -> Unit,
     onLongPress: (Float, Float, Int, Int) -> Unit,
     onHistogramUpdated: ((IntArray) -> Unit)? = null,
-    onMeteringUpdated: ((Double, Double) -> Unit)? = null,
+    onMeteringUpdated: ((Double, Double, FloatArray, FloatArray) -> Unit)? = null,
     onHighlightPointUpdated: ((Float, Float) -> Unit)? = null,
     onEyeFocusInputAvailable: ((EyeFocusPreviewFrame) -> Unit)? = null,
     subjectTrackingTarget: PreviewSubjectTrackingProcessor.Target? = null,
@@ -252,7 +252,9 @@ fun CameraPreviewGL(
                         }
 
                         glSurfaceView.onHistogramUpdated = { onHistogramUpdated?.invoke(it) }
-                        glSurfaceView.onMeteringUpdated = { w, l -> onMeteringUpdated?.invoke(w, l) }
+                        glSurfaceView.onMeteringUpdated = { w, l, means, highlights ->
+                            onMeteringUpdated?.invoke(w, l, means, highlights)
+                        }
                         glSurfaceView.onHighlightPointUpdated = { hx, hy -> onHighlightPointUpdated?.invoke(hx, hy) }
                         glSurfaceView.onEyeFocusInputAvailable = onEyeFocusInputAvailable
                         glSurfaceView.onFirstPreviewFrame = {

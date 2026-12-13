@@ -581,7 +581,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     var onSurfaceTextureAvailable: ((SurfaceTexture) -> Unit)? = null
     var onRequestRender: (() -> Unit)? = null
     var onHistogramUpdated: ((IntArray) -> Unit)? = null
-    var onMeteringUpdated: ((Double, Double) -> Unit)? = null
+    var onMeteringUpdated: ((Double, Double, FloatArray, FloatArray) -> Unit)? = null
     var onHighlightPointUpdated: ((Float, Float) -> Unit)? = null
     @Volatile
     var onPositionLockSensorCropUpdated: ((PositionLockSensorCropBounds?) -> Unit)? = null
@@ -4136,6 +4136,9 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         var weightedSumLuminance = 0.0
         var totalWeight = 0.0
         val lumaGrid = IntArray(METERING_SIZE * METERING_SIZE)
+        val zoneLumaSums = DoubleArray(9)
+        val zonePixelCounts = IntArray(9)
+        val zoneHighlightPixelCounts = IntArray(9)
 
         // 根据测光模式设置权重参数
         val (weightCenter, weightEdge, radiusSq) = when (mode) {
@@ -4159,6 +4162,13 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                 val luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).toInt().coerceIn(0, 255)
                 histogram[luma]++
                 lumaGrid[y * METERING_SIZE + x] = luma
+                val zoneColumn = (x * 3 / METERING_SIZE).coerceIn(0, 2)
+                // Metering readback uses GL's bottom-left origin; expose zones in display order.
+                val displayRow = (2 - (y * 3 / METERING_SIZE)).coerceIn(0, 2)
+                val zoneIndex = displayRow * 3 + zoneColumn
+                zoneLumaSums[zoneIndex] += luma
+                zonePixelCounts[zoneIndex]++
+                if (luma >= 228) zoneHighlightPixelCounts[zoneIndex]++
 
                 // 权重计算
                 val spatialWeight = if (useUniformWeight) {
@@ -4197,8 +4207,18 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             }
         }
 
+        val zoneMeanLuma = FloatArray(9) { index ->
+            if (zonePixelCounts[index] > 0) {
+                (zoneLumaSums[index] / zonePixelCounts[index]).toFloat()
+            } else 0f
+        }
+        val zoneHighlightCoverage = FloatArray(9) { index ->
+            if (zonePixelCounts[index] > 0) {
+                zoneHighlightPixelCounts[index].toFloat() / zonePixelCounts[index]
+            } else 0f
+        }
         onHistogramUpdated?.invoke(histogram)
-        onMeteringUpdated?.invoke(totalWeight, weightedSumLuminance)
+        onMeteringUpdated?.invoke(totalWeight, weightedSumLuminance, zoneMeanLuma, zoneHighlightCoverage)
 
         // 高光优先模式：通过寻找最亮区域的“核”来精确定位高光
         if (mode == MeteringMode.HIGHLIGHT_PRIORITY) {

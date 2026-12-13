@@ -4865,6 +4865,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         updateUserCaptureSettings { setAwbTemperature(kelvin) }
     }
 
+    fun setSceneAdaptiveExposureEnabled(enabled: Boolean) {
+        cameraController.setSceneAdaptiveExposureEnabled(enabled)
+    }
+
     fun setMeteringMode(mode: MeteringMode) {
         cameraController.setMeteringMode(mode)
         viewModelScope.launch {
@@ -5520,8 +5524,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun handleMeteringUpdate(totalWeight: Double, weightedSumLuminance: Double) {
-        cameraController.calculateAutoMetering(totalWeight, weightedSumLuminance)
+    fun handleMeteringUpdate(
+        totalWeight: Double,
+        weightedSumLuminance: Double,
+        zoneMeanLuma: FloatArray,
+        zoneHighlightCoverage: FloatArray,
+    ) {
+        cameraController.calculateAutoMetering(
+            totalWeight, weightedSumLuminance, zoneMeanLuma, zoneHighlightCoverage
+        )
     }
 
     fun handleHighlightPointUpdate(x: Float, y: Float) {

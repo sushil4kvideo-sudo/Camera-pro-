@@ -1717,7 +1717,78 @@ fun CameraScreen(
                             }
                     )
 
-                    if ((isVideoMode || topOffPositionLockActive) && !topOffZoomEnabled) {
+                    if (!topOffZoomEnabled) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            val sceneAeEnabled = state.sceneAdaptiveExposureEnabled
+                            val sceneAeColor = if (sceneAeEnabled) Color.Black else Color.White
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (sceneAeEnabled) AccentColor else Color.White.copy(alpha = 0.14f),
+                                        CircleShape,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (sceneAeEnabled) AccentColor else Color.White.copy(alpha = 0.55f),
+                                        CircleShape,
+                                    )
+                                    .clickable(
+                                        enabled = state.isAutoExposure,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        viewModel.setSceneAdaptiveExposureEnabled(!sceneAeEnabled)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .semantics {
+                                            contentDescription = if (sceneAeEnabled) {
+                                                "Disable scene-adaptive auto exposure"
+                                            } else {
+                                                "Enable scene-adaptive auto exposure"
+                                            }
+                                        },
+                                ) {
+                                    val iconColor = if (sceneAeEnabled) sceneAeColor else Color.White
+                                    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                                    val outer = size.minDimension * 0.43f
+                                    val inner = size.minDimension * 0.17f
+                                    val stroke = 1.35.dp.toPx()
+                                    drawCircle(
+                                        color = iconColor,
+                                        radius = inner,
+                                        style = Stroke(width = stroke),
+                                    )
+                                    drawCircle(color = iconColor, radius = inner * 0.22f)
+                                    for (ray in 0 until 8) {
+                                        val angle = ray * (Math.PI / 4.0)
+                                        val start = outer * 0.72f
+                                        val end = outer
+                                        drawLine(
+                                            color = iconColor,
+                                            start = Offset(
+                                                center.x + kotlin.math.cos(angle).toFloat() * start,
+                                                center.y + kotlin.math.sin(angle).toFloat() * start,
+                                            ),
+                                            end = Offset(
+                                                center.x + kotlin.math.cos(angle).toFloat() * end,
+                                                center.y + kotlin.math.sin(angle).toFloat() * end,
+                                            ),
+                                            strokeWidth = stroke,
+                                            cap = StrokeCap.Round,
+                                        )
+                                    }
+                                }
+                            }
+                            if (isVideoMode || topOffPositionLockActive) {
                         val canTogglePositionLock = canTogglePositionLockDuringRecording(
                             isProcessing = state.videoRecordingState.isProcessing,
                         )
@@ -1859,7 +1930,9 @@ fun CameraScreen(
                                     ),
                                 )
                             }
+                            }
                         }
+                    }
                     }
                 }
             } else {
@@ -2273,7 +2346,8 @@ fun CameraScreen(
                                 (autoVideoHdrEnabled && state.captureMode == CaptureMode.VIDEO) ||
                                 (!state.isAutoExposure && (state.isIsoAuto || state.isShutterSpeedAuto)) ||
                                 state.meteringMode == MeteringMode.HIGHLIGHT_PRIORITY ||
-                                state.meteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO,
+                                state.meteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO ||
+                                state.sceneAdaptiveExposureEnabled,
                             onSurfaceTextureReady = { surfaceTexture ->
                                 previewSurfaceTexture = surfaceTexture
                             },
@@ -2310,7 +2384,9 @@ fun CameraScreen(
                                 }
                             },
                             onHistogramUpdated = { viewModel.handleHistogramUpdate(it) },
-                            onMeteringUpdated = { w, l -> viewModel.handleMeteringUpdate(w, l) },
+                            onMeteringUpdated = { w, l, means, highlights ->
+                                viewModel.handleMeteringUpdate(w, l, means, highlights)
+                            },
                             onHighlightPointUpdated = { hx, hy ->
                                 viewModel.handleHighlightPointUpdate(
                                     hx,

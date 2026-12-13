@@ -1089,6 +1089,7 @@ class Camera2Controller(private val context: Context) {
     // entirely owned by Camera2 AE to avoid creating a competing software feedback loop.
     private val semiAutoExposureSmoother = SemiAutoExposureSmoother()
     private val adaptiveBalancedExposureController = AdaptiveBalancedExposureController()
+    private val sceneAdaptiveExposureController = SceneAdaptiveExposureController()
     private var semiAutoMeteringContextKey: String? = null
     private var lastSemiAutoAdjustmentElapsedMs: Long = 0L
 
@@ -4142,14 +4143,57 @@ class Camera2Controller(private val context: Context) {
         _state.value = _state.value.copy(histogram = histogram)
     }
 
-    fun calculateAutoMetering(totalWeight: Double, weightedSumLuminance: Double) {
+    fun calculateAutoMetering(
+        totalWeight: Double,
+        weightedSumLuminance: Double,
+        zoneMeanLuma: FloatArray? = null,
+        zoneHighlightCoverage: FloatArray? = null,
+    ) {
         val handler = cameraHandler
         if (handler != null && Looper.myLooper() != handler.looper) {
-            handler.post { calculateAutoMetering(totalWeight, weightedSumLuminance) }
+            handler.post {
+                calculateAutoMetering(totalWeight, weightedSumLuminance, zoneMeanLuma, zoneHighlightCoverage)
+            }
             return
         }
 
         val currentState = _state.value
+        if (currentState.sceneAdaptiveExposureEnabled && currentState.isAutoExposure) {
+            if (currentState.isCapturing || currentState.flashMode == CameraMetadata.FLASH_MODE_TORCH) {
+                return
+            }
+            val measuredLuminance = if (totalWeight > 0.0) weightedSumLuminance / totalWeight else 0.0
+            val histogram = currentState.histogram ?: return
+            val means = zoneMeanLuma ?: return
+            val highlightCoverage = zoneHighlightCoverage ?: return
+            val decision = sceneAdaptiveExposureController.update(
+                histogram = histogram,
+                weightedLuminance = measuredLuminance,
+                zoneMeanLuma = means,
+                zoneHighlightCoverage = highlightCoverage,
+                focusPoint = currentState.meteringReferencePoint,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+                contextKey = "${currentState.currentCameraId}:${currentState.captureMode}:" +
+                    "${(currentState.zoomRatio * 20f).roundToInt()}:${currentState.meteringReferencePoint}",
+                exposureCompensationStepEv = currentState.getExposureCompensationStep()
+                    .takeIf { it.isFinite() && it > 0f }
+                    ?.toDouble() ?: (1.0 / 6.0),
+            ) ?: return
+            if (decision.changed) {
+                val builder = previewRequestBuilder ?: return
+                applyExposureSettings(builder, currentState, false)
+                updatePreview()
+                PLog.i(
+                    TAG,
+                    "SCENE_ADAPTIVE_AE subject=${"%.1f".format(decision.subjectLuma)} " +
+                        "upper=${"%.1f".format(decision.upperLuma)} " +
+                        "backlit=${decision.backlitUpperFrame} p50=${decision.p50} " +
+                        "p95=${decision.p95} highlights=${"%.3f".format(decision.highlightCoverage)} " +
+                        "biasEv=${"%.2f".format(decision.biasEv)}",
+                )
+            }
+            return
+        }
         if (currentState.effectiveMeteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO &&
             currentState.isAutoExposure
         ) {
@@ -6622,10 +6666,14 @@ class Camera2Controller(private val context: Context) {
         // 如果是全自动曝光，设置曝光补偿
         if (state.isIsoAuto && state.isShutterSpeedAuto) {
             val evStep = state.getExposureCompensationStep().takeIf { it.isFinite() && it > 0f } ?: 0f
-            val adaptiveSteps = if (
-                state.effectiveMeteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO && evStep > 0f
-            ) {
-                (adaptiveBalancedExposureController.currentBiasEv() / evStep).roundToInt()
+            val adaptiveBiasEv = when {
+                state.sceneAdaptiveExposureEnabled -> sceneAdaptiveExposureController.currentBiasEv()
+                state.effectiveMeteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO ->
+                    adaptiveBalancedExposureController.currentBiasEv()
+                else -> 0f
+            }
+            val adaptiveSteps = if (evStep > 0f) {
+                (adaptiveBiasEv / evStep).roundToInt()
             } else {
                 0
             }
@@ -8701,6 +8749,25 @@ class Camera2Controller(private val context: Context) {
     }
 
     /**
+     * Temporary A/B switch. The existing AE path remains untouched while this is off.
+     */
+    fun setSceneAdaptiveExposureEnabled(enabled: Boolean) {
+        val handler = cameraHandler
+        if (handler != null && Looper.myLooper() != handler.looper) {
+            handler.post { setSceneAdaptiveExposureEnabled(enabled) }
+            return
+        }
+        val current = _state.value
+        if (current.sceneAdaptiveExposureEnabled == enabled) return
+        sceneAdaptiveExposureController.reset()
+        adaptiveBalancedExposureController.reset()
+        _state.value = current.copy(sceneAdaptiveExposureEnabled = enabled)
+        previewRequestBuilder?.let { applyExposureSettings(it, _state.value, false) }
+        updatePreview()
+        PLog.i(TAG, "SCENE_ADAPTIVE_AE enabled=$enabled")
+    }
+
+    /**
      * 设置测光模式
      */
     fun setMeteringMode(mode: MeteringMode) {
@@ -8710,6 +8777,7 @@ class Camera2Controller(private val context: Context) {
             return
         }
         adaptiveBalancedExposureController.reset()
+        sceneAdaptiveExposureController.reset()
         adaptiveAwbConvergedFrames = 0
         adaptiveAwbLockActive = false
         _state.value = _state.value.copy(meteringMode = mode, meteringPoint = null)

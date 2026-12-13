@@ -64,7 +64,7 @@ class CameraGLSurfaceView @JvmOverloads constructor(
     private var currentPreviewStabilizationStrength = 0f
 
     var onHistogramUpdated: ((IntArray) -> Unit)? = null
-    var onMeteringUpdated: ((Double, Double) -> Unit)? = null
+    var onMeteringUpdated: ((Double, Double, FloatArray, FloatArray) -> Unit)? = null
     var onHighlightPointUpdated: ((Float, Float) -> Unit)? = null
     @Volatile
     var onPositionLockSensorCropUpdated: ((PositionLockSensorCropBounds?) -> Unit)? = null
@@ -127,8 +127,8 @@ class CameraGLSurfaceView @JvmOverloads constructor(
             onHistogramUpdated?.invoke(histogram)
         }
 
-        renderer.onMeteringUpdated = { totalWeight, weightedSumLuminance ->
-            onMeteringUpdated?.invoke(totalWeight, weightedSumLuminance)
+        renderer.onMeteringUpdated = { totalWeight, weightedSumLuminance, zoneMeans, zoneHighlights ->
+            onMeteringUpdated?.invoke(totalWeight, weightedSumLuminance, zoneMeans, zoneHighlights)
         }
 
         renderer.onHighlightPointUpdated = { hx, hy ->
