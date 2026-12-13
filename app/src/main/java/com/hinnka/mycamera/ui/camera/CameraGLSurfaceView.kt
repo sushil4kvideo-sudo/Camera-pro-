@@ -651,12 +651,6 @@ class CameraGLSurfaceView @JvmOverloads constructor(
         requestRender()
     }
 
-    /** Preview-only bypass: recorded video continues using the selected HVDE state. */
-    fun setHumanVisionDepthPreviewBypass(bypass: Boolean) {
-        renderer.humanVisionDepthPreviewBypass = bypass
-        requestRender()
-    }
-
     /** Publishes an AI depth map; texture upload happens on the preview GL thread. */
     fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
         renderer.setHumanVisionDepthMap(depthMap)
