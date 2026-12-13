@@ -109,6 +109,13 @@ fun CameraTopSheet(
     onVideoHdrToggle: () -> Unit,
     humanVisionDepthEnabled: Boolean,
     onHumanVisionDepthToggle: () -> Unit,
+    humanVisionDepthIntensity: Float,
+    onHumanVisionDepthIntensityChange: (Float) -> Unit,
+    humanVisionAiDepthReady: Boolean,
+    humanVisionAiDepthDownloading: Boolean,
+    humanVisionAiDepthProgress: Float?,
+    humanVisionAiDepthFailed: Boolean,
+    onHumanVisionAiDepthDownload: () -> Unit,
     videoStabilizationMode: VideoStabilizationMode,
     videoActionModeAvailable: Boolean,
     onVideoStabilizationModeChange: (VideoStabilizationMode) -> Unit,
@@ -686,6 +693,100 @@ fun CameraTopSheet(
                             onClick = onVideoDualCaptureClick,
                             modifier = itemModifier
                         )
+                    }
+
+                    AnimatedVisibility(
+                        visible = humanVisionDepthEnabled,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black.copy(alpha = 0.22f))
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "HUMAN VISION DEPTH",
+                                    color = VideoMenuText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp,
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    text = "${(humanVisionDepthIntensity.coerceIn(0f, 1f) * 100f).toInt()}%",
+                                    color = VideoSelectorGold,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Slider(
+                                value = humanVisionDepthIntensity.coerceIn(0f, 1f),
+                                onValueChange = onHumanVisionDepthIntensityChange,
+                                valueRange = 0f..1f,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "AI RELATIVE DEPTH · DEPTH ANYTHING V2",
+                                        color = VideoMenuText,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = when {
+                                            humanVisionAiDepthReady -> "AI depth map active · temporal smoothing ON"
+                                            humanVisionAiDepthDownloading -> "Downloading and verifying depth model…"
+                                            humanVisionAiDepthFailed -> "Model download failed · local depth cues remain active"
+                                            else -> "Local depth cues active · AI model optional"
+                                        },
+                                        color = VideoSelectorDescription,
+                                        fontSize = 10.sp,
+                                    )
+                                }
+                                if (!humanVisionAiDepthReady && !humanVisionAiDepthDownloading) {
+                                    TextButton(
+                                        onClick = onHumanVisionAiDepthDownload,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = if (humanVisionAiDepthFailed) "RETRY" else "GET AI",
+                                            color = VideoSelectorGold,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                            if (humanVisionAiDepthDownloading) {
+                                LinearProgressIndicator(
+                                    progress = { humanVisionAiDepthProgress?.coerceIn(0f, 1f) ?: 0f },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                    text = humanVisionAiDepthProgress?.let { "${(it.coerceIn(0f, 1f) * 100f).toInt()}% · model is about 95 MB" }
+                                        ?: "Model is about 95 MB",
+                                    color = VideoSelectorDescription,
+                                    fontSize = 9.sp,
+                                )
+                            }
+                        }
                     }
 
                     AnimatedVisibility(
