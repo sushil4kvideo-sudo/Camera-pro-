@@ -93,6 +93,10 @@ import com.hinnka.mycamera.ui.theme.accentContentColor
 import com.hinnka.mycamera.MyCameraApplication
 import com.hinnka.mycamera.R
 import com.hinnka.mycamera.camera.AiSubjectTrackingController
+import com.hinnka.mycamera.ml.DepthModelDownloadState
+import com.hinnka.mycamera.ml.DepthModelManager
+import com.hinnka.mycamera.ml.SharedDepthEstimator
+import com.hinnka.mycamera.ml.TemporalRelativeDepthFilter
 import com.hinnka.mycamera.camera.AspectRatio
 import com.hinnka.mycamera.camera.ZoomCropGeometry
 import com.hinnka.mycamera.camera.CameraState
@@ -131,6 +135,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import java.io.File
 import kotlin.math.*
 import com.hinnka.mycamera.ui.icons.AppIcons
@@ -369,6 +375,12 @@ fun CameraScreen(
     val currentRecipeParams by viewModel.currentRecipeParams.collectAsState()
     val currentVideoRecipeParams by viewModel.currentVideoRecipeParams.collectAsState()
     val videoHdrEnabled by viewModel.videoHdrEnabled.collectAsState()
+    val humanVisionDepthModelFlow = remember(context) { DepthModelManager.observe(context) }
+    val humanVisionDepthModelState by humanVisionDepthModelFlow.collectAsState()
+    val humanVisionAiDepthReady = humanVisionDepthModelState is DepthModelDownloadState.Ready
+    val humanVisionAiDepthDownloading = humanVisionDepthModelState is DepthModelDownloadState.Downloading
+    val humanVisionAiDepthProgress = (humanVisionDepthModelState as? DepthModelDownloadState.Downloading)?.progress
+    val humanVisionAiDepthFailed = humanVisionDepthModelState is DepthModelDownloadState.Failed
     val autoVideoHdrEnabled by viewModel.autoVideoHdrEnabled.collectAsState()
     val timeAwareAwbEnabled by viewModel.timeAwareAwbEnabled.collectAsState()
     val lutSelectorMode by viewModel.lutSelectorMode.collectAsState()
@@ -436,11 +448,50 @@ fun CameraScreen(
     var videoEditPillBounds by remember { mutableStateOf<Rect?>(null) }
     var cameraGLSurfaceView by remember { mutableStateOf<CameraGLSurfaceView?>(null) }
     var humanVisionDepthEnabled by rememberSaveable { mutableStateOf(false) }
+    var humanVisionDepthIntensity by rememberSaveable { mutableFloatStateOf(1f) }
 
-    LaunchedEffect(humanVisionDepthEnabled, cameraGLSurfaceView, state.captureMode) {
-        viewModel.setHumanVisionDepthEnabled(
-            enabled = humanVisionDepthEnabled && state.captureMode == CaptureMode.VIDEO,
-        )
+    LaunchedEffect(humanVisionDepthEnabled, humanVisionDepthIntensity, cameraGLSurfaceView, state.captureMode) {
+        val enabled = humanVisionDepthEnabled && state.captureMode == CaptureMode.VIDEO
+        viewModel.setHumanVisionDepthEnabled(enabled)
+        viewModel.setHumanVisionDepthIntensity(humanVisionDepthIntensity)
+        if (!enabled) viewModel.setHumanVisionDepthMap(null)
+    }
+
+    // Depth Anything V2 runs off the camera and GL threads. A low-resolution,
+    // EIS-aligned preview sample is inferred sparsely; the map is temporally filtered
+    // and reused by both live preview and the encoder between inference updates.
+    LaunchedEffect(humanVisionDepthEnabled, cameraGLSurfaceView, state.captureMode, humanVisionAiDepthReady) {
+        val glView = cameraGLSurfaceView
+        if (!humanVisionDepthEnabled || state.captureMode != CaptureMode.VIDEO ||
+            !humanVisionAiDepthReady || glView == null
+        ) {
+            viewModel.setHumanVisionDepthMap(null)
+            return@LaunchedEffect
+        }
+
+        val temporalFilter = TemporalRelativeDepthFilter()
+        while (isActive) {
+            val frame = suspendCancellableCoroutine<Bitmap?> { continuation ->
+                glView.captureOriginalPreviewFrame(384) { bitmap ->
+                    if (continuation.isActive) {
+                        continuation.resume(bitmap)
+                    } else {
+                        bitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
+                    }
+                }
+            }
+            if (frame != null) {
+                try {
+                    val depthMap = SharedDepthEstimator.estimateDepth(context, frame)
+                    if (depthMap != null && isActive) {
+                        viewModel.setHumanVisionDepthMap(temporalFilter.update(depthMap))
+                    }
+                } finally {
+                    if (!frame.isRecycled) frame.recycle()
+                }
+            }
+            delay(650L)
+        }
     }
     var joystickTopOffPanX by remember { mutableFloatStateOf(topOffZoomPanX) }
     var joystickTopOffPanY by remember { mutableFloatStateOf(topOffZoomPanY) }
@@ -3635,6 +3686,13 @@ fun CameraScreen(
             onVideoHdrToggle = { viewModel.setVideoHdrEnabled(!videoHdrEnabled) },
             humanVisionDepthEnabled = humanVisionDepthEnabled,
             onHumanVisionDepthToggle = { humanVisionDepthEnabled = !humanVisionDepthEnabled },
+            humanVisionDepthIntensity = humanVisionDepthIntensity,
+            onHumanVisionDepthIntensityChange = { humanVisionDepthIntensity = it.coerceIn(0f, 1f) },
+            humanVisionAiDepthReady = humanVisionAiDepthReady,
+            humanVisionAiDepthDownloading = humanVisionAiDepthDownloading,
+            humanVisionAiDepthProgress = humanVisionAiDepthProgress,
+            humanVisionAiDepthFailed = humanVisionAiDepthFailed,
+            onHumanVisionAiDepthDownload = { DepthModelManager.download(context) },
             videoStabilizationMode = state.videoConfig.stabilizationMode,
             videoActionModeAvailable =
                 state.videoCapabilities.availableStabilizationModes.contains(VideoStabilizationMode.ENHANCED) &&
