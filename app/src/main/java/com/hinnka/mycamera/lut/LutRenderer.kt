@@ -601,6 +601,15 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     @Volatile
     var humanVisionDepthEnabled: Boolean = false
 
+    @Volatile
+    var humanVisionDepthIntensity: Float = 1f
+
+    private val humanVisionDepthTexture = HumanVisionDepthTexture()
+
+    fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        humanVisionDepthTexture.setDepthMap(depthMap)
+    }
+
     // 预览帧捕获请求仅在 GL 线程中写入和消费。
     private val pendingPreviewCaptureRequests = ArrayDeque<PreviewCaptureRequest>()
     private var captureWidth = 512
@@ -830,6 +839,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         clarityOutputWidth = 0
         clarityOutputHeight = 0
         filmGrainGl.resetAfterContextLoss()
+        humanVisionDepthTexture.resetAfterContextLoss()
         highlightDiffusionGl.resetAfterContextLoss()
         filmGrainSourceTextureId = 0
         filmGrainSourceFboId = 0
@@ -1022,6 +1032,11 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             if (lutEnabled && lutTextureId != 0) lutTextureId else 0
         )
         GLES30.glUniform1i(locations.uLutTextureLocation, 1)
+
+        val hasDepthMap = humanVisionDepthTexture.bindAndUpload(textureUnit = 5)
+        GLES30.glUniform1i(locations.uHumanVisionDepthTextureLocation, 5)
+        GLES30.glUniform1i(locations.uHumanVisionDepthMapAvailableLocation, if (hasDepthMap) 1 else 0)
+        GLES30.glUniform1f(locations.uHumanVisionDepthIntensityLocation, humanVisionDepthIntensity.coerceIn(0f, 1f))
 
         GLES30.glUniformMatrix4fv(locations.uMVPMatrixLocation, 1, false, targetMvpMatrix, 0)
         GLES30.glUniformMatrix4fv(locations.uSTMatrixLocation, 1, false, sourceStMatrix, 0)
