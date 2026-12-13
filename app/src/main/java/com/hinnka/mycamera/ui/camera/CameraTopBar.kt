@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -245,7 +246,7 @@ private fun TopBarActionButton(
         contentAlignment = Alignment.Center
     ) {
         Box(
-            modifier = Modifier.size(28.dp).autoRotate(),
+            modifier = Modifier.size(28.dp).scale(0.8f).autoRotate().offset(y = 10.dp),
             contentAlignment = Alignment.Center,
             content = content
         )
