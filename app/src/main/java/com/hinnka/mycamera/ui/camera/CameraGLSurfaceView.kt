@@ -651,6 +651,12 @@ class CameraGLSurfaceView @JvmOverloads constructor(
         requestRender()
     }
 
+    /** Publishes an AI depth map; texture upload happens on the preview GL thread. */
+    fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        renderer.setHumanVisionDepthMap(depthMap)
+        requestRender()
+    }
+
     fun setCaptureMode(mode: CaptureMode) {
         if (currentCaptureMode == mode) return
         currentCaptureMode = mode
