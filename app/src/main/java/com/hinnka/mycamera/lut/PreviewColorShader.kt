@@ -39,6 +39,7 @@ internal object PreviewColorShader {
             uniform int uLutCurve;
             uniform int uLutColorSpace;
             uniform bool uVideoLogEnabled;
+            uniform bool uHumanVisionDepthEnabled;
             uniform int uVideoLogCurve;
             uniform int uVideoColorSpace;
 
@@ -154,6 +155,48 @@ internal object PreviewColorShader {
                 vec4 sampled = texture(uCameraTexture, uv);
                 ${if (variant.includeEnginePreview) "sampled.rgb = sampleEnginePreview(sampled.rgb);" else ""}
                 return sampled;
+            }
+
+            // HVDE is a single-frame, monocular depth-cue pass, not a metric depth map.
+            // It uses local YUV-derived edge/chroma boundaries and changes chroma only.
+            // The Rec.709 luma of every pixel is preserved; no global tone/exposure curve is applied.
+            vec3 applyHumanVisionDepth(vec3 outputColor, vec2 uv) {
+                vec3 base = clamp(outputColor, 0.0, 1.0);
+                float baseLuma = dot(base, W);
+                vec2 texel = max(uTexelSize * 1.5, vec2(1.0 / 8192.0));
+                vec3 leftColor = samplePreviewSource(clamp(uv - vec2(texel.x, 0.0), 0.0, 1.0)).rgb;
+                vec3 rightColor = samplePreviewSource(clamp(uv + vec2(texel.x, 0.0), 0.0, 1.0)).rgb;
+                vec3 upColor = samplePreviewSource(clamp(uv + vec2(0.0, texel.y), 0.0, 1.0)).rgb;
+                vec3 downColor = samplePreviewSource(clamp(uv - vec2(0.0, texel.y), 0.0, 1.0)).rgb;
+
+                float horizontalLumaEdge = abs(dot(rightColor, W) - dot(leftColor, W));
+                float verticalLumaEdge = abs(dot(upColor, W) - dot(downColor, W));
+                vec3 horizontalChromaEdge = (rightColor - leftColor) -
+                    vec3(dot(rightColor - leftColor, W));
+                vec3 verticalChromaEdge = (upColor - downColor) -
+                    vec3(dot(upColor - downColor, W));
+                float boundaryStrength =
+                    (horizontalLumaEdge + verticalLumaEdge) * 1.35 +
+                    (length(horizontalChromaEdge) + length(verticalChromaEdge)) * 0.42;
+                float boundaryMask = smoothstep(0.014, 0.12, boundaryStrength);
+                float midtoneMask = smoothstep(0.035, 0.22, baseLuma) *
+                    (1.0 - smoothstep(0.80, 0.97, baseLuma));
+                float chromaMask = smoothstep(0.018, 0.16, length(base - vec3(baseLuma)));
+                float requestedScale = 1.0 + 0.075 * boundaryMask * midtoneMask *
+                    mix(0.55, 1.0, chromaMask);
+
+                // Limit chroma expansion to the display gamut without clipping; this keeps
+                // the original pixel luma invariant even near black and white.
+                vec3 chroma = base - vec3(baseLuma);
+                float scaleLimit = 1000.0;
+                if (chroma.r > 0.00001) scaleLimit = min(scaleLimit, (1.0 - baseLuma) / chroma.r);
+                else if (chroma.r < -0.00001) scaleLimit = min(scaleLimit, baseLuma / -chroma.r);
+                if (chroma.g > 0.00001) scaleLimit = min(scaleLimit, (1.0 - baseLuma) / chroma.g);
+                else if (chroma.g < -0.00001) scaleLimit = min(scaleLimit, baseLuma / -chroma.g);
+                if (chroma.b > 0.00001) scaleLimit = min(scaleLimit, (1.0 - baseLuma) / chroma.b);
+                else if (chroma.b < -0.00001) scaleLimit = min(scaleLimit, baseLuma / -chroma.b);
+                float safeScale = min(requestedScale, max(1.0, scaleLimit));
+                return vec3(baseLuma) + chroma * safeScale;
             }
 
             void main() {
@@ -416,7 +459,12 @@ internal object PreviewColorShader {
                 """ else ""}
 
                 ${if (variant.includeVideoArtEffects) "color.rgb = applyVideoArtEffect(color.rgb, vTexCoord, uVideoArtEffect, uArtTime);" else ""}
-                fragColor = vec4(clamp(sanitizeColor(color.rgb), 0.0, 1.0), color.a);
+                vec3 outputColor = clamp(sanitizeColor(color.rgb), 0.0, 1.0);
+                // Log footage remains untouched: its transfer-encoded luma/chroma is not a display color.
+                if (uHumanVisionDepthEnabled && !uVideoLogEnabled) {
+                    outputColor = applyHumanVisionDepth(outputColor, uvCoord);
+                }
+                fragColor = vec4(outputColor, color.a);
             }
         """.trimIndent().trimStart()
     }
