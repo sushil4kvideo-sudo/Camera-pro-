@@ -378,10 +378,6 @@ fun CameraScreen(
     val humanVisionDepthModelFlow = remember(context) { DepthModelManager.observe(context) }
     val humanVisionDepthModelState by humanVisionDepthModelFlow.collectAsState()
     val humanVisionAiDepthReady = humanVisionDepthModelState is DepthModelDownloadState.Ready
-    val humanVisionAiDepthDownloading = humanVisionDepthModelState is DepthModelDownloadState.Downloading
-    val humanVisionAiDepthImporting = humanVisionDepthModelState is DepthModelDownloadState.Importing
-    val humanVisionAiDepthProgress = (humanVisionDepthModelState as? DepthModelDownloadState.Downloading)?.progress
-    val humanVisionAiDepthFailed = humanVisionDepthModelState is DepthModelDownloadState.Failed
     val autoVideoHdrEnabled by viewModel.autoVideoHdrEnabled.collectAsState()
     val timeAwareAwbEnabled by viewModel.timeAwareAwbEnabled.collectAsState()
     val lutSelectorMode by viewModel.lutSelectorMode.collectAsState()
@@ -449,21 +445,10 @@ fun CameraScreen(
     var videoEditPillBounds by remember { mutableStateOf<Rect?>(null) }
     var cameraGLSurfaceView by remember { mutableStateOf<CameraGLSurfaceView?>(null) }
     var humanVisionDepthEnabled by rememberSaveable { mutableStateOf(false) }
-    var humanVisionDepthIntensity by rememberSaveable { mutableFloatStateOf(1f) }
-    var humanVisionDepthCompareOriginal by remember { mutableStateOf(false) }
 
-    LaunchedEffect(humanVisionDepthCompareOriginal, cameraGLSurfaceView) {
-        viewModel.setHumanVisionDepthPreviewBypass(humanVisionDepthCompareOriginal)
-    }
-
-    LaunchedEffect(
-        humanVisionDepthEnabled,
-        humanVisionDepthIntensity,
-        cameraGLSurfaceView,
-        state.captureMode
-    ) {
+    LaunchedEffect(humanVisionDepthEnabled, cameraGLSurfaceView, state.captureMode) {
         val enabled = humanVisionDepthEnabled && state.captureMode == CaptureMode.VIDEO
-        viewModel.setHumanVisionDepthEnabled(enabled, humanVisionDepthIntensity)
+        viewModel.setHumanVisionDepthEnabled(enabled, 1f)
         if (!enabled) viewModel.setHumanVisionDepthMap(null)
     }
 
@@ -3704,15 +3689,6 @@ fun CameraScreen(
             onVideoHdrToggle = { viewModel.setVideoHdrEnabled(!videoHdrEnabled) },
             humanVisionDepthEnabled = humanVisionDepthEnabled,
             onHumanVisionDepthToggle = { humanVisionDepthEnabled = !humanVisionDepthEnabled },
-            onHumanVisionDepthComparePress = { humanVisionDepthCompareOriginal = it },
-            humanVisionDepthIntensity = humanVisionDepthIntensity,
-            onHumanVisionDepthIntensityChange = { humanVisionDepthIntensity = it },
-            humanVisionAiDepthReady = humanVisionAiDepthReady,
-            humanVisionAiDepthDownloading = humanVisionAiDepthDownloading,
-            humanVisionAiDepthImporting = humanVisionAiDepthImporting,
-            humanVisionAiDepthProgress = humanVisionAiDepthProgress,
-            humanVisionAiDepthFailed = humanVisionAiDepthFailed,
-            onHumanVisionAiDepthDownload = { DepthModelManager.download(context) },
             videoStabilizationMode = state.videoConfig.stabilizationMode,
             videoActionModeAvailable =
                 state.videoCapabilities.availableStabilizationModes.contains(VideoStabilizationMode.ENHANCED) &&
