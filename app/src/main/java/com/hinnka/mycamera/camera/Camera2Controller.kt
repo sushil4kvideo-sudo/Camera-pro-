@@ -1090,6 +1090,9 @@ class Camera2Controller(private val context: Context) {
     private val semiAutoExposureSmoother = SemiAutoExposureSmoother()
     private val adaptiveBalancedExposureController = AdaptiveBalancedExposureController()
     private val sceneAdaptiveExposureController = SceneAdaptiveExposureController()
+    private var sceneAdaptiveBaseIso = 100
+    private var sceneAdaptiveBaseExposureNs = 1_000_000_000L / 60L
+    private var sceneAdaptiveBaseContextKey: String? = null
     private var semiAutoMeteringContextKey: String? = null
     private var lastSemiAutoAdjustmentElapsedMs: Long = 0L
 
@@ -4139,6 +4142,30 @@ class Camera2Controller(private val context: Context) {
         }
     }
 
+    private fun sceneAdaptiveContextKey(state: CameraState): String =
+        "${state.currentCameraId}:${state.captureMode}:${(state.zoomRatio * 20f).roundToInt()}:" +
+            "${state.videoConfig.fps.fps}:${state.meteringReferencePoint}"
+
+    private fun seedSceneAdaptiveExposureBase(state: CameraState, contextKey: String) {
+        val result = lastCaptureResult
+        val isoRange = state.getIsoRange()
+        val shutterRange = state.getShutterSpeedRange()
+        sceneAdaptiveBaseIso = (result?.get(CaptureResult.SENSOR_SENSITIVITY) ?: state.iso)
+            .coerceIn(isoRange.lower, isoRange.upper)
+        sceneAdaptiveBaseExposureNs = (
+            result?.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: state.shutterSpeed
+            ).coerceIn(shutterRange.lower, shutterRange.upper)
+            .coerceAtMost(state.getPreviewExposureTimeLimitNs())
+            .coerceAtLeast(shutterRange.lower)
+        sceneAdaptiveBaseContextKey = contextKey
+        sceneAdaptiveExposureController.reset()
+        PLog.i(
+            TAG,
+            "SCENE_ADAPTIVE_BASE context=$contextKey iso=$sceneAdaptiveBaseIso " +
+                "shutterNs=$sceneAdaptiveBaseExposureNs manualSensor=$isManualSensorSupported",
+        )
+    }
+
     fun updateHistogram(histogram: IntArray) {
         _state.value = _state.value.copy(histogram = histogram)
     }
@@ -4162,28 +4189,81 @@ class Camera2Controller(private val context: Context) {
             if (currentState.isCapturing || currentState.flashMode == CameraMetadata.FLASH_MODE_TORCH) {
                 return
             }
+            if (!isManualSensorSupported ||
+                !availableAeModes.contains(CaptureRequest.CONTROL_AE_MODE_OFF)
+            ) {
+                // Capability fallback for devices without MANUAL_SENSOR: keep AE alive,
+                // but still release any previous point-lock and apply the scene bias.
+                val histogram = currentState.histogram ?: return
+                val means = zoneMeanLuma ?: return
+                val highlightCoverage = zoneHighlightCoverage ?: return
+                val contextKey = sceneAdaptiveContextKey(currentState)
+                val decision = sceneAdaptiveExposureController.update(
+                    histogram, means, highlightCoverage, currentState.meteringReferencePoint,
+                    SystemClock.elapsedRealtime(), contextKey,
+                    currentState.getExposureCompensationStep().takeIf { it.isFinite() && it > 0f }?.toDouble()
+                        ?: (1.0 / 6.0),
+                ) ?: return
+                if (decision.changed) {
+                    previewRequestBuilder?.let { builder ->
+                        builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
+                        applyExposureSettings(builder, currentState, false)
+                        updatePreview()
+                    }
+                }
+                return
+            }
+
             val histogram = currentState.histogram ?: return
             val means = zoneMeanLuma ?: return
             val highlightCoverage = zoneHighlightCoverage ?: return
+            val contextKey = sceneAdaptiveContextKey(currentState)
+            if (sceneAdaptiveBaseContextKey != contextKey) {
+                seedSceneAdaptiveExposureBase(currentState, contextKey)
+            }
             val decision = sceneAdaptiveExposureController.update(
                 histogram = histogram,
                 zoneMeanLuma = means,
                 zoneHighlightCoverage = highlightCoverage,
                 focusPoint = currentState.meteringReferencePoint,
                 nowElapsedMs = SystemClock.elapsedRealtime(),
-                contextKey = "${currentState.currentCameraId}:${currentState.captureMode}:" +
-                    "${(currentState.zoomRatio * 20f).roundToInt()}:${currentState.meteringReferencePoint}",
+                contextKey = contextKey,
                 exposureCompensationStepEv = currentState.getExposureCompensationStep()
                     .takeIf { it.isFinite() && it > 0f }
                     ?.toDouble() ?: (1.0 / 6.0),
             ) ?: return
-            if (decision.changed) {
+
+            val plan = SceneAdaptiveExposurePlanner.resolve(
+                baseIso = sceneAdaptiveBaseIso,
+                baseExposureTimeNs = sceneAdaptiveBaseExposureNs,
+                isoRange = currentState.getIsoRange().lower..currentState.getIsoRange().upper,
+                exposureTimeRangeNs = currentState.getShutterSpeedRange().lower..currentState.getShutterSpeedRange().upper,
+                previewExposureLimitNs = currentState.getPreviewExposureTimeLimitNs(),
+                videoFps = if (currentState.captureMode == CaptureMode.VIDEO) {
+                    currentState.videoConfig.fps.fps
+                } else null,
+                biasEv = decision.biasEv,
+            )
+            val exposureChanged = plan.iso != currentState.iso ||
+                abs(plan.exposureTimeNs - currentState.shutterSpeed).toDouble() >
+                    currentState.shutterSpeed.coerceAtLeast(1L) * 0.005
+            if (exposureChanged || decision.changed) {
                 val builder = previewRequestBuilder ?: return
-                applyExposureSettings(builder, currentState, false)
+                val updatedState = currentState.copy(
+                    iso = plan.iso,
+                    shutterSpeed = plan.exposureTimeNs,
+                )
+                _state.value = updatedState
+                // Long-press focus may have left AE_LOCK asserted. The scene AE engine owns
+                // ISO/shutter now, so always release that HAL lock before sending the request.
+                pendingPointExposureLock = false
+                builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
+                applyExposureSettings(builder, updatedState, false)
                 updatePreview()
                 PLog.i(
                     TAG,
-                    "SCENE_ADAPTIVE_AE subject=${"%.1f".format(decision.subjectLuma)} " +
+                    "SCENE_ADAPTIVE_SENSOR_AE iso=${plan.iso} shutterNs=${plan.exposureTimeNs} " +
+                        "subject=${"%.1f".format(decision.subjectLuma)} " +
                         "upper=${"%.1f".format(decision.upperLuma)} " +
                         "backlit=${decision.backlitUpperFrame} p50=${decision.p50} " +
                         "p95=${decision.p95} highlights=${"%.3f".format(decision.highlightCoverage)} " +
@@ -6632,7 +6712,16 @@ class Camera2Controller(private val context: Context) {
             (!isCapture && shouldUsePreviewStillFlashAeMode(state))
 
         // 根据曝光模式和闪光灯模式联合决定 AE_MODE
+        val useSceneAdaptiveSensorAe = state.sceneAdaptiveExposureEnabled &&
+            state.isAutoExposure &&
+            isManualSensorSupported &&
+            availableAeModes.contains(CaptureRequest.CONTROL_AE_MODE_OFF) &&
+            state.flashMode != CameraMetadata.FLASH_MODE_TORCH &&
+            !(isCapture && state.flashMode == CameraMetadata.FLASH_MODE_SINGLE)
+
         val aeMode = when {
+            // Scene Adaptive AE runs its own ISO/shutter feedback loop, independent of HAL AE.
+            useSceneAdaptiveSensorAe -> CaptureRequest.CONTROL_AE_MODE_OFF
             // 1. 全自动曝光：静态闪光拍摄及其预览会话使用闪光 AE 模式；真正的预闪仍由
             // CONTROL_AE_PRECAPTURE_TRIGGER 或静态拍摄请求触发
             state.isIsoAuto && state.isShutterSpeedAuto -> {
@@ -6661,11 +6750,13 @@ class Camera2Controller(private val context: Context) {
         builder.set(CaptureRequest.CONTROL_AE_MODE, aeMode)
         applyVideoExposureTimePrioritySettings(builder, state, aeMode)
 
-        // 如果是全自动曝光，设置曝光补偿
-        if (state.isIsoAuto && state.isShutterSpeedAuto) {
+        // Standard Auto AE uses compensation. Scene Adaptive AE uses sensor-level
+        // manual ISO/shutter values while keeping the UI's Auto/Auto setting intact.
+        if (state.isAutoExposure && !useSceneAdaptiveSensorAe) {
             val evStep = state.getExposureCompensationStep().takeIf { it.isFinite() && it > 0f } ?: 0f
             val adaptiveBiasEv = when {
-                state.sceneAdaptiveExposureEnabled -> sceneAdaptiveExposureController.currentBiasEv()
+                state.sceneAdaptiveExposureEnabled && !(isCapture && state.flashMode == CameraMetadata.FLASH_MODE_SINGLE) ->
+                    sceneAdaptiveExposureController.currentBiasEv()
                 state.effectiveMeteringMode == MeteringMode.ADAPTIVE_BALANCED_PRO ->
                     adaptiveBalancedExposureController.currentBiasEv()
                 else -> 0f
@@ -6682,6 +6773,9 @@ class Camera2Controller(private val context: Context) {
             // 手动曝光 / 半自动曝光：手动设置 ISO 和快门
             // 只有在支持 MANUAL_SENSOR 的设备上才设置，否则保持自动
             if (isManualSensorSupported) {
+                if (useSceneAdaptiveSensorAe) {
+                    builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
+                }
                 builder.set(CaptureRequest.SENSOR_SENSITIVITY, state.iso)
 
                 // 预览时限制曝光时间，防止画面卡死；拍摄时使用完整的用户设置
@@ -8747,7 +8841,8 @@ class Camera2Controller(private val context: Context) {
     }
 
     /**
-     * Temporary A/B switch. The existing AE path remains untouched while this is off.
+     * Enable/disable the independent scene-adaptive sensor exposure controller.
+     * A point-focus AE lock must never keep the new controller from changing exposure.
      */
     fun setSceneAdaptiveExposureEnabled(enabled: Boolean) {
         val handler = cameraHandler
@@ -8757,12 +8852,36 @@ class Camera2Controller(private val context: Context) {
         }
         val current = _state.value
         if (current.sceneAdaptiveExposureEnabled == enabled) return
+
         sceneAdaptiveExposureController.reset()
         adaptiveBalancedExposureController.reset()
-        _state.value = current.copy(sceneAdaptiveExposureEnabled = enabled)
-        previewRequestBuilder?.let { applyExposureSettings(it, _state.value, false) }
+        pendingPointExposureLock = false
+        sceneAdaptiveBaseContextKey = null
+        var updatedState = current.copy(sceneAdaptiveExposureEnabled = enabled)
+
+        if (enabled) {
+            val contextKey = sceneAdaptiveContextKey(updatedState)
+            seedSceneAdaptiveExposureBase(updatedState, contextKey)
+            updatedState = updatedState.copy(
+                iso = sceneAdaptiveBaseIso,
+                shutterSpeed = sceneAdaptiveBaseExposureNs,
+            )
+        }
+
+        _state.value = updatedState
+        previewRequestBuilder?.let { builder ->
+            // Explicitly release an existing tap-to-lock AE state before applying either
+            // the new manual sensor loop or the standard HAL AE path.
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
+            applyExposureSettings(builder, updatedState, false)
+        }
         updatePreview()
-        PLog.i(TAG, "SCENE_ADAPTIVE_AE enabled=$enabled")
+        PLog.i(
+            TAG,
+            "SCENE_ADAPTIVE_AE enabled=$enabled manualSensor=$isManualSensorSupported " +
+                "aeOffAvailable=${availableAeModes.contains(CaptureRequest.CONTROL_AE_MODE_OFF)} " +
+                "iso=${updatedState.iso} shutterNs=${updatedState.shutterSpeed}",
+        )
     }
 
     /**
