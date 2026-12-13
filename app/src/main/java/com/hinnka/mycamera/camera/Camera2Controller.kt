@@ -10458,6 +10458,11 @@ class Camera2Controller(private val context: Context) {
         _state.value = _state.value.copy(videoConfig = _state.value.videoConfig.copy(logLutMode = mode))
     }
 
+    /** Updates the shared HVDE render toggle without changing any Camera2 request or session. */
+    fun setHumanVisionDepthEnabled(enabled: Boolean) {
+        videoRecorder.setHumanVisionDepthEnabled(enabled)
+    }
+
     fun setVideoLogProfile(logProfile: VideoLogProfile) {
         val previousProfile = _state.value.videoConfig.logProfile
         if (previousProfile != logProfile) {
