@@ -9,7 +9,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,7 +32,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.boundsInRoot
@@ -111,15 +109,6 @@ fun CameraTopSheet(
     onVideoHdrToggle: () -> Unit,
     humanVisionDepthEnabled: Boolean,
     onHumanVisionDepthToggle: () -> Unit,
-    onHumanVisionDepthComparePress: (Boolean) -> Unit,
-    humanVisionDepthIntensity: Float,
-    onHumanVisionDepthIntensityChange: (Float) -> Unit,
-    humanVisionAiDepthReady: Boolean,
-    humanVisionAiDepthDownloading: Boolean,
-    humanVisionAiDepthImporting: Boolean,
-    humanVisionAiDepthProgress: Float?,
-    humanVisionAiDepthFailed: Boolean,
-    onHumanVisionAiDepthDownload: () -> Unit,
     videoStabilizationMode: VideoStabilizationMode,
     videoActionModeAvailable: Boolean,
     onVideoStabilizationModeChange: (VideoStabilizationMode) -> Unit,
@@ -697,142 +686,6 @@ fun CameraTopSheet(
                             onClick = onVideoDualCaptureClick,
                             modifier = itemModifier
                         )
-                    }
-
-                    AnimatedVisibility(
-                        visible = humanVisionDepthEnabled,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        VideoSettingExpandedPanel {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "HUMAN VISION DEPTH",
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Multi-scale colour, edge and surface separation",
-                                        color = Color.White.copy(alpha = 0.62f),
-                                        fontSize = 10.sp
-                                    )
-                                }
-                                Text(
-                                    text = "${(humanVisionDepthIntensity.coerceIn(0f, 1f) * 100f).toInt()}%",
-                                    color = AccentColor,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Slider(
-                                value = humanVisionDepthIntensity.coerceIn(0f, 1f),
-                                onValueChange = { onHumanVisionDepthIntensityChange(it.coerceIn(0f, 1f)) },
-                                valueRange = 0f..1f,
-                                steps = 19
-                            )
-                            Text(
-                                text = "Per-pixel luminance locked • Global contrast and exposure untouched",
-                                color = Color.White.copy(alpha = 0.58f),
-                                fontSize = 10.sp
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = "AI RELATIVE DEPTH · DEPTH ANYTHING V2",
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = when {
-                                            humanVisionAiDepthReady -> "AI depth map active · temporal stabilization ON"
-                                            humanVisionAiDepthDownloading -> "Downloading and verifying model…"
-                                            humanVisionAiDepthImporting -> "Installing model for on-device inference…"
-                                            humanVisionAiDepthFailed -> "Download failed · local multi-scale engine remains active"
-                                            else -> "Local multi-scale engine active · AI model optional"
-                                        },
-                                        color = Color.White.copy(alpha = 0.62f),
-                                        fontSize = 9.sp,
-                                    )
-                                }
-                                if (!humanVisionAiDepthReady && !humanVisionAiDepthDownloading && !humanVisionAiDepthImporting) {
-                                    TextButton(
-                                        onClick = onHumanVisionAiDepthDownload,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    ) {
-                                        Text(
-                                            text = if (humanVisionAiDepthFailed) "RETRY" else "GET AI",
-                                            color = AccentColor,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                }
-                            }
-                            if (humanVisionAiDepthDownloading || humanVisionAiDepthImporting) {
-                                val progress = humanVisionAiDepthProgress
-                                if (humanVisionAiDepthImporting) {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                } else if (progress != null) {
-                                    LinearProgressIndicator(
-                                        progress = { progress.coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                } else {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                }
-                                Text(
-                                    text = if (humanVisionAiDepthImporting) "Preparing on-device depth model…" else progress?.let { "${(it.coerceIn(0f, 1f) * 100f).toInt()}% · approximately 95 MB" }
-                                        ?: "Model download · approximately 95 MB",
-                                    color = Color.White.copy(alpha = 0.58f),
-                                    fontSize = 9.sp,
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-                                    .pointerInput(onHumanVisionDepthComparePress) {
-                                        detectTapGestures(
-                                            onPress = {
-                                                onHumanVisionDepthComparePress(true)
-                                                try {
-                                                    tryAwaitRelease()
-                                                } finally {
-                                                    onHumanVisionDepthComparePress(false)
-                                                }
-                                            }
-                                        )
-                                    }
-                                    .padding(vertical = 9.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "HOLD TO COMPARE ORIGINAL",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.6.sp,
-                                )
-                            }
-                        }
                     }
 
                     AnimatedVisibility(
