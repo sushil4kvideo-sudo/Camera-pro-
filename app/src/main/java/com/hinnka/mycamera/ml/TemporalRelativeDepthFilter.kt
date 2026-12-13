@@ -26,7 +26,10 @@ class TemporalRelativeDepthFilter(
     fun update(current: RelativeDepthMap): RelativeDepthMap {
         val prior = previous
         if (prior == null || prior.width != current.width || prior.height != current.height) {
-            return current.copy(values = current.values.copyOf()).also { previous = it }
+            val sanitized = FloatArray(current.values.size) { index ->
+                current.values[index].takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f
+            }
+            return RelativeDepthMap(current.width, current.height, sanitized).also { previous = it }
         }
 
         val filtered = FloatArray(current.values.size)
