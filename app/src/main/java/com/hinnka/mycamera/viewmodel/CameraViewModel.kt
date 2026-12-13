@@ -934,6 +934,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Drives preview and the live video encoder through the same luma-preserving shader toggle. */
+    fun setHumanVisionDepthEnabled(enabled: Boolean) {
+        glSurfaceView?.setHumanVisionDepthEnabled(enabled)
+        cameraController.setHumanVisionDepthEnabled(enabled)
+    }
+
     fun getMergedRecipeParams(
         recipe: ColorRecipeParams? = null,
         forVideo: Boolean = state.value.captureMode == CaptureMode.VIDEO,
