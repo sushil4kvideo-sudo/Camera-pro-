@@ -41,6 +41,8 @@ internal object PreviewColorShader {
             uniform bool uVideoLogEnabled;
             uniform bool uHumanVisionDepthEnabled;
             uniform float uHumanVisionDepthIntensity;
+            uniform sampler2D uHumanVisionDepthTexture;
+            uniform bool uHumanVisionDepthMapAvailable;
             uniform int uVideoLogCurve;
             uniform int uVideoColorSpace;
 
@@ -230,6 +232,32 @@ internal object PreviewColorShader {
                     0.0,
                     1.0
                 );
+
+                // Optional Depth Anything V2 relative-depth guidance. The map is generated
+                // from the same EIS-aligned preview image at low cadence and temporally
+                // filtered before upload. It augments, rather than replaces, image-space cues.
+                float aiNearField = 0.0;
+                float aiDepthBoundary = 0.0;
+                if (uHumanVisionDepthMapAvailable) {
+                    vec2 depthUv = vec2(uv.x, 1.0 - uv.y);
+                    vec2 depthTexel = 1.0 / vec2(textureSize(uHumanVisionDepthTexture, 0));
+                    float centerDepth = texture(uHumanVisionDepthTexture, depthUv).r;
+                    float depthL = texture(uHumanVisionDepthTexture, clamp(depthUv - vec2(depthTexel.x, 0.0), 0.0, 1.0)).r;
+                    float depthR = texture(uHumanVisionDepthTexture, clamp(depthUv + vec2(depthTexel.x, 0.0), 0.0, 1.0)).r;
+                    float depthU = texture(uHumanVisionDepthTexture, clamp(depthUv + vec2(0.0, depthTexel.y), 0.0, 1.0)).r;
+                    float depthD = texture(uHumanVisionDepthTexture, clamp(depthUv - vec2(0.0, depthTexel.y), 0.0, 1.0)).r;
+                    float depthGradient = max(abs(depthR - depthL), abs(depthU - depthD));
+                    aiDepthBoundary = smoothstep(0.012, 0.095, depthGradient);
+                    aiNearField = smoothstep(0.20, 0.82, centerDepth);
+                    nearStructure = clamp(
+                        nearStructure * 0.38 +
+                        aiNearField * 0.38 +
+                        aiDepthBoundary * 0.24,
+                        0.0,
+                        1.0
+                    );
+                    distantFieldMask *= 1.0 - aiNearField * 0.58;
+                }
 
                 // Soft skin-colour guard reduces aggressive local colour shaping on faces.
                 float skinWarmth = smoothstep(0.018, 0.105, base.r - base.g);
