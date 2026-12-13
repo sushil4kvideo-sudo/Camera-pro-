@@ -306,9 +306,8 @@ data class CameraState(
     val awbTemperatureMin: Int = 2000,
     val awbTemperatureMax: Int = 8000,
 
-    // Metering mode and temporary A/B test switch for scene-adaptive automatic exposure.
+    // 测光模式
     val meteringMode: MeteringMode = MeteringMode.SYSTEM_DEFAULT,
-    val sceneAdaptiveExposureEnabled: Boolean = false,
 
     val isVirtualApertureEnabled: Boolean = false,
     val physicalAperture: Float = 2.0f, // 物理光圈值
@@ -414,6 +413,7 @@ data class CameraState(
     val zoomPanX: Float = 0f,
     val zoomPanY: Float = 0f,
     val zoomPanEnabled: Boolean = false,
+    val sceneAdaptiveExposureEnabled: Boolean = false,
 ) {
     val effectiveMeteringMode: MeteringMode
         get() = if (meteringPoint != null) MeteringMode.SPOT else meteringMode
