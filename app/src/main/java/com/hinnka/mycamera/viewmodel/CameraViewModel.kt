@@ -940,6 +940,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.setHumanVisionDepthEnabled(enabled)
     }
 
+    fun setHumanVisionDepthIntensity(intensity: Float) {
+        glSurfaceView?.setHumanVisionDepthIntensity(intensity)
+        cameraController.setHumanVisionDepthIntensity(intensity)
+    }
+
+    fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        glSurfaceView?.setHumanVisionDepthMap(depthMap)
+        cameraController.setHumanVisionDepthMap(depthMap)
+    }
+
     fun getMergedRecipeParams(
         recipe: ColorRecipeParams? = null,
         forVideo: Boolean = state.value.captureMode == CaptureMode.VIDEO,
