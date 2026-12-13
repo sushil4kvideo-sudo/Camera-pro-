@@ -597,6 +597,10 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     @Volatile
     var videoLogProfile: VideoLogProfile = VideoLogProfile.OFF
 
+    /** Enables the luma-preserving Human Vision Depth cue pass in the shared preview shader. */
+    @Volatile
+    var humanVisionDepthEnabled: Boolean = false
+
     // 预览帧捕获请求仅在 GL 线程中写入和消费。
     private val pendingPreviewCaptureRequests = ArrayDeque<PreviewCaptureRequest>()
     private var captureWidth = 512
@@ -1038,6 +1042,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             LutShaderMappings.colorSpaceId(lutConfig?.colorSpace ?: ColorSpace.SRGB)
         )
         GLES30.glUniform1i(locations.uVideoLogEnabledLocation, if (enableVideoLog && videoLogProfile.isEnabled) 1 else 0)
+        GLES30.glUniform1i(locations.uHumanVisionDepthEnabledLocation, if (humanVisionDepthEnabled) 1 else 0)
         GLES30.glUniform1i(locations.uVideoLogCurveLocation, LutShaderMappings.transferCurveId(videoLogProfile.logCurve))
         GLES30.glUniform1i(locations.uVideoColorSpaceLocation, LutShaderMappings.colorSpaceId(videoLogProfile.colorSpace))
         GLES30.glUniform1i(locations.uVideoArtEffectLocation, VideoArtEffect.fromKey(params.videoArtEffect).shaderValue)
