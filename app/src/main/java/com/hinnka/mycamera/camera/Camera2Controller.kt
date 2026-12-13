@@ -10463,6 +10463,14 @@ class Camera2Controller(private val context: Context) {
         videoRecorder.setHumanVisionDepthEnabled(enabled)
     }
 
+    fun setHumanVisionDepthIntensity(intensity: Float) {
+        videoRecorder.setHumanVisionDepthIntensity(intensity)
+    }
+
+    fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        videoRecorder.setHumanVisionDepthMap(depthMap)
+    }
+
     fun setVideoLogProfile(logProfile: VideoLogProfile) {
         val previousProfile = _state.value.videoConfig.logProfile
         if (previousProfile != logProfile) {
