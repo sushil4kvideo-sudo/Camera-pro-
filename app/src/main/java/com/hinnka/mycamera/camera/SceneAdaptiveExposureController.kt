@@ -7,9 +7,9 @@ import kotlin.math.sign
 /**
  * Spatially-aware preview AE guidance.
  *
- * Camera2 still owns the sensor's ISO/shutter loop. This controller contributes a
- * bounded exposure-compensation bias, using a 3x3 scene-luminance map so a bright
- * upper frame (often sky/backlight) does not automatically force a dark foreground.
+ * The independent scene-analysis stage chooses a bounded EV target from a 3x3
+ * luminance map, histogram percentiles, subject anchor and highlight coverage.
+ * SceneAdaptiveExposurePlanner converts that target into real ISO/shutter sensor values.
  */
 internal class SceneAdaptiveExposureController(
     private val smoothingAlpha: Double = 0.48,

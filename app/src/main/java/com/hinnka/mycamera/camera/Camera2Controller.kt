@@ -1085,8 +1085,8 @@ class Camera2Controller(private val context: Context) {
     private var lastSentHighlightPointY: Float = -1f
     private var highlightPointLastRegionUpdateElapsedMs: Long = 0L
 
-    // Semi-auto mode uses a damped scene-metering signal. Fully automatic exposure remains
-    // entirely owned by Camera2 AE to avoid creating a competing software feedback loop.
+    // Semi-auto retains its legacy damped loop. Scene Adaptive AE has its own sensor-level
+    // ISO/shutter controller and is never combined with the legacy adaptive-bias controller.
     private val semiAutoExposureSmoother = SemiAutoExposureSmoother()
     private val adaptiveBalancedExposureController = AdaptiveBalancedExposureController()
     private val sceneAdaptiveExposureController = SceneAdaptiveExposureController()
@@ -6717,7 +6717,7 @@ class Camera2Controller(private val context: Context) {
             isManualSensorSupported &&
             availableAeModes.contains(CaptureRequest.CONTROL_AE_MODE_OFF) &&
             state.flashMode != CameraMetadata.FLASH_MODE_TORCH &&
-            !(isCapture && state.flashMode == CameraMetadata.FLASH_MODE_SINGLE)
+            state.flashMode != CameraMetadata.FLASH_MODE_SINGLE
 
         val aeMode = when {
             // Scene Adaptive AE runs its own ISO/shutter feedback loop, independent of HAL AE.
