@@ -435,6 +435,13 @@ fun CameraScreen(
     var videoEditGlassBounds by remember { mutableStateOf<Rect?>(null) }
     var videoEditPillBounds by remember { mutableStateOf<Rect?>(null) }
     var cameraGLSurfaceView by remember { mutableStateOf<CameraGLSurfaceView?>(null) }
+    var humanVisionDepthEnabled by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(humanVisionDepthEnabled, cameraGLSurfaceView, state.captureMode) {
+        viewModel.setHumanVisionDepthEnabled(
+            enabled = humanVisionDepthEnabled && state.captureMode == CaptureMode.VIDEO,
+        )
+    }
     var joystickTopOffPanX by remember { mutableFloatStateOf(topOffZoomPanX) }
     var joystickTopOffPanY by remember { mutableFloatStateOf(topOffZoomPanY) }
     LaunchedEffect(topOffZoomPanX, topOffZoomPanY) {
@@ -3626,6 +3633,8 @@ fun CameraScreen(
             },
             videoHdrEnabled = videoHdrEnabled,
             onVideoHdrToggle = { viewModel.setVideoHdrEnabled(!videoHdrEnabled) },
+            humanVisionDepthEnabled = humanVisionDepthEnabled,
+            onHumanVisionDepthToggle = { humanVisionDepthEnabled = !humanVisionDepthEnabled },
             videoStabilizationMode = state.videoConfig.stabilizationMode,
             videoActionModeAvailable =
                 state.videoCapabilities.availableStabilizationModes.contains(VideoStabilizationMode.ENHANCED) &&
