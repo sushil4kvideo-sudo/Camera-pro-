@@ -111,6 +111,11 @@ fun CameraTopSheet(
     onHumanVisionDepthToggle: () -> Unit,
     humanVisionDepthIntensity: Float,
     onHumanVisionDepthIntensityChange: (Float) -> Unit,
+    humanVisionAiDepthReady: Boolean,
+    humanVisionAiDepthDownloading: Boolean,
+    humanVisionAiDepthProgress: Float?,
+    humanVisionAiDepthFailed: Boolean,
+    onHumanVisionAiDepthDownload: () -> Unit,
     videoStabilizationMode: VideoStabilizationMode,
     videoActionModeAvailable: Boolean,
     onVideoStabilizationModeChange: (VideoStabilizationMode) -> Unit,
@@ -732,6 +737,64 @@ fun CameraTopSheet(
                                 color = Color.White.copy(alpha = 0.58f),
                                 fontSize = 10.sp
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "AI RELATIVE DEPTH · DEPTH ANYTHING V2",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = when {
+                                            humanVisionAiDepthReady -> "AI depth map active · temporal stabilization ON"
+                                            humanVisionAiDepthDownloading -> "Downloading and verifying model…"
+                                            humanVisionAiDepthFailed -> "Download failed · local multi-scale engine remains active"
+                                            else -> "Local multi-scale engine active · AI model optional"
+                                        },
+                                        color = Color.White.copy(alpha = 0.62f),
+                                        fontSize = 9.sp,
+                                    )
+                                }
+                                if (!humanVisionAiDepthReady && !humanVisionAiDepthDownloading) {
+                                    TextButton(
+                                        onClick = onHumanVisionAiDepthDownload,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    ) {
+                                        Text(
+                                            text = if (humanVisionAiDepthFailed) "RETRY" else "GET AI",
+                                            color = AccentColor,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                            if (humanVisionAiDepthDownloading) {
+                                val progress = humanVisionAiDepthProgress
+                                if (progress != null) {
+                                    LinearProgressIndicator(
+                                        progress = { progress.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                                Text(
+                                    text = progress?.let { "${(it.coerceIn(0f, 1f) * 100f).toInt()}% · approximately 95 MB" }
+                                        ?: "Model download · approximately 95 MB",
+                                    color = Color.White.copy(alpha = 0.58f),
+                                    fontSize = 9.sp,
+                                )
+                            }
                         }
                     }
 
