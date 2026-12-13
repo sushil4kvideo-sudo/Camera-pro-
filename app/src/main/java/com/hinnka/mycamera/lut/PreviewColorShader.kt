@@ -41,6 +41,8 @@ internal object PreviewColorShader {
             uniform bool uVideoLogEnabled;
             uniform bool uHumanVisionDepthEnabled;
             uniform float uHumanVisionDepthIntensity;
+            uniform sampler2D uHumanVisionDepthTexture;
+            uniform bool uHumanVisionDepthMapAvailable;
             uniform int uVideoLogCurve;
             uniform int uVideoColorSpace;
 
@@ -231,19 +233,50 @@ internal object PreviewColorShader {
                     1.0
                 );
 
-                // Soft skin-colour guard reduces aggressive local colour shaping on faces.
+                // Optional Depth Anything V2 relative-depth guidance. The map is generated
+                // from the same EIS-aligned preview image at low cadence and temporally
+                // filtered before upload. It augments, rather than replaces, image-space cues.
+                float aiNearField = 0.0;
+                float aiDepthBoundary = 0.0;
+                if (uHumanVisionDepthMapAvailable) {
+                    vec2 depthUv = vec2(uv.x, 1.0 - uv.y);
+                    vec2 depthTexel = 1.0 / vec2(textureSize(uHumanVisionDepthTexture, 0));
+                    float centerDepth = texture(uHumanVisionDepthTexture, depthUv).r;
+                    float depthL = texture(uHumanVisionDepthTexture, clamp(depthUv - vec2(depthTexel.x, 0.0), 0.0, 1.0)).r;
+                    float depthR = texture(uHumanVisionDepthTexture, clamp(depthUv + vec2(depthTexel.x, 0.0), 0.0, 1.0)).r;
+                    float depthU = texture(uHumanVisionDepthTexture, clamp(depthUv + vec2(0.0, depthTexel.y), 0.0, 1.0)).r;
+                    float depthD = texture(uHumanVisionDepthTexture, clamp(depthUv - vec2(0.0, depthTexel.y), 0.0, 1.0)).r;
+                    float depthGradient = max(abs(depthR - depthL), abs(depthU - depthD));
+                    aiDepthBoundary = smoothstep(0.012, 0.095, depthGradient);
+                    aiNearField = smoothstep(0.20, 0.82, centerDepth);
+                    nearStructure = clamp(
+                        nearStructure * 0.38 +
+                        aiNearField * 0.38 +
+                        aiDepthBoundary * 0.24,
+                        0.0,
+                        1.0
+                    );
+                    distantFieldMask *= 1.0 - aiNearField * 0.58;
+                }
+
+                // A restrained skin guard retains natural faces without suppressing the
+                // depth effect. Full strength is fixed at ON: this control has no intensity UI.
                 float skinWarmth = smoothstep(0.018, 0.105, base.r - base.g);
                 float skinHueBand = smoothstep(-0.015, 0.105, base.g - base.b);
                 float skinBrightnessGuard = 1.0 - smoothstep(0.76, 0.94, max(base.r, max(base.g, base.b)));
                 float skinProtection = clamp(skinWarmth * skinHueBand * skinBrightnessGuard, 0.0, 1.0);
 
-                float chromaExpansion = 0.095 * nearStructure * midtoneMask;
-                float atmosphericRecession = 0.020 * distantFieldMask * midtoneMask;
+                // Make the effect decisively visible: foreground structure keeps more chroma,
+                // while low-detail distant regions get atmospheric chroma compression.
+                // No RGB/luma tone curve is used; exposure, contrast, black and white levels
+                // remain untouched at every pixel.
+                float chromaExpansion = 0.32 * nearStructure * midtoneMask;
+                float atmosphericRecession = 0.15 * distantFieldMask * midtoneMask;
                 float requestedScale = 1.0 + uHumanVisionDepthIntensity *
                     (chromaExpansion - atmosphericRecession);
-                requestedScale = mix(requestedScale, 1.0, skinProtection * 0.72);
+                requestedScale = mix(requestedScale, 1.0, skinProtection * 0.28);
 
-                // Keep every RGB channel inside display gamut without clipping or changing Y.
+                // Bound the chroma expansion before adding a zero-luma warm/cool depth axis.
                 float scaleLimit = 1000.0;
                 if (baseChroma.r > 0.00001) scaleLimit = min(scaleLimit, (1.0 - baseY) / baseChroma.r);
                 else if (baseChroma.r < -0.00001) scaleLimit = min(scaleLimit, baseY / -baseChroma.r);
@@ -255,7 +288,25 @@ internal object PreviewColorShader {
                 float safeScale = requestedScale <= 1.0
                     ? requestedScale
                     : min(requestedScale, max(1.0, scaleLimit));
-                return vec3(baseY) + baseChroma * safeScale;
+                vec3 enhancedChroma = baseChroma * safeScale;
+
+                // The axis is orthogonal to Rec.709 luma (dot(axis, W) ~= 0).
+                // Near detail shifts slightly warm; low-detail distant regions shift cool.
+                vec3 zeroLumaDepthAxis = vec3(0.18, -0.04594, -0.075);
+                float depthHueCue = uHumanVisionDepthIntensity * midtoneMask *
+                    (nearStructure * 0.24 - distantFieldMask * 0.18);
+                depthHueCue = mix(depthHueCue, 0.0, skinProtection * 0.45);
+                enhancedChroma += zeroLumaDepthAxis * depthHueCue;
+
+                // Gamut-limit the combined chroma vector without clipping RGB or changing Y.
+                float gamutScale = 1000.0;
+                if (enhancedChroma.r > 0.00001) gamutScale = min(gamutScale, (1.0 - baseY) / enhancedChroma.r);
+                else if (enhancedChroma.r < -0.00001) gamutScale = min(gamutScale, baseY / -enhancedChroma.r);
+                if (enhancedChroma.g > 0.00001) gamutScale = min(gamutScale, (1.0 - baseY) / enhancedChroma.g);
+                else if (enhancedChroma.g < -0.00001) gamutScale = min(gamutScale, baseY / -enhancedChroma.g);
+                if (enhancedChroma.b > 0.00001) gamutScale = min(gamutScale, (1.0 - baseY) / enhancedChroma.b);
+                else if (enhancedChroma.b < -0.00001) gamutScale = min(gamutScale, baseY / -enhancedChroma.b);
+                return vec3(baseY) + enhancedChroma * min(1.0, gamutScale);
             }
 
             void main() {
