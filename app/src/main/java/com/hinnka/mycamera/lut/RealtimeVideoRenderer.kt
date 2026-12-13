@@ -211,6 +211,7 @@ class RealtimeVideoRenderer(
     private var initialized = false
     @Volatile private var humanVisionDepthEnabled = false
     @Volatile private var humanVisionDepthIntensity = 1f
+    private val humanVisionDepthTexture = HumanVisionDepthTexture()
     private val mgcStabilizationEnabled: Boolean
         get() = enhancedStabilizationEnabled || positionLockEnabled
     private val cameraFramePending = AtomicBoolean(false)
@@ -376,6 +377,10 @@ class RealtimeVideoRenderer(
     fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
         humanVisionDepthEnabled = enabled
         humanVisionDepthIntensity = intensity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+    }
+
+    fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        humanVisionDepthTexture.setDepthMap(depthMap)
     }
 
     fun setCameraInputHlg10Source(enabled: Boolean) {
@@ -1335,6 +1340,13 @@ class RealtimeVideoRenderer(
         )
         GLES30.glUniform1i(locations.uLutTextureLocation, 1)
 
+        val hasDepthMap = humanVisionDepthTexture.bindAndUpload(textureUnit = 5)
+        GLES30.glUniform1i(locations.uHumanVisionDepthTextureLocation, 5)
+        GLES30.glUniform1i(
+            locations.uHumanVisionDepthMapAvailableLocation,
+            if (applyHumanVisionDepth && hasDepthMap) 1 else 0,
+        )
+
         GLES30.glUniformMatrix4fv(locations.uMVPMatrixLocation, 1, false, mvpMatrix, 0)
         GLES30.glUniformMatrix4fv(locations.uSTMatrixLocation, 1, false, sourceStMatrix, 0)
         GLES30.glUniform4f(
@@ -2020,6 +2032,7 @@ class RealtimeVideoRenderer(
         filmGrainGl.release()
         mgcEisHardwareBufferRenderer.release()
         mgcEisYuvRenderer.release()
+        humanVisionDepthTexture.release()
         colorProgramCache.release()
         basicToneTextures.release()
 
