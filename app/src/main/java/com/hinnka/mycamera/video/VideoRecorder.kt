@@ -156,6 +156,8 @@ class VideoRecorder(
     private var preferredAudioInputId: String = VIDEO_AUDIO_INPUT_AUTO
     private var requestedColorConfig: VideoEncoderColorRequest = VideoEncoderColorRequest()
     @Volatile private var requestedHumanVisionDepthEnabled: Boolean = false
+    @Volatile private var requestedHumanVisionDepthIntensity: Float = 1f
+    @Volatile private var requestedHumanVisionDepthMap: com.hinnka.mycamera.ml.RelativeDepthMap? = null
     @Volatile private var requestedCameraInputIsHlg10: Boolean = false
     private var preparedEncoderColorConfig: VideoEncoderColorConfig? = null
     private var requestedOutputSize = Size(1080, 1920)
@@ -613,6 +615,24 @@ class VideoRecorder(
             if (isRecording && !stopRequested) {
                 renderer?.setHumanVisionDepthEnabled(enabled)
             }
+        }
+    }
+
+    fun setHumanVisionDepthIntensity(intensity: Float) {
+        requestedHumanVisionDepthIntensity = intensity.coerceIn(0f, 1f)
+        if (!isRecording || stopRequested) return
+        scope.launch(renderDispatcher) {
+            if (isRecording && !stopRequested) {
+                renderer?.setHumanVisionDepthIntensity(requestedHumanVisionDepthIntensity)
+            }
+        }
+    }
+
+    fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        requestedHumanVisionDepthMap = depthMap
+        if (!isRecording || stopRequested) return
+        scope.launch(renderDispatcher) {
+            if (isRecording && !stopRequested) renderer?.setHumanVisionDepthMap(depthMap)
         }
     }
 
@@ -1166,6 +1186,8 @@ class VideoRecorder(
             videoLogProfile = requestedColorConfig.logProfile,
             cameraInputIsHlg10 = requestedCameraInputIsHlg10,
             humanVisionDepthEnabled = requestedHumanVisionDepthEnabled,
+            humanVisionDepthIntensity = requestedHumanVisionDepthIntensity,
+            humanVisionDepthMap = requestedHumanVisionDepthMap,
             mirrorHorizontally =
                 requestedFlipEncodedFrame && requestedOrientationHintDegrees % 180 == 0,
             mirrorVertically =
