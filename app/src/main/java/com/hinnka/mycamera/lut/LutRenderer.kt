@@ -599,6 +599,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     @Volatile
     var humanVisionDepthEnabled: Boolean = false
     @Volatile
+    var humanVisionDepthPreviewBypass: Boolean = false
+    @Volatile
     var humanVisionDepthIntensity: Float = 1f
     private val humanVisionDepthTexture = HumanVisionDepthTexture()
 
@@ -1059,7 +1061,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         GLES30.glUniform1i(locations.uVideoLogEnabledLocation, if (enableVideoLog && videoLogProfile.isEnabled) 1 else 0)
         GLES30.glUniform1i(
             locations.uHumanVisionDepthEnabledLocation,
-            if (applyHumanVisionDepth && humanVisionDepthEnabled && !videoLogProfile.isEnabled) 1 else 0
+            if (applyHumanVisionDepth && humanVisionDepthEnabled && !humanVisionDepthPreviewBypass && !videoLogProfile.isEnabled) 1 else 0
         )
         GLES30.glUniform1f(
             locations.uHumanVisionDepthIntensityLocation,
