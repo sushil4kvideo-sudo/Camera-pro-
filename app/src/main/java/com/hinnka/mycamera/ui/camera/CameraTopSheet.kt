@@ -107,6 +107,8 @@ fun CameraTopSheet(
     onVideoTorchToggle: () -> Unit,
     videoHdrEnabled: Boolean,
     onVideoHdrToggle: () -> Unit,
+    humanVisionDepthEnabled: Boolean,
+    onHumanVisionDepthToggle: () -> Unit,
     videoStabilizationMode: VideoStabilizationMode,
     videoActionModeAvailable: Boolean,
     onVideoStabilizationModeChange: (VideoStabilizationMode) -> Unit,
@@ -636,6 +638,15 @@ fun CameraTopSheet(
                             leadingIcon = { tint -> VideoHdrMenuGlyph(tint) },
                             checked = videoHdrEnabled,
                             onClick = onVideoHdrToggle,
+                            modifier = itemModifier
+                        )
+                        VideoMenuToggleTile(
+                            title = "HVDE",
+                            leadingIcon = { tint ->
+                                Icon(AppIcons.Layers, contentDescription = "Human Vision Depth Engine", tint = tint, modifier = Modifier.size(20.dp))
+                            },
+                            checked = humanVisionDepthEnabled,
+                            onClick = onHumanVisionDepthToggle,
                             modifier = itemModifier
                         )
                         VideoMenuToggleTile(
