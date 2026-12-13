@@ -58,6 +58,8 @@ class RealtimeVideoRenderer(
     positionLockCropZoom: Float = POSITION_LOCK_CROP_ZOOM,
     cameraInputIsHlg10: Boolean = false,
     humanVisionDepthEnabled: Boolean = false,
+    humanVisionDepthIntensity: Float = 1f,
+    humanVisionDepthMap: com.hinnka.mycamera.ml.RelativeDepthMap? = null,
     dualCaptureInputSize: Size? = null,
     dualCaptureSensorOrientationDegrees: Int = 0,
     dualCaptureLayout: DualCaptureLayout = DualCaptureLayout.PICTURE_IN_PICTURE,
@@ -110,6 +112,7 @@ class RealtimeVideoRenderer(
     private val appContext = context.applicationContext
     @Volatile private var cameraInputAlreadyHlg10 = cameraInputIsHlg10
     @Volatile private var currentHumanVisionDepthEnabled = humanVisionDepthEnabled
+    @Volatile private var currentHumanVisionDepthIntensity = humanVisionDepthIntensity.coerceIn(0f, 1f)
     private val layers = colorLayers
         .map { layer ->
             LayerResources(
@@ -127,6 +130,7 @@ class RealtimeVideoRenderer(
         }
     private val colorProgramCache = PreviewColorProgramCache()
     private val basicToneTextures = BasicToneGlTextures()
+    private val humanVisionDepthTexture = HumanVisionDepthTexture().apply { setDepthMap(humanVisionDepthMap) }
     private val filmGrainGl = FilmGrainGl(TAG)
     private val clarityGlPass = ClarityGlPass(TAG)
     private val mgcEisHardwareBufferRenderer = MgcEisHardwareBufferRenderer(TAG)
@@ -247,6 +251,14 @@ class RealtimeVideoRenderer(
     /** Changes only the final color shader uniform; the EGL/EIS/encoder session stays alive. */
     fun setHumanVisionDepthEnabled(enabled: Boolean) {
         currentHumanVisionDepthEnabled = enabled
+    }
+
+    fun setHumanVisionDepthIntensity(intensity: Float) {
+        currentHumanVisionDepthIntensity = intensity.coerceIn(0f, 1f)
+    }
+
+    fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        humanVisionDepthTexture.setDepthMap(depthMap)
     }
 
     fun setSwitchableCameraInputActive(active: Boolean) {
@@ -1331,6 +1343,11 @@ class RealtimeVideoRenderer(
             if (lutEnabled) layer.lutTextureId else 0,
         )
         GLES30.glUniform1i(locations.uLutTextureLocation, 1)
+
+        val hasDepthMap = humanVisionDepthTexture.bindAndUpload(textureUnit = 5)
+        GLES30.glUniform1i(locations.uHumanVisionDepthTextureLocation, 5)
+        GLES30.glUniform1i(locations.uHumanVisionDepthMapAvailableLocation, if (hasDepthMap) 1 else 0)
+        GLES30.glUniform1f(locations.uHumanVisionDepthIntensityLocation, currentHumanVisionDepthIntensity)
 
         GLES30.glUniformMatrix4fv(locations.uMVPMatrixLocation, 1, false, mvpMatrix, 0)
         GLES30.glUniformMatrix4fv(locations.uSTMatrixLocation, 1, false, sourceStMatrix, 0)
