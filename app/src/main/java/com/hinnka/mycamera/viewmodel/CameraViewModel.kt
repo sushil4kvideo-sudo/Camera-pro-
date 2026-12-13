@@ -945,10 +945,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.setHumanVisionDepthMap(depthMap)
     }
 
-    fun setHumanVisionDepthPreviewBypass(bypass: Boolean) {
-        glSurfaceView?.setHumanVisionDepthPreviewBypass(bypass)
-    }
-
     fun getMergedRecipeParams(
         recipe: ColorRecipeParams? = null,
         forVideo: Boolean = state.value.captureMode == CaptureMode.VIDEO,
