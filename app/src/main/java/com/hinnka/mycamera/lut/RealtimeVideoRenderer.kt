@@ -209,6 +209,8 @@ class RealtimeVideoRenderer(
     private var textureCoordinateBuffer: FloatBuffer? = null
     private var indexBuffer: ShortBuffer? = null
     private var initialized = false
+    @Volatile private var humanVisionDepthEnabled = false
+    @Volatile private var humanVisionDepthIntensity = 1f
     private val mgcStabilizationEnabled: Boolean
         get() = enhancedStabilizationEnabled || positionLockEnabled
     private val cameraFramePending = AtomicBoolean(false)
@@ -369,6 +371,11 @@ class RealtimeVideoRenderer(
     fun updateCreativeRecipeParams(params: ColorRecipeParams) {
         layers.last().params = params
         PLog.i(TAG, "Live recording recipe updated")
+    }
+
+    fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
+        humanVisionDepthEnabled = enabled
+        humanVisionDepthIntensity = intensity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
     }
 
     fun setCameraInputHlg10Source(enabled: Boolean) {
@@ -698,6 +705,7 @@ class RealtimeVideoRenderer(
             ),
             enableVideoLog = videoLogProfile.isEnabled && !cameraInputAlreadyHlg10,
             presentationTimeNs = timestampNs,
+            applyHumanVisionDepth = layers.size == 1,
             viewport = resolvePrimaryViewport(),
         )
 
@@ -721,6 +729,7 @@ class RealtimeVideoRenderer(
                     mvpMatrix = identityMatrix,
                     enableVideoLog = false,
                     presentationTimeNs = timestampNs,
+                    applyHumanVisionDepth = isLast,
                 )
             }
         }
@@ -1290,6 +1299,7 @@ class RealtimeVideoRenderer(
         mvpMatrix: FloatArray,
         enableVideoLog: Boolean,
         presentationTimeNs: Long,
+        applyHumanVisionDepth: Boolean = false,
         viewport: IntArray? = null,
     ) {
         val lutEnabled = layer.lutConfig != null && layer.lutTextureId != 0
@@ -1354,6 +1364,19 @@ class RealtimeVideoRenderer(
         GLES30.glUniform1i(
             locations.uVideoLogEnabledLocation,
             if (enableVideoLog && videoLogProfile.isEnabled) 1 else 0,
+        )
+        GLES30.glUniform1i(
+            locations.uHumanVisionDepthEnabledLocation,
+            if (
+                applyHumanVisionDepth &&
+                humanVisionDepthEnabled &&
+                !videoLogProfile.isEnabled &&
+                !cameraInputAlreadyHlg10
+            ) 1 else 0,
+        )
+        GLES30.glUniform1f(
+            locations.uHumanVisionDepthIntensityLocation,
+            humanVisionDepthIntensity.coerceIn(0f, 1f),
         )
         GLES30.glUniform1i(
             locations.uVideoLogCurveLocation,

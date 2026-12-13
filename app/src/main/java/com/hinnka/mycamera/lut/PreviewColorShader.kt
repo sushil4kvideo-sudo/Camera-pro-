@@ -39,6 +39,8 @@ internal object PreviewColorShader {
             uniform int uLutCurve;
             uniform int uLutColorSpace;
             uniform bool uVideoLogEnabled;
+            uniform bool uHumanVisionDepthEnabled;
+            uniform float uHumanVisionDepthIntensity;
             uniform int uVideoLogCurve;
             uniform int uVideoColorSpace;
 
@@ -154,6 +156,106 @@ internal object PreviewColorShader {
                 vec4 sampled = texture(uCameraTexture, uv);
                 ${if (variant.includeEnginePreview) "sampled.rgb = sampleEnginePreview(sampled.rgb);" else ""}
                 return sampled;
+            }
+
+            // Human Vision Depth Engine: real-time, multi-scale monocular depth cues.
+            // This is not a metric depth map. It combines fine/coarse edge agreement,
+            // chroma boundaries and local texture statistics from the current YUV-derived frame.
+            // Only chroma is shaped; the output Rec.709 luma of each pixel is preserved exactly.
+            vec3 applyHumanVisionDepth(vec3 displayColor, vec2 uv) {
+                vec3 base = clamp(displayColor, 0.0, 1.0);
+                float baseY = getLuma(base);
+                vec3 baseChroma = base - vec3(baseY);
+
+                vec2 pixel = max(uTexelSize, vec2(1.0 / 8192.0));
+                vec2 fineStep = pixel * 1.35;
+                vec2 coarseStep = pixel * 3.75;
+                vec2 minUv = pixel * 0.5;
+                vec2 maxUv = vec2(1.0) - minUv;
+
+                vec3 fineL = samplePreviewSource(clamp(uv - vec2(fineStep.x, 0.0), minUv, maxUv)).rgb;
+                vec3 fineR = samplePreviewSource(clamp(uv + vec2(fineStep.x, 0.0), minUv, maxUv)).rgb;
+                vec3 fineU = samplePreviewSource(clamp(uv + vec2(0.0, fineStep.y), minUv, maxUv)).rgb;
+                vec3 fineD = samplePreviewSource(clamp(uv - vec2(0.0, fineStep.y), minUv, maxUv)).rgb;
+
+                vec3 coarseL = samplePreviewSource(clamp(uv - vec2(coarseStep.x, 0.0), minUv, maxUv)).rgb;
+                vec3 coarseR = samplePreviewSource(clamp(uv + vec2(coarseStep.x, 0.0), minUv, maxUv)).rgb;
+                vec3 coarseU = samplePreviewSource(clamp(uv + vec2(0.0, coarseStep.y), minUv, maxUv)).rgb;
+                vec3 coarseD = samplePreviewSource(clamp(uv - vec2(0.0, coarseStep.y), minUv, maxUv)).rgb;
+
+                float fineGX = getLuma(fineR) - getLuma(fineL);
+                float fineGY = getLuma(fineU) - getLuma(fineD);
+                float coarseGX = getLuma(coarseR) - getLuma(coarseL);
+                float coarseGY = getLuma(coarseU) - getLuma(coarseD);
+                float fineEdge = length(vec2(fineGX, fineGY));
+                float coarseEdge = length(vec2(coarseGX, coarseGY));
+
+                float fineVariation = (
+                    abs(getLuma(fineL) - baseY) +
+                    abs(getLuma(fineR) - baseY) +
+                    abs(getLuma(fineU) - baseY) +
+                    abs(getLuma(fineD) - baseY)
+                ) * 0.25;
+                float coarseVariation = (
+                    abs(getLuma(coarseL) - baseY) +
+                    abs(getLuma(coarseR) - baseY) +
+                    abs(getLuma(coarseU) - baseY) +
+                    abs(getLuma(coarseD) - baseY)
+                ) * 0.25;
+
+                vec3 coarseAverage = (coarseL + coarseR + coarseU + coarseD) * 0.25;
+                vec3 coarseChroma = coarseAverage - vec3(getLuma(coarseAverage));
+                float chromaBoundary = length(baseChroma - coarseChroma);
+
+                float scaleAgreement = 1.0 - smoothstep(0.018, 0.13, abs(fineEdge - coarseEdge));
+                float fineEdgeMask = smoothstep(0.008, 0.070, fineEdge) *
+                    mix(0.70, 1.0, scaleAgreement);
+                float surfaceDetailMask = smoothstep(0.004, 0.048, fineVariation) *
+                    (1.0 - smoothstep(0.11, 0.24, fineVariation));
+                float colourBoundaryMask = smoothstep(0.007, 0.070, chromaBoundary);
+                float midtoneMask = smoothstep(0.035, 0.19, baseY) *
+                    (1.0 - smoothstep(0.82, 0.97, baseY));
+
+                // Low-frequency, low-detail regions get a very small atmospheric colour
+                // recession cue. It does not blur the frame or alter its luminance.
+                float distantFieldMask =
+                    (1.0 - smoothstep(0.010, 0.050, fineVariation)) *
+                    (1.0 - smoothstep(0.008, 0.042, coarseEdge)) *
+                    (1.0 - colourBoundaryMask * 0.55);
+
+                float nearStructure = clamp(
+                    fineEdgeMask * 0.42 +
+                    surfaceDetailMask * 0.25 +
+                    colourBoundaryMask * 0.48,
+                    0.0,
+                    1.0
+                );
+
+                // Soft skin-colour guard reduces aggressive local colour shaping on faces.
+                float skinWarmth = smoothstep(0.018, 0.105, base.r - base.g);
+                float skinHueBand = smoothstep(-0.015, 0.105, base.g - base.b);
+                float skinBrightnessGuard = 1.0 - smoothstep(0.76, 0.94, max(base.r, max(base.g, base.b)));
+                float skinProtection = clamp(skinWarmth * skinHueBand * skinBrightnessGuard, 0.0, 1.0);
+
+                float chromaExpansion = 0.095 * nearStructure * midtoneMask;
+                float atmosphericRecession = 0.020 * distantFieldMask * midtoneMask;
+                float requestedScale = 1.0 + uHumanVisionDepthIntensity *
+                    (chromaExpansion - atmosphericRecession);
+                requestedScale = mix(requestedScale, 1.0, skinProtection * 0.72);
+
+                // Keep every RGB channel inside display gamut without clipping or changing Y.
+                float scaleLimit = 1000.0;
+                if (baseChroma.r > 0.00001) scaleLimit = min(scaleLimit, (1.0 - baseY) / baseChroma.r);
+                else if (baseChroma.r < -0.00001) scaleLimit = min(scaleLimit, baseY / -baseChroma.r);
+                if (baseChroma.g > 0.00001) scaleLimit = min(scaleLimit, (1.0 - baseY) / baseChroma.g);
+                else if (baseChroma.g < -0.00001) scaleLimit = min(scaleLimit, baseY / -baseChroma.g);
+                if (baseChroma.b > 0.00001) scaleLimit = min(scaleLimit, (1.0 - baseY) / baseChroma.b);
+                else if (baseChroma.b < -0.00001) scaleLimit = min(scaleLimit, baseY / -baseChroma.b);
+
+                float safeScale = requestedScale <= 1.0
+                    ? requestedScale
+                    : min(requestedScale, max(1.0, scaleLimit));
+                return vec3(baseY) + baseChroma * safeScale;
             }
 
             void main() {
@@ -416,7 +518,14 @@ internal object PreviewColorShader {
                 """ else ""}
 
                 ${if (variant.includeVideoArtEffects) "color.rgb = applyVideoArtEffect(color.rgb, vTexCoord, uVideoArtEffect, uArtTime);" else ""}
-                fragColor = vec4(clamp(sanitizeColor(color.rgb), 0.0, 1.0), color.a);
+                vec3 outputColor = clamp(sanitizeColor(color.rgb), 0.0, 1.0);
+                if (uHumanVisionDepthEnabled && !uVideoLogEnabled) {
+                    outputColor = applyHumanVisionDepth(
+                        outputColor,
+                        uvCoord
+                    );
+                }
+                fragColor = vec4(outputColor, color.a);
             }
         """.trimIndent().trimStart()
     }

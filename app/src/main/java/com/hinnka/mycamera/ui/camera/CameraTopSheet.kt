@@ -107,6 +107,10 @@ fun CameraTopSheet(
     onVideoTorchToggle: () -> Unit,
     videoHdrEnabled: Boolean,
     onVideoHdrToggle: () -> Unit,
+    humanVisionDepthEnabled: Boolean,
+    onHumanVisionDepthToggle: () -> Unit,
+    humanVisionDepthIntensity: Float,
+    onHumanVisionDepthIntensityChange: (Float) -> Unit,
     videoStabilizationMode: VideoStabilizationMode,
     videoActionModeAvailable: Boolean,
     onVideoStabilizationModeChange: (VideoStabilizationMode) -> Unit,
@@ -639,6 +643,15 @@ fun CameraTopSheet(
                             modifier = itemModifier
                         )
                         VideoMenuToggleTile(
+                            title = "HVDE",
+                            leadingIcon = { tint ->
+                                Icon(AppIcons.Layers, contentDescription = "Human Vision Depth Engine", tint = tint, modifier = Modifier.size(21.dp))
+                            },
+                            checked = humanVisionDepthEnabled,
+                            onClick = onHumanVisionDepthToggle,
+                            modifier = itemModifier
+                        )
+                        VideoMenuToggleTile(
                             title = "ACTION",
                             leadingIcon = { tint ->
                                 Icon(AppIcons.DirectionsWalk, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
@@ -675,6 +688,51 @@ fun CameraTopSheet(
                             onClick = onVideoDualCaptureClick,
                             modifier = itemModifier
                         )
+                    }
+
+                    AnimatedVisibility(
+                        visible = humanVisionDepthEnabled,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        VideoSettingExpandedPanel {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "HUMAN VISION DEPTH",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Multi-scale colour, edge and surface separation",
+                                        color = Color.White.copy(alpha = 0.62f),
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                Text(
+                                    text = "${(humanVisionDepthIntensity.coerceIn(0f, 1f) * 100f).toInt()}%",
+                                    color = AccentColor,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Slider(
+                                value = humanVisionDepthIntensity.coerceIn(0f, 1f),
+                                onValueChange = { onHumanVisionDepthIntensityChange(it.coerceIn(0f, 1f)) },
+                                valueRange = 0f..1f,
+                                steps = 19
+                            )
+                            Text(
+                                text = "Per-pixel luminance locked • Global contrast and exposure untouched",
+                                color = Color.White.copy(alpha = 0.58f),
+                                fontSize = 10.sp
+                            )
+                        }
                     }
 
                     AnimatedVisibility(

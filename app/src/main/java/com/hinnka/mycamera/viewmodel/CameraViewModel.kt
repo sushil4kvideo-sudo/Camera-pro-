@@ -934,6 +934,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
+        val safeIntensity = intensity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+        glSurfaceView?.setHumanVisionDepthEnabled(enabled, safeIntensity)
+        cameraController.setHumanVisionDepthEnabled(enabled, safeIntensity)
+    }
+
     fun getMergedRecipeParams(
         recipe: ColorRecipeParams? = null,
         forVideo: Boolean = state.value.captureMode == CaptureMode.VIDEO,

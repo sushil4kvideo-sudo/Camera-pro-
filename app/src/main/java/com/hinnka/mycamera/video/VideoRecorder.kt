@@ -155,6 +155,8 @@ class VideoRecorder(
     private var requestedRecordingTreeUri: String? = null
     private var preferredAudioInputId: String = VIDEO_AUDIO_INPUT_AUTO
     private var requestedColorConfig: VideoEncoderColorRequest = VideoEncoderColorRequest()
+    @Volatile private var requestedHumanVisionDepthEnabled: Boolean = false
+    @Volatile private var requestedHumanVisionDepthIntensity: Float = 1f
     @Volatile private var requestedCameraInputIsHlg10: Boolean = false
     private var preparedEncoderColorConfig: VideoEncoderColorConfig? = null
     private var requestedOutputSize = Size(1080, 1920)
@@ -1142,6 +1144,16 @@ class VideoRecorder(
         preferredAudioInputId = audioInputId.ifBlank { VIDEO_AUDIO_INPUT_AUTO }
     }
 
+    fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
+        requestedHumanVisionDepthEnabled = enabled
+        requestedHumanVisionDepthIntensity =
+            intensity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+        renderer?.setHumanVisionDepthEnabled(
+            requestedHumanVisionDepthEnabled,
+            requestedHumanVisionDepthIntensity,
+        )
+    }
+
     private fun initializeRealtimeRenderer() {
         val encoderSurface = inputSurface ?: throw IllegalStateException("Video encoder input surface is not prepared")
         val encoderColorConfig = preparedEncoderColorConfig ?: VideoEncoderColorConfig.sdrDisplay()
@@ -1178,6 +1190,10 @@ class VideoRecorder(
             cameraInputPanY = requestedCameraInputPanY,
             cameraInputRollDegrees = requestedCameraInputRollDegrees,
             watermarkLabel = if (sharedTimelineStreamName != null) MediaWatermark.SPECIAL_VIDEO else null,
+        )
+        realtimeRenderer.setHumanVisionDepthEnabled(
+            requestedHumanVisionDepthEnabled,
+            requestedHumanVisionDepthIntensity,
         )
         renderer = realtimeRenderer
         realtimeRenderer.initialize(

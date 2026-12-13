@@ -645,6 +645,12 @@ class CameraGLSurfaceView @JvmOverloads constructor(
         requestRender()
     }
 
+    fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
+        renderer.humanVisionDepthEnabled = enabled
+        renderer.humanVisionDepthIntensity = intensity.coerceIn(0f, 1f)
+        requestRender()
+    }
+
     fun setCaptureMode(mode: CaptureMode) {
         if (currentCaptureMode == mode) return
         currentCaptureMode = mode

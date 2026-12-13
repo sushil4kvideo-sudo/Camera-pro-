@@ -596,6 +596,10 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     var livePhotoRecorder: LivePhotoRecorder? = null
     @Volatile
     var videoLogProfile: VideoLogProfile = VideoLogProfile.OFF
+    @Volatile
+    var humanVisionDepthEnabled: Boolean = false
+    @Volatile
+    var humanVisionDepthIntensity: Float = 1f
 
     // 预览帧捕获请求仅在 GL 线程中写入和消费。
     private val pendingPreviewCaptureRequests = ArrayDeque<PreviewCaptureRequest>()
@@ -1000,6 +1004,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         curveTextureId: Int,
         curveEnabled: Boolean,
         enableVideoLog: Boolean,
+        applyHumanVisionDepth: Boolean = false,
     ) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targetFboId)
         GLES30.glViewport(0, 0, width, height)
@@ -1038,6 +1043,14 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             LutShaderMappings.colorSpaceId(lutConfig?.colorSpace ?: ColorSpace.SRGB)
         )
         GLES30.glUniform1i(locations.uVideoLogEnabledLocation, if (enableVideoLog && videoLogProfile.isEnabled) 1 else 0)
+        GLES30.glUniform1i(
+            locations.uHumanVisionDepthEnabledLocation,
+            if (applyHumanVisionDepth && humanVisionDepthEnabled && !videoLogProfile.isEnabled) 1 else 0
+        )
+        GLES30.glUniform1f(
+            locations.uHumanVisionDepthIntensityLocation,
+            humanVisionDepthIntensity.coerceIn(0f, 1f)
+        )
         GLES30.glUniform1i(locations.uVideoLogCurveLocation, LutShaderMappings.transferCurveId(videoLogProfile.logCurve))
         GLES30.glUniform1i(locations.uVideoColorSpaceLocation, LutShaderMappings.colorSpaceId(videoLogProfile.colorSpace))
         GLES30.glUniform1i(locations.uVideoArtEffectLocation, VideoArtEffect.fromKey(params.videoArtEffect).shaderValue)
@@ -1364,7 +1377,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                 height = currentHeight,
                 targetMvpMatrix = currentPreviewMvpMatrix(),
                 preferBaselineLayer = hasDualLayer,
-                suppressBaselineLayer = suppressBaselineLayerForVideoLog
+                suppressBaselineLayer = suppressBaselineLayerForVideoLog,
+                applyHumanVisionDepth = !hasDualLayer,
             )
 
             var currentTexId = fboTextureId
@@ -1397,6 +1411,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                     curveTextureId = curveTextureId,
                     curveEnabled = curveEnabled && curveTextureId != 0,
                     enableVideoLog = false,
+                    applyHumanVisionDepth = true,
                 )
                 currentTexId = stackTextureId
             }
@@ -1564,7 +1579,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                 width = viewportWidth,
                 height = viewportHeight,
                 targetMvpMatrix = currentPreviewMvpMatrix(),
-                suppressBaselineLayer = suppressBaselineLayerForVideoLog
+                suppressBaselineLayer = suppressBaselineLayerForVideoLog,
+                applyHumanVisionDepth = true,
             )
             capturePendingPreviewFrames(
                 finalDisplayTextureId = null,
@@ -2197,6 +2213,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         suppressBaselineLayer: Boolean = false,
         suppressCreativeLayer: Boolean = false,
         suppressCameraEngine: Boolean = false,
+        applyHumanVisionDepth: Boolean = false,
     ) {
         val plan = if (suppressCameraEngine) null else enginePreviewPlan
         if (plan != null && !enginePreview.prepare(plan)) return
@@ -2271,6 +2288,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             curveTextureId = layerCurveTextureId,
             curveEnabled = layerCurveEnabled,
             enableVideoLog = enableVideoLog,
+            applyHumanVisionDepth = applyHumanVisionDepth,
         )
 
         // 测光和直方图（按需）
