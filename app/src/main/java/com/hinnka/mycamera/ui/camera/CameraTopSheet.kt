@@ -113,6 +113,7 @@ fun CameraTopSheet(
     onHumanVisionDepthIntensityChange: (Float) -> Unit,
     humanVisionAiDepthReady: Boolean,
     humanVisionAiDepthDownloading: Boolean,
+    humanVisionAiDepthImporting: Boolean,
     humanVisionAiDepthProgress: Float?,
     humanVisionAiDepthFailed: Boolean,
     onHumanVisionAiDepthDownload: () -> Unit,
@@ -757,6 +758,7 @@ fun CameraTopSheet(
                                         text = when {
                                             humanVisionAiDepthReady -> "AI depth map active · temporal stabilization ON"
                                             humanVisionAiDepthDownloading -> "Downloading and verifying model…"
+                                            humanVisionAiDepthImporting -> "Installing model for on-device inference…"
                                             humanVisionAiDepthFailed -> "Download failed · local multi-scale engine remains active"
                                             else -> "Local multi-scale engine active · AI model optional"
                                         },
@@ -764,7 +766,7 @@ fun CameraTopSheet(
                                         fontSize = 9.sp,
                                     )
                                 }
-                                if (!humanVisionAiDepthReady && !humanVisionAiDepthDownloading) {
+                                if (!humanVisionAiDepthReady && !humanVisionAiDepthDownloading && !humanVisionAiDepthImporting) {
                                     TextButton(
                                         onClick = onHumanVisionAiDepthDownload,
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -778,9 +780,11 @@ fun CameraTopSheet(
                                     }
                                 }
                             }
-                            if (humanVisionAiDepthDownloading) {
+                            if (humanVisionAiDepthDownloading || humanVisionAiDepthImporting) {
                                 val progress = humanVisionAiDepthProgress
-                                if (progress != null) {
+                                if (humanVisionAiDepthImporting) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                } else if (progress != null) {
                                     LinearProgressIndicator(
                                         progress = { progress.coerceIn(0f, 1f) },
                                         modifier = Modifier.fillMaxWidth(),
@@ -789,7 +793,7 @@ fun CameraTopSheet(
                                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                 }
                                 Text(
-                                    text = progress?.let { "${(it.coerceIn(0f, 1f) * 100f).toInt()}% · approximately 95 MB" }
+                                    text = if (humanVisionAiDepthImporting) "Preparing on-device depth model…" else progress?.let { "${(it.coerceIn(0f, 1f) * 100f).toInt()}% · approximately 95 MB" }
                                         ?: "Model download · approximately 95 MB",
                                     color = Color.White.copy(alpha = 0.58f),
                                     fontSize = 9.sp,
