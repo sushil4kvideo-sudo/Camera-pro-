@@ -645,6 +645,14 @@ class CameraGLSurfaceView @JvmOverloads constructor(
         requestRender()
     }
 
+    /** Update the shared preview shader on the GL thread without rebuilding Camera2/EIS. */
+    fun setHumanVisionDepthEnabled(enabled: Boolean) {
+        queueEvent {
+            renderer.humanVisionDepthEnabled = enabled
+            requestRender()
+        }
+    }
+
     fun setCaptureMode(mode: CaptureMode) {
         if (currentCaptureMode == mode) return
         currentCaptureMode = mode
