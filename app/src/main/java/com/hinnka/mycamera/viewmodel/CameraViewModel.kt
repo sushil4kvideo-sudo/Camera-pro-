@@ -608,11 +608,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val presetPackageManager = PresetPackageManager(application, contentRepository)
 
     private val userPreferencesRepository = contentRepository.userPreferencesRepository
-    val applyHumanVisionDepthToRecording: StateFlow<Boolean> =
-        userPreferencesRepository.userPreferences
-            .map { it.applyHumanVisionDepthToRecording }
-            .distinctUntilChanged()
-            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private val oppoPhotoSettingsRepository = OppoPhotoSettingsRepository(application)
     val oppoPhotoSettings: StateFlow<OppoPhotoSettings> = oppoPhotoSettingsRepository.settings
     private val previewEyeFocusProcessor = PreviewEyeFocusProcessor(application)
@@ -657,11 +652,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 .map { it.timeAwareAwbEnabled }
                 .distinctUntilChanged()
                 .collect { enabled -> cameraController.setTimeAwareAwbEnabled(enabled) }
-        }
-        viewModelScope.launch {
-            applyHumanVisionDepthToRecording.collect { enabled ->
-                cameraController.setApplyHumanVisionDepthToRecording(enabled)
-            }
         }
     }
 
@@ -925,13 +915,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (!enabled) setVideoHdrEnabled(false)
     }
 
-    fun setApplyHumanVisionDepthToRecording(enabled: Boolean) {
-        cameraController.setApplyHumanVisionDepthToRecording(enabled)
-        viewModelScope.launch {
-            userPreferencesRepository.saveApplyHumanVisionDepthToRecording(enabled)
-        }
-    }
-
     fun setVideoHdrEnabled(enabled: Boolean) {
         if (state.value.videoRecordingState.isProcessing) return
         _videoHdrEnabled.value = enabled
@@ -955,10 +938,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.setLumoEnabled(enabled)
     }
 
-    fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
-        val safeIntensity = intensity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
-        glSurfaceView?.setHumanVisionDepthEnabled(enabled, safeIntensity)
-        cameraController.setHumanVisionDepthEnabled(enabled, safeIntensity)
+    fun setHumanVisionDepthEnabled(enabled: Boolean, @Suppress("UNUSED_PARAMETER") intensity: Float) {
+        glSurfaceView?.setHumanVisionDepthEnabled(enabled, 1f)
+        cameraController.setHumanVisionDepthEnabled(enabled, 1f)
     }
 
     fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {

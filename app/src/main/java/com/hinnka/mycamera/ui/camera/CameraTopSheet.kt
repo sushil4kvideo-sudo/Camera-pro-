@@ -111,10 +111,6 @@ fun CameraTopSheet(
     onLumoToggle: () -> Unit,
     humanVisionDepthEnabled: Boolean,
     onHumanVisionDepthToggle: () -> Unit,
-    humanVisionDepthIntensity: Float,
-    onHumanVisionDepthIntensityChange: (Float) -> Unit,
-    applyHumanVisionDepthToRecording: Boolean,
-    onApplyHumanVisionDepthToRecordingToggle: () -> Unit,
     videoStabilizationMode: VideoStabilizationMode,
     videoActionModeAvailable: Boolean,
     onVideoStabilizationModeChange: (VideoStabilizationMode) -> Unit,
@@ -711,42 +707,8 @@ fun CameraTopSheet(
                             },
                             checked = humanVisionDepthEnabled,
                             onClick = onHumanVisionDepthToggle,
-                            modifier = Modifier.width(68.dp).height(48.dp),
+                            modifier = itemModifier,
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Intensity · ${(humanVisionDepthIntensity * 100f).toInt()}%",
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Slider(
-                                value = humanVisionDepthIntensity.coerceIn(0f, 1f),
-                                onValueChange = onHumanVisionDepthIntensityChange,
-                                valueRange = 0f..1f,
-                                enabled = humanVisionDepthEnabled,
-                                modifier = Modifier.height(28.dp),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.width(116.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text(
-                                text = "Apply HVDE to recorded video",
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 9.sp,
-                                lineHeight = 10.sp,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                maxLines = 2,
-                            )
-                            Switch(
-                                checked = applyHumanVisionDepthToRecording,
-                                onCheckedChange = { onApplyHumanVisionDepthToRecordingToggle() },
-                                modifier = Modifier.height(28.dp),
-                            )
-                        }
                     }
 
                     AnimatedVisibility(

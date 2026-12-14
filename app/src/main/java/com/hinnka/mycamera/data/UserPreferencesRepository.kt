@@ -260,7 +260,6 @@ data class UserPreferences(
     val photoPreviewStabilizationEnabled: Boolean = false,
     val videoTorchEnabled: Boolean = false,
     val autoVideoHdrEnabled: Boolean = false,
-    val applyHumanVisionDepthToRecording: Boolean = false,
     val videoLensLockEnabled: Boolean = false,
     val videoWhiteBalanceLockEnabled: Boolean = false,
     val timeAwareAwbEnabled: Boolean = false,
@@ -555,8 +554,6 @@ class UserPreferencesRepository(private val context: Context) {
             booleanPreferencesKey("photo_preview_stabilization_enabled")
         private val VIDEO_TORCH_ENABLED = booleanPreferencesKey("video_torch_enabled")
         private val AUTO_VIDEO_HDR_ENABLED = booleanPreferencesKey("auto_video_hdr_enabled")
-        private val APPLY_HUMAN_VISION_DEPTH_TO_RECORDING =
-            booleanPreferencesKey("apply_human_vision_depth_to_recording")
         private val VIDEO_LENS_LOCK_ENABLED = booleanPreferencesKey("video_lens_lock_enabled")
         private val VIDEO_WHITE_BALANCE_LOCK_ENABLED = booleanPreferencesKey("video_white_balance_lock_enabled")
         private val TIME_AWARE_AWB_ENABLED = booleanPreferencesKey("time_aware_awb_enabled")
@@ -940,8 +937,6 @@ class UserPreferencesRepository(private val context: Context) {
                     preferences[PHOTO_PREVIEW_STABILIZATION_ENABLED] ?: false,
                 videoTorchEnabled = preferences[VIDEO_TORCH_ENABLED] ?: false,
                 autoVideoHdrEnabled = preferences[AUTO_VIDEO_HDR_ENABLED] ?: false,
-                applyHumanVisionDepthToRecording =
-                    preferences[APPLY_HUMAN_VISION_DEPTH_TO_RECORDING] ?: false,
                 videoLensLockEnabled = preferences[VIDEO_LENS_LOCK_ENABLED] ?: false,
                 videoWhiteBalanceLockEnabled = preferences[VIDEO_WHITE_BALANCE_LOCK_ENABLED] ?: false,
                 timeAwareAwbEnabled = preferences[TIME_AWARE_AWB_ENABLED] ?: false,
@@ -2476,12 +2471,6 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun saveAutoVideoHdrEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences -> preferences[AUTO_VIDEO_HDR_ENABLED] = enabled }
-    }
-
-    suspend fun saveApplyHumanVisionDepthToRecording(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[APPLY_HUMAN_VISION_DEPTH_TO_RECORDING] = enabled
-        }
     }
 
     suspend fun saveVideoTorchEnabled(enabled: Boolean) {

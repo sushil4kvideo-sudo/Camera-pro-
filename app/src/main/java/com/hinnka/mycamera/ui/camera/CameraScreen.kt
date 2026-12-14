@@ -375,8 +375,6 @@ fun CameraScreen(
     val currentRecipeParams by viewModel.currentRecipeParams.collectAsState()
     val currentVideoRecipeParams by viewModel.currentVideoRecipeParams.collectAsState()
     val videoHdrEnabled by viewModel.videoHdrEnabled.collectAsState()
-    val applyHumanVisionDepthToRecording by
-        viewModel.applyHumanVisionDepthToRecording.collectAsState()
     val humanVisionDepthModelFlow = remember(context) { DepthModelManager.observe(context) }
     val humanVisionDepthModelState by humanVisionDepthModelFlow.collectAsState()
     val humanVisionAiDepthReady = humanVisionDepthModelState is DepthModelDownloadState.Ready
@@ -447,16 +445,11 @@ fun CameraScreen(
     var videoEditPillBounds by remember { mutableStateOf<Rect?>(null) }
     var cameraGLSurfaceView by remember { mutableStateOf<CameraGLSurfaceView?>(null) }
     var humanVisionDepthEnabled by rememberSaveable { mutableStateOf(false) }
-    var humanVisionDepthIntensity by rememberSaveable { mutableFloatStateOf(0.3f) }
 
-    LaunchedEffect(
-        humanVisionDepthEnabled,
-        humanVisionDepthIntensity,
-        cameraGLSurfaceView,
-        state.captureMode,
-    ) {
+    LaunchedEffect(humanVisionDepthEnabled, cameraGLSurfaceView, state.captureMode) {
         val enabled = humanVisionDepthEnabled && state.captureMode == CaptureMode.VIDEO
-        viewModel.setHumanVisionDepthEnabled(enabled, humanVisionDepthIntensity.coerceIn(0f, 1f))
+        // HVDE runs at fixed full strength; no intensity control is exposed.
+        viewModel.setHumanVisionDepthEnabled(enabled, 1f)
         if (!enabled) viewModel.setHumanVisionDepthMap(null)
     }
 
@@ -3619,14 +3612,6 @@ fun CameraScreen(
             onLumoToggle = { lumoEnabled = !lumoEnabled },
             humanVisionDepthEnabled = humanVisionDepthEnabled,
             onHumanVisionDepthToggle = { humanVisionDepthEnabled = !humanVisionDepthEnabled },
-            humanVisionDepthIntensity = humanVisionDepthIntensity,
-            onHumanVisionDepthIntensityChange = {
-                humanVisionDepthIntensity = it.coerceIn(0f, 1f)
-            },
-            applyHumanVisionDepthToRecording = applyHumanVisionDepthToRecording,
-            onApplyHumanVisionDepthToRecordingToggle = {
-                viewModel.setApplyHumanVisionDepthToRecording(!applyHumanVisionDepthToRecording)
-            },
             videoStabilizationMode = state.videoConfig.stabilizationMode,
             videoActionModeAvailable =
                 state.videoCapabilities.availableStabilizationModes.contains(VideoStabilizationMode.ENHANCED) &&

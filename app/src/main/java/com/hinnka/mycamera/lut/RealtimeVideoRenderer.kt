@@ -212,7 +212,6 @@ class RealtimeVideoRenderer(
     @Volatile private var humanVisionDepthEnabled = false
     @Volatile private var lumoEnabled = false
     @Volatile private var humanVisionDepthIntensity = 1f
-    @Volatile private var applyHumanVisionDepthToRecording = false
     private val humanVisionDepthTexture = HumanVisionDepthTexture()
     private val mgcStabilizationEnabled: Boolean
         get() = enhancedStabilizationEnabled || positionLockEnabled
@@ -382,15 +381,11 @@ class RealtimeVideoRenderer(
 
     fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
         humanVisionDepthEnabled = enabled
-        humanVisionDepthIntensity = intensity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+        humanVisionDepthIntensity = 1f
     }
 
     fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
         humanVisionDepthTexture.setDepthMap(depthMap)
-    }
-
-    fun setApplyHumanVisionDepthToRecording(enabled: Boolean) {
-        applyHumanVisionDepthToRecording = enabled
     }
 
     fun setCameraInputHlg10Source(enabled: Boolean) {
@@ -720,7 +715,7 @@ class RealtimeVideoRenderer(
             ),
             enableVideoLog = videoLogProfile.isEnabled && !cameraInputAlreadyHlg10,
             presentationTimeNs = timestampNs,
-            applyHumanVisionDepth = layers.size == 1 && applyHumanVisionDepthToRecording,
+            applyHumanVisionDepth = layers.size == 1,
             viewport = resolvePrimaryViewport(),
         )
 
@@ -744,7 +739,7 @@ class RealtimeVideoRenderer(
                     mvpMatrix = identityMatrix,
                     enableVideoLog = false,
                     presentationTimeNs = timestampNs,
-                    applyHumanVisionDepth = isLast && applyHumanVisionDepthToRecording,
+                    applyHumanVisionDepth = isLast,
                 )
             }
         }

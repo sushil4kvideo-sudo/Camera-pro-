@@ -218,8 +218,10 @@ internal object PreviewColorShader {
                     (1.0 - smoothstep(0.008, 0.042, coarseEdge)) *
                     (1.0 - colourBoundaryMask * 0.55);
 
+                // Texture-based foreground fallback; avoid raw edge/chroma-boundary boosts
+                // because they can produce coloured outlines around high-contrast objects.
                 float nearStructure = clamp(
-                    surfaceDetailMask * 0.25,
+                    surfaceDetailMask * 0.68,
                     0.0,
                     1.0
                 );
@@ -228,22 +230,14 @@ internal object PreviewColorShader {
                 // from the same EIS-aligned preview image at low cadence and temporally
                 // filtered before upload. It augments, rather than replaces, image-space cues.
                 float aiNearField = 0.0;
-                float aiDepthBoundary = 0.0;
                 if (uHumanVisionDepthMapAvailable) {
                     vec2 depthUv = vec2(uv.x, 1.0 - uv.y);
-                    vec2 depthTexel = 1.0 / vec2(textureSize(uHumanVisionDepthTexture, 0));
                     float centerDepth = texture(uHumanVisionDepthTexture, depthUv).r;
-                    float depthL = texture(uHumanVisionDepthTexture, clamp(depthUv - vec2(depthTexel.x, 0.0), 0.0, 1.0)).r;
-                    float depthR = texture(uHumanVisionDepthTexture, clamp(depthUv + vec2(depthTexel.x, 0.0), 0.0, 1.0)).r;
-                    float depthU = texture(uHumanVisionDepthTexture, clamp(depthUv + vec2(0.0, depthTexel.y), 0.0, 1.0)).r;
-                    float depthD = texture(uHumanVisionDepthTexture, clamp(depthUv - vec2(0.0, depthTexel.y), 0.0, 1.0)).r;
-                    float depthGradient = max(abs(depthR - depthL), abs(depthU - depthD));
-                    aiDepthBoundary = smoothstep(0.012, 0.095, depthGradient);
                     aiNearField = smoothstep(0.20, 0.82, centerDepth);
+                    // Blend AI foreground confidence with local texture; don't boost depth-map
+                    // gradients, which can create bright/dark coloured outlines at object edges.
                     nearStructure = clamp(
-                        nearStructure * 0.38 +
-                        aiNearField * 0.38 +
-                        aiDepthBoundary * 0.24,
+                        nearStructure * 0.58 + aiNearField * 0.42,
                         0.0,
                         1.0
                     );
@@ -261,10 +255,10 @@ internal object PreviewColorShader {
                 // while low-detail distant regions get atmospheric chroma compression.
                 // No RGB/luma tone curve is used; exposure, contrast, black and white levels
                 // remain untouched at every pixel.
-                float chromaExpansion = uHumanVisionDepthMapAvailable
-                    ? 0.10 * aiNearField * midtoneMask
-                    : 0.0;
-                float atmosphericRecession = 0.15 * distantFieldMask * midtoneMask;
+                // Keep foreground/background separation visible without requiring the
+                // optional AI model. AI depth reinforces the same image-space cue.
+                float chromaExpansion = 0.24 * nearStructure * midtoneMask;
+                float atmosphericRecession = 0.18 * distantFieldMask * midtoneMask;
                 float requestedScale = 1.0 + uHumanVisionDepthIntensity *
                     (chromaExpansion - atmosphericRecession);
                 requestedScale = mix(requestedScale, 1.0, skinProtection * 0.28);
@@ -287,7 +281,7 @@ internal object PreviewColorShader {
                 // Near detail shifts slightly warm; low-detail distant regions shift cool.
                 vec3 zeroLumaDepthAxis = vec3(0.18, -0.04594, -0.075);
                 float depthHueCue = uHumanVisionDepthIntensity * midtoneMask *
-                    (nearStructure * 0.04 - distantFieldMask * 0.03);
+                    (nearStructure * 0.14 - distantFieldMask * 0.10);
                 depthHueCue = mix(depthHueCue, 0.0, skinProtection * 0.45);
                 enhancedChroma += zeroLumaDepthAxis * depthHueCue;
 

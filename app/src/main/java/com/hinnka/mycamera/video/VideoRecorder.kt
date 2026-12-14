@@ -158,7 +158,6 @@ class VideoRecorder(
     @Volatile private var requestedLumoEnabled: Boolean = false
     @Volatile private var requestedHumanVisionDepthEnabled: Boolean = false
     @Volatile private var requestedHumanVisionDepthIntensity: Float = 1f
-    @Volatile private var requestedApplyHumanVisionDepthToRecording: Boolean = false
     @Volatile private var requestedHumanVisionDepthMap: com.hinnka.mycamera.ml.RelativeDepthMap? = null
     @Volatile private var requestedCameraInputIsHlg10: Boolean = false
     private var preparedEncoderColorConfig: VideoEncoderColorConfig? = null
@@ -1154,17 +1153,11 @@ class VideoRecorder(
 
     fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
         requestedHumanVisionDepthEnabled = enabled
-        requestedHumanVisionDepthIntensity =
-            intensity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+        requestedHumanVisionDepthIntensity = 1f
         renderer?.setHumanVisionDepthEnabled(
             requestedHumanVisionDepthEnabled,
             requestedHumanVisionDepthIntensity,
         )
-    }
-
-    fun setApplyHumanVisionDepthToRecording(enabled: Boolean) {
-        requestedApplyHumanVisionDepthToRecording = enabled
-        renderer?.setApplyHumanVisionDepthToRecording(enabled)
     }
 
     fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
@@ -1213,9 +1206,6 @@ class VideoRecorder(
         realtimeRenderer.setHumanVisionDepthEnabled(
             requestedHumanVisionDepthEnabled,
             requestedHumanVisionDepthIntensity,
-        )
-        realtimeRenderer.setApplyHumanVisionDepthToRecording(
-            requestedApplyHumanVisionDepthToRecording,
         )
         realtimeRenderer.setHumanVisionDepthMap(requestedHumanVisionDepthMap)
         renderer = realtimeRenderer

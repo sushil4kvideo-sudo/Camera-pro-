@@ -10609,12 +10609,6 @@ class Camera2Controller(private val context: Context) {
         spatialVideoTelephotoRecorder.setHumanVisionDepthEnabled(enabled, intensity)
     }
 
-    fun setApplyHumanVisionDepthToRecording(enabled: Boolean) {
-        videoRecorder.setApplyHumanVisionDepthToRecording(enabled)
-        spatialVideoRecorder.setApplyHumanVisionDepthToRecording(enabled)
-        spatialVideoTelephotoRecorder.setApplyHumanVisionDepthToRecording(enabled)
-    }
-
     fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
         videoRecorder.setHumanVisionDepthMap(depthMap)
         spatialVideoRecorder.setHumanVisionDepthMap(depthMap)
