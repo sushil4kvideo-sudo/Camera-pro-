@@ -69,6 +69,7 @@ import com.hinnka.mycamera.video.DualCaptureSource
 import com.hinnka.mycamera.video.DualVideoAspectRatio
 import com.hinnka.mycamera.video.VideoMediaStoreWriter
 import com.hinnka.mycamera.video.VideoRecorder
+import com.hinnka.mycamera.video.AdaptiveVideoImageQualityPolicy
 import com.hinnka.mycamera.video.SpecialVideoRecordingTimeline
 import com.hinnka.mycamera.video.SpatialVideoStore
 import com.hinnka.mycamera.video.SpatialVideoPhysicalCameraCandidate
@@ -823,6 +824,10 @@ class Camera2Controller(private val context: Context) {
 
     private var videoNrLevel = NoiseReductionLevel.DEFAULT
     private var videoEdgeLevel = 1
+
+    // Auto override while the actual video exposure is slower than 1/100 s.
+    @Volatile
+    private var autoLowLightVideoImageQualityActive = false
 
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
@@ -1810,6 +1815,7 @@ class Camera2Controller(private val context: Context) {
             logVideoCaptureStats(result)
             if (session === captureSession) {
                 updateVideoExposureTimePriorityFromResult(result)
+                updateAdaptiveVideoImageQualityFromResult(result)
                 updateEnginePreviewSource(result)
                 updateOppoVideoProfileForFrame(result)
             }
@@ -7773,8 +7779,19 @@ class Camera2Controller(private val context: Context) {
     ) {
         try {
             val isVideo = currentState.captureMode == CaptureMode.VIDEO
-            val selectedEdgeLevel = if (isVideo) videoEdgeLevel else edgeLevel
-            val selectedNrLevel = if (isVideo) videoNrLevel else nrLevel
+            val autoLowLightVideoQuality = isVideo &&
+                currentState.videoRecordingState.shouldAttachCameraInput() &&
+                autoLowLightVideoImageQualityActive
+            val selectedEdgeLevel = when {
+                autoLowLightVideoQuality -> 1 // Camera2 EDGE_MODE_FAST
+                isVideo -> videoEdgeLevel
+                else -> edgeLevel
+            }
+            val selectedNrLevel = when {
+                autoLowLightVideoQuality -> NoiseReductionLevel.HIGH_QUALITY
+                isVideo -> videoNrLevel
+                else -> nrLevel
+            }
             val isBurst = !isVideo && currentState.requiresMultiFrameCaptureSequence
             val effectiveEdgeLevel = if (isBurst && selectedEdgeLevel == 2) 1 else selectedEdgeLevel
             val edgeMode = when (effectiveEdgeLevel) {
@@ -7839,18 +7856,20 @@ class Camera2Controller(private val context: Context) {
     }
 
     /**
-     * Keep the Normal Video ultra-wide stream free of Camera2 HAL edge enhancement
-     * (sharpness) and noise reduction. For a logical pair use physical request keys so
-     * the main sensor retains its own settings; for a stand-alone wide camera use the
-     * global request keys. The independent standby camera is configured separately below.
+     * Normal Video keeps ultra-wide HAL processing disabled by default. During a slow-shutter
+     * recording, temporarily enable FAST edge enhancement and HIGH_QUALITY NR. Logical camera
+     * pairs use physical request keys so the main sensor retains its own independent settings.
      */
     private fun applyNormalVideoLogicalUltraWideImageQualitySettings(
         builder: CaptureRequest.Builder,
     ) {
         if (spatialVideoEnabled) return
 
+        val useAutoLowLightQuality = autoLowLightVideoImageQualityActive &&
+            _state.value.videoRecordingState.shouldAttachCameraInput()
+
         if (normalVideoUltraWideInstantSwitchActive) {
-            // Independent standby sessions receive OFF directly in their own request.
+            // Independent standby sessions receive updates in their own repeating request.
             if (normalVideoStreamingMode != SpatialVideoStreamingMode.LOGICAL_MULTI_CAMERA_PHYSICAL ||
                 Build.VERSION.SDK_INT < Build.VERSION_CODES.P
             ) return
@@ -7867,29 +7886,36 @@ class Camera2Controller(private val context: Context) {
                 CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES
             ) ?: intArrayOf()
 
-            if (physicalRequestKeys.contains(CaptureRequest.EDGE_MODE) &&
-                edgeModes.contains(CaptureRequest.EDGE_MODE_OFF)
-            ) {
-                builder.setPhysicalCameraKey(
-                    CaptureRequest.EDGE_MODE,
-                    CaptureRequest.EDGE_MODE_OFF,
-                    physicalCameraId,
-                )
+            val targetEdgeMode = if (useAutoLowLightQuality) {
+                CaptureRequest.EDGE_MODE_FAST.takeIf { edgeModes.contains(it) }
+                    ?: CaptureRequest.EDGE_MODE_HIGH_QUALITY.takeIf { edgeModes.contains(it) }
+            } else {
+                CaptureRequest.EDGE_MODE_OFF.takeIf { edgeModes.contains(it) }
             }
-            if (physicalRequestKeys.contains(CaptureRequest.NOISE_REDUCTION_MODE) &&
-                noiseReductionModes.contains(CaptureRequest.NOISE_REDUCTION_MODE_OFF)
-            ) {
-                builder.setPhysicalCameraKey(
-                    CaptureRequest.NOISE_REDUCTION_MODE,
-                    CaptureRequest.NOISE_REDUCTION_MODE_OFF,
-                    physicalCameraId,
-                )
+            val targetNoiseReductionMode = if (useAutoLowLightQuality) {
+                CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY.takeIf {
+                    noiseReductionModes.contains(it)
+                } ?: CaptureRequest.NOISE_REDUCTION_MODE_FAST.takeIf {
+                    noiseReductionModes.contains(it)
+                }
+            } else {
+                CaptureRequest.NOISE_REDUCTION_MODE_OFF.takeIf { noiseReductionModes.contains(it) }
+            }
+
+            if (physicalRequestKeys.contains(CaptureRequest.EDGE_MODE)) {
+                targetEdgeMode?.let {
+                    builder.setPhysicalCameraKey(CaptureRequest.EDGE_MODE, it, physicalCameraId)
+                }
+            }
+            if (physicalRequestKeys.contains(CaptureRequest.NOISE_REDUCTION_MODE)) {
+                targetNoiseReductionMode?.let {
+                    builder.setPhysicalCameraKey(CaptureRequest.NOISE_REDUCTION_MODE, it, physicalCameraId)
+                }
             }
             return
         }
 
-        // Normal Video with instant switching disabled: the selected camera itself may
-        // be the rear ultra-wide lens, so disable both controls on its global request.
+        // Without instant switching, the selected camera itself may be the rear ultra-wide.
         val selectedCamera = _state.value.getCurrentCameraInfo() ?: return
         val selectedIsUltraWide = selectedCamera.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
             (selectedCamera.lensType == LensType.BACK_ULTRA_WIDE ||
@@ -7897,15 +7923,25 @@ class Camera2Controller(private val context: Context) {
                     selectedCamera.intrinsicZoomRatio in 0.2f..0.85f))
         if (!selectedIsUltraWide) return
 
-        if (availableEdgeModes.contains(CaptureRequest.EDGE_MODE_OFF)) {
-            builder.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
+        val targetEdgeMode = if (useAutoLowLightQuality) {
+            CaptureRequest.EDGE_MODE_FAST.takeIf { availableEdgeModes.contains(it) }
+                ?: CaptureRequest.EDGE_MODE_HIGH_QUALITY.takeIf { availableEdgeModes.contains(it) }
+        } else {
+            CaptureRequest.EDGE_MODE_OFF.takeIf { availableEdgeModes.contains(it) }
         }
-        if (availableNoiseReductionModes.contains(CaptureRequest.NOISE_REDUCTION_MODE_OFF)) {
-            builder.set(
-                CaptureRequest.NOISE_REDUCTION_MODE,
-                CaptureRequest.NOISE_REDUCTION_MODE_OFF,
-            )
+        val targetNoiseReductionMode = if (useAutoLowLightQuality) {
+            CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY.takeIf {
+                availableNoiseReductionModes.contains(it)
+            } ?: CaptureRequest.NOISE_REDUCTION_MODE_FAST.takeIf {
+                availableNoiseReductionModes.contains(it)
+            }
+        } else {
+            CaptureRequest.NOISE_REDUCTION_MODE_OFF.takeIf {
+                availableNoiseReductionModes.contains(it)
+            }
         }
+        targetEdgeMode?.let { builder.set(CaptureRequest.EDGE_MODE, it) }
+        targetNoiseReductionMode?.let { builder.set(CaptureRequest.NOISE_REDUCTION_MODE, it) }
     }
 
     /**
@@ -8083,11 +8119,14 @@ class Camera2Controller(private val context: Context) {
         _state.value = _state.value.copy(nrLevel = normalizedLevel)
     }
 
-    private fun refreshSpatialVideoStandbyImageQualitySettings() {
-        if (!spatialVideoEnabled) return
+    private fun refreshSpatialVideoStandbyImageQualitySettings(
+        allowDuringRecording: Boolean = false,
+    ) {
+        if (!isUltraWideStandbyPreviewActive()) return
         val state = _state.value
-        if (state.videoRecordingState.isRecording || state.videoRecordingState.isProcessing ||
-            videoRecorder.isRecording()
+        if (state.videoRecordingState.isProcessing ||
+            (!allowDuringRecording &&
+                (state.videoRecordingState.isRecording || videoRecorder.isRecording()))
         ) return
         val builder = spatialVideoStandbyRequestBuilder ?: return
         val handler = cameraHandler ?: return
@@ -8099,6 +8138,42 @@ class Camera2Controller(private val context: Context) {
                 supportedEdgeModes = spatialVideoStandbyEdgeModes,
                 supportedNoiseReductionModes = spatialVideoStandbyNoiseReductionModes,
             )
+
+            // Normal Video's independent 0.5x stream has its own CameraDevice and
+            // repeating request. Apply the auto override to both its preview and
+            // switchable encoder surface, restoring OFF outside low-light recording.
+            if (normalVideoUltraWideInstantSwitchActive && !spatialVideoEnabled) {
+                val useAutoLowLightQuality = state.captureMode == CaptureMode.VIDEO &&
+                    state.videoRecordingState.shouldAttachCameraInput() &&
+                    autoLowLightVideoImageQualityActive
+                val targetEdgeMode = if (useAutoLowLightQuality) {
+                    CaptureRequest.EDGE_MODE_FAST.takeIf {
+                        spatialVideoStandbyEdgeModes.contains(it)
+                    } ?: CaptureRequest.EDGE_MODE_HIGH_QUALITY.takeIf {
+                        spatialVideoStandbyEdgeModes.contains(it)
+                    }
+                } else {
+                    CaptureRequest.EDGE_MODE_OFF.takeIf {
+                        spatialVideoStandbyEdgeModes.contains(it)
+                    }
+                }
+                val targetNoiseReductionMode = if (useAutoLowLightQuality) {
+                    CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY.takeIf {
+                        spatialVideoStandbyNoiseReductionModes.contains(it)
+                    } ?: CaptureRequest.NOISE_REDUCTION_MODE_FAST.takeIf {
+                        spatialVideoStandbyNoiseReductionModes.contains(it)
+                    }
+                } else {
+                    CaptureRequest.NOISE_REDUCTION_MODE_OFF.takeIf {
+                        spatialVideoStandbyNoiseReductionModes.contains(it)
+                    }
+                }
+                targetEdgeMode?.let { builder.set(CaptureRequest.EDGE_MODE, it) }
+                targetNoiseReductionMode?.let {
+                    builder.set(CaptureRequest.NOISE_REDUCTION_MODE, it)
+                }
+            }
+
             val updatedRequest = builder.build()
             spatialVideoStandbyRepeatingRequest = updatedRequest
             val session = spatialVideoStandbySession
@@ -8107,10 +8182,48 @@ class Camera2Controller(private val context: Context) {
             }
             PLog.d(
                 TAG,
-                "Special Video ultra-wide image quality updated: nr=$videoNrLevel, edge=$videoEdgeLevel"
+                "Standby video image quality updated: nr=" + videoNrLevel +
+                    ", edge=" + videoEdgeLevel +
+                    ", autoLowLight=" + autoLowLightVideoImageQualityActive,
             )
         } catch (error: Exception) {
-            PLog.e(TAG, "Could not update Special Video ultra-wide image quality", error)
+            PLog.e(TAG, "Could not update standby video image quality", error)
+        }
+    }
+
+    private fun updateAdaptiveVideoImageQualityFromResult(result: TotalCaptureResult) {
+        val state = _state.value
+        val recordingInputActive = state.captureMode == CaptureMode.VIDEO &&
+            state.videoRecordingState.shouldAttachCameraInput()
+        val nextActive = if (!recordingInputActive) {
+            false
+        } else {
+            val exposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return
+            AdaptiveVideoImageQualityPolicy.shouldUseLowLightQuality(
+                exposureTimeNs = exposureTimeNs,
+                currentlyActive = autoLowLightVideoImageQualityActive,
+            )
+        }
+        if (nextActive == autoLowLightVideoImageQualityActive) return
+
+        autoLowLightVideoImageQualityActive = nextActive
+        val exposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+        val qualityState = if (nextActive) "FAST sharpness + HIGH_QUALITY noise reduction"
+            else "user-selected video settings"
+        PLog.i(
+            TAG,
+            "Automatic low-light video image quality changed to " + qualityState +
+                "; exposure=" + exposureTimeNs + "ns",
+        )
+
+        // The main Camera2 request feeds the live viewfinder and VideoRecorder from the
+        // same sensor frames, so this in-place update affects both without stopping capture.
+        previewRequestBuilder?.let { builder ->
+            applyImageQualitySettings(builder, state)
+            updatePreview()
+        }
+        if (isUltraWideStandbyPreviewActive()) {
+            refreshSpatialVideoStandbyImageQualitySettings(allowDuringRecording = true)
         }
     }
 
@@ -13063,10 +13176,12 @@ class Camera2Controller(private val context: Context) {
                     }
                 }
             }
-            spatialVideoStandbyRequestBuilder = request.takeIf { spatialVideoEnabled }
-            spatialVideoStandbyEdgeModes = wideEdgeModes.takeIf { spatialVideoEnabled } ?: intArrayOf()
+            val keepStandbyImageQualityRequest = spatialVideoEnabled || normalVideoUltraWideInstantSwitchActive
+            spatialVideoStandbyRequestBuilder = request.takeIf { keepStandbyImageQualityRequest }
+            spatialVideoStandbyEdgeModes =
+                wideEdgeModes.takeIf { keepStandbyImageQualityRequest } ?: intArrayOf()
             spatialVideoStandbyNoiseReductionModes =
-                wideNoiseReductionModes.takeIf { spatialVideoEnabled } ?: intArrayOf()
+                wideNoiseReductionModes.takeIf { keepStandbyImageQualityRequest } ?: intArrayOf()
             PLog.i(
                 TAG,
                 "Special Video configuring standby session: id=${device.id}, mode=$spatialVideoStreamingMode, " +
