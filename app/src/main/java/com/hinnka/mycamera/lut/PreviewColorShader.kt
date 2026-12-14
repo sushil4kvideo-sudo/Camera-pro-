@@ -39,6 +39,7 @@ internal object PreviewColorShader {
             uniform int uLutCurve;
             uniform int uLutColorSpace;
             uniform bool uVideoLogEnabled;
+            uniform bool uLumoEnabled;
             uniform bool uHumanVisionDepthEnabled;
             uniform float uHumanVisionDepthIntensity;
             uniform sampler2D uHumanVisionDepthTexture;
@@ -299,6 +300,24 @@ internal object PreviewColorShader {
                 if (enhancedChroma.b > 0.00001) gamutScale = min(gamutScale, (1.0 - baseY) / enhancedChroma.b);
                 else if (enhancedChroma.b < -0.00001) gamutScale = min(gamutScale, baseY / -enhancedChroma.b);
                 return vec3(baseY) + enhancedChroma * min(1.0, gamutScale);
+            }
+
+            // LUMO: restrained SDR highlight shoulder, shadow-detail lift and hue-preserving chroma management.
+            // It cannot reconstruct sensor-clipped data that was never captured.
+            vec3 applyLumoNatural(vec3 srgbColor) {
+                vec3 linearColor = srgbToLinear(max(srgbColor, vec3(0.0)));
+                float luminance = max(dot(linearColor, W), 0.00001);
+                float shadowMask = 1.0 - smoothstep(0.018, 0.34, luminance);
+                float highlightMask = smoothstep(0.58, 1.0, luminance);
+                float mappedY = clamp(luminance + 0.020 * shadowMask - 0.075 * highlightMask * highlightMask, 0.0, 1.0);
+                vec3 chroma = (linearColor - vec3(luminance)) * (1.0 + 0.025 * (1.0 - smoothstep(0.10, 0.62, luminance)) - 0.10 * highlightMask);
+                float positivePeak = max(max(chroma.r, chroma.g), chroma.b);
+                float negativePeak = min(min(chroma.r, chroma.g), chroma.b);
+                float gamutScale = 1.0;
+                if (positivePeak > 0.00001) gamutScale = min(gamutScale, (1.0 - mappedY) / positivePeak);
+                if (negativePeak < -0.00001) gamutScale = min(gamutScale, mappedY / -negativePeak);
+                vec3 gamutSafe = vec3(mappedY) + chroma * clamp(gamutScale, 0.0, 1.0);
+                return clamp(linearToSrgb(max(gamutSafe, vec3(0.0))), 0.0, 1.0);
             }
 
             void main() {
@@ -565,6 +584,9 @@ internal object PreviewColorShader {
                         outputColor,
                         uvCoord
                     );
+                }
+                if (uLumoEnabled && !uVideoLogEnabled) {
+                    outputColor = applyLumoNatural(outputColor);
                 }
                 fragColor = vec4(outputColor, color.a);
             }
