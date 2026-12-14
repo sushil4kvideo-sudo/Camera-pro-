@@ -107,6 +107,8 @@ fun CameraTopSheet(
     onVideoTorchToggle: () -> Unit,
     videoHdrEnabled: Boolean,
     onVideoHdrToggle: () -> Unit,
+    lumoEnabled: Boolean,
+    onLumoToggle: () -> Unit,
     humanVisionDepthEnabled: Boolean,
     onHumanVisionDepthToggle: () -> Unit,
     humanVisionDepthIntensity: Float,
@@ -670,6 +672,15 @@ fun CameraTopSheet(
                             checked = spatialVideoEnabled,
                             enabled = true,
                             onClick = onVideoSpatialVideoClick,
+                            modifier = itemModifier
+                        )
+                        VideoMenuToggleTile(
+                            title = "-LUMO",
+                            leadingIcon = { tint ->
+                                Icon(AppIcons.Layers, contentDescription = "LUMO natural video processing", tint = tint, modifier = Modifier.size(21.dp))
+                            },
+                            checked = lumoEnabled,
+                            onClick = onLumoToggle,
                             modifier = itemModifier
                         )
                         VideoMenuActionTile(
