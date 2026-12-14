@@ -1056,7 +1056,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         GLES30.glUniform1i(locations.uVideoLogEnabledLocation, if (enableVideoLog && videoLogProfile.isEnabled) 1 else 0)
         GLES30.glUniform1i(
             locations.uLumoEnabledLocation,
-            if (lumoEnabled && !videoLogProfile.isEnabled) 1 else 0,
+            if (lumoEnabled && applyHumanVisionDepth && !videoLogProfile.isEnabled) 1 else 0,
         )
         GLES30.glUniform1i(
             locations.uHumanVisionDepthEnabledLocation,
