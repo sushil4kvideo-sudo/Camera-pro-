@@ -204,9 +204,6 @@ internal object PreviewColorShader {
                 vec3 coarseChroma = coarseAverage - vec3(getLuma(coarseAverage));
                 float chromaBoundary = length(baseChroma - coarseChroma);
 
-                float scaleAgreement = 1.0 - smoothstep(0.018, 0.13, abs(fineEdge - coarseEdge));
-                float fineEdgeMask = smoothstep(0.008, 0.070, fineEdge) *
-                    mix(0.70, 1.0, scaleAgreement);
                 float surfaceDetailMask = smoothstep(0.004, 0.048, fineVariation) *
                     (1.0 - smoothstep(0.11, 0.24, fineVariation));
                 float colourBoundaryMask = smoothstep(0.007, 0.070, chromaBoundary);
@@ -221,9 +218,7 @@ internal object PreviewColorShader {
                     (1.0 - colourBoundaryMask * 0.55);
 
                 float nearStructure = clamp(
-                    fineEdgeMask * 0.42 +
-                    surfaceDetailMask * 0.25 +
-                    colourBoundaryMask * 0.48,
+                    surfaceDetailMask * 0.25,
                     0.0,
                     1.0
                 );
@@ -255,7 +250,7 @@ internal object PreviewColorShader {
                 }
 
                 // A restrained skin guard retains natural faces without suppressing the
-                // depth effect. Full strength is fixed at ON: this control has no intensity UI.
+                // depth effect. The user intensity control scales the chroma-only treatment.
                 float skinWarmth = smoothstep(0.018, 0.105, base.r - base.g);
                 float skinHueBand = smoothstep(-0.015, 0.105, base.g - base.b);
                 float skinBrightnessGuard = 1.0 - smoothstep(0.76, 0.94, max(base.r, max(base.g, base.b)));
@@ -265,7 +260,9 @@ internal object PreviewColorShader {
                 // while low-detail distant regions get atmospheric chroma compression.
                 // No RGB/luma tone curve is used; exposure, contrast, black and white levels
                 // remain untouched at every pixel.
-                float chromaExpansion = 0.32 * nearStructure * midtoneMask;
+                float chromaExpansion = uHumanVisionDepthMapAvailable
+                    ? 0.10 * aiNearField * midtoneMask
+                    : 0.0;
                 float atmosphericRecession = 0.15 * distantFieldMask * midtoneMask;
                 float requestedScale = 1.0 + uHumanVisionDepthIntensity *
                     (chromaExpansion - atmosphericRecession);
@@ -289,7 +286,7 @@ internal object PreviewColorShader {
                 // Near detail shifts slightly warm; low-detail distant regions shift cool.
                 vec3 zeroLumaDepthAxis = vec3(0.18, -0.04594, -0.075);
                 float depthHueCue = uHumanVisionDepthIntensity * midtoneMask *
-                    (nearStructure * 0.24 - distantFieldMask * 0.18);
+                    (nearStructure * 0.04 - distantFieldMask * 0.03);
                 depthHueCue = mix(depthHueCue, 0.0, skinProtection * 0.45);
                 enhancedChroma += zeroLumaDepthAxis * depthHueCue;
 

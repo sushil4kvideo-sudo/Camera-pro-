@@ -9,8 +9,8 @@ import kotlin.math.abs
  */
 class TemporalRelativeDepthFilter(
     private val stableAlpha: Float = 0.22f,
-    private val fastAlpha: Float = 0.86f,
-    private val changeThreshold: Float = 0.14f,
+    private val fastAlpha: Float = 0.48f,
+    private val changeThreshold: Float = 0.20f,
 ) {
     private var previous: RelativeDepthMap? = null
 

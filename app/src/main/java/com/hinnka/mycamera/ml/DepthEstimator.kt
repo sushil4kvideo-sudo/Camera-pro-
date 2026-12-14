@@ -28,6 +28,8 @@ class DepthEstimator(context: Context) {
     private var inputDataType = DataType.FLOAT32
     private var outputDataType = DataType.FLOAT32
     private var outputTensorIndex = 0
+    private var normalizationLo: Float? = null
+    private var normalizationHi: Float? = null
     internal val isReady: Boolean
         get() = isInitialized
 
@@ -295,16 +297,18 @@ class DepthEstimator(context: Context) {
         val loIndex = (validCount * clipPercentile).toInt().coerceIn(0, validCount - 1)
         val hiIndex = (validCount * (1.0f - clipPercentile)).toInt().coerceIn(0, validCount - 1)
 
-        var min = validValues[loIndex]
-        var max = validValues[hiIndex]
-        
-        if (min >= max) {
-            min = validValues[0]
-            max = validValues[validCount - 1]
-        }
+        val measuredLo = validValues[loIndex]
+        val measuredHi = validValues[hiIndex]
+        val targetLo = if (measuredLo < measuredHi) measuredLo else validValues[0]
+        val targetHi = if (measuredLo < measuredHi) measuredHi else validValues[validCount - 1]
+        val alpha = NORMALIZATION_EMA_ALPHA
+        val min = normalizationLo?.let { it + (targetLo - it) * alpha } ?: targetLo
+        val max = normalizationHi?.let { it + (targetHi - it) * alpha } ?: targetHi
+        normalizationLo = min
+        normalizationHi = max
 
         val range = max - min
-        val finalRange = if (range <= 0f) 1f else range // avoid division by zero
+        val finalRange = if (range <= 0.000001f) 1f else range // avoid division by zero
 //        PLog.d(TAG, "Depth output range: min=$min max=$max range=$range valid=$validCount")
 
         val limit = minOf(outputArray.size, normalizedValues.size)
@@ -316,6 +320,8 @@ class DepthEstimator(context: Context) {
     }
 
     private fun applyModelContract(interpreter: Interpreter, contract: DepthModelContract) {
+        normalizationLo = null
+        normalizationHi = null
         val inputShape = interpreter.getInputTensor(0).shape()
         val outputShape = interpreter.getOutputTensor(contract.outputTensorIndex).shape()
         inputWidth = contract.inputWidth
@@ -334,6 +340,8 @@ class DepthEstimator(context: Context) {
     }
 
     fun close() {
+        normalizationLo = null
+        normalizationHi = null
         interpreter?.close()
         interpreter = null
         nnApiDelegate?.close()
@@ -343,5 +351,6 @@ class DepthEstimator(context: Context) {
 
     companion object {
         private const val TAG = "DepthEstimator"
+        private const val NORMALIZATION_EMA_ALPHA = 0.1f
     }
 }

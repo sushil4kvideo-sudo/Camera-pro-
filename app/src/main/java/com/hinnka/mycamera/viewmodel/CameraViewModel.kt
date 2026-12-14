@@ -608,6 +608,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val presetPackageManager = PresetPackageManager(application, contentRepository)
 
     private val userPreferencesRepository = contentRepository.userPreferencesRepository
+    val applyHumanVisionDepthToRecording: StateFlow<Boolean> =
+        userPreferencesRepository.userPreferences
+            .map { it.applyHumanVisionDepthToRecording }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     private val oppoPhotoSettingsRepository = OppoPhotoSettingsRepository(application)
     val oppoPhotoSettings: StateFlow<OppoPhotoSettings> = oppoPhotoSettingsRepository.settings
     private val previewEyeFocusProcessor = PreviewEyeFocusProcessor(application)
@@ -652,6 +657,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 .map { it.timeAwareAwbEnabled }
                 .distinctUntilChanged()
                 .collect { enabled -> cameraController.setTimeAwareAwbEnabled(enabled) }
+        }
+        viewModelScope.launch {
+            applyHumanVisionDepthToRecording.collect { enabled ->
+                cameraController.setApplyHumanVisionDepthToRecording(enabled)
+            }
         }
     }
 
@@ -913,6 +923,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         autoHdrOnFrames = 0
         autoHdrOffFrames = 0
         if (!enabled) setVideoHdrEnabled(false)
+    }
+
+    fun setApplyHumanVisionDepthToRecording(enabled: Boolean) {
+        cameraController.setApplyHumanVisionDepthToRecording(enabled)
+        viewModelScope.launch {
+            userPreferencesRepository.saveApplyHumanVisionDepthToRecording(enabled)
+        }
     }
 
     fun setVideoHdrEnabled(enabled: Boolean) {
