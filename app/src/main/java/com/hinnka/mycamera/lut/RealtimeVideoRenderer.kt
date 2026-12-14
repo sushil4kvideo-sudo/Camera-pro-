@@ -1389,7 +1389,7 @@ class RealtimeVideoRenderer(
         )
         GLES30.glUniform1i(
             locations.uLumoEnabledLocation,
-            if (lumoEnabled && !videoLogProfile.isEnabled && !cameraInputAlreadyHlg10) 1 else 0,
+            if (lumoEnabled && layer === layers.last() && !videoLogProfile.isEnabled && !cameraInputAlreadyHlg10) 1 else 0,
         )
         GLES30.glUniform1i(
             locations.uHumanVisionDepthEnabledLocation,
