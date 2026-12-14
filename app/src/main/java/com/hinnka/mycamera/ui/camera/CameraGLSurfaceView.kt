@@ -645,6 +645,11 @@ class CameraGLSurfaceView @JvmOverloads constructor(
         requestRender()
     }
 
+    fun setLumoEnabled(enabled: Boolean) {
+        renderer.lumoEnabled = enabled
+        requestRender()
+    }
+
     fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
         renderer.humanVisionDepthEnabled = enabled
         renderer.humanVisionDepthIntensity = intensity.coerceIn(0f, 1f)
