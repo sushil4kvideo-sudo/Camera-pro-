@@ -607,6 +607,11 @@ fun CameraScreen(
     // UI State
     var activePanel by remember { mutableStateOf(ActivePanel.NONE) }
     var videoSettingsPanelOpen by remember { mutableStateOf(false) }
+    var lumoEnabled by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(lumoEnabled, cameraGLSurfaceView, state.captureMode) {
+        viewModel.setLumoEnabled(lumoEnabled && state.captureMode == CaptureMode.VIDEO)
+    }
     var videoEditOpenedFromModePill by remember { mutableStateOf(false) }
 
     LaunchedEffect(
@@ -3521,6 +3526,8 @@ fun CameraScreen(
                 videoCapabilities = state.videoCapabilities,
                 onResolutionSelected = viewModel::setVideoResolution,
                 onFpsSelected = viewModel::setVideoFps,
+                lumoEnabled = lumoEnabled,
+                onLumoEnabledChange = { lumoEnabled = it },
                 virtualTelephotoEnabled = spatialVideoVirtualTelephotoEnabled,
                 onVirtualTelephotoEnabledChange = viewModel::setSpatialVideoVirtualTelephotoEnabled,
                 topOffZoomAvailable = topOffZoomAvailable,
