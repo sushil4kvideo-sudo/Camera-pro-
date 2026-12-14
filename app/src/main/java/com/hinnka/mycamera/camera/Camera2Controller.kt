@@ -8410,6 +8410,14 @@ class Camera2Controller(private val context: Context) {
      * 切换摄像头（前后置切换）
      */
     fun switchCamera() {
+        // CameraDevice open/close callbacks and capture-session reconfiguration are owned
+        // by CameraBackground. Serialize selection changes on the same looper so a rapid
+        // lens tap cannot mutate CameraState halfway through openCameraNow()/session setup.
+        val handler = cameraHandler
+        if (handler != null && Looper.myLooper() != handler.looper) {
+            if (handler.post { switchCamera() }) return
+        }
+
         val currentLensType = _state.value.currentLensType
 
         val nextLensType = if (currentLensType == LensType.FRONT) {
@@ -8425,6 +8433,12 @@ class Camera2Controller(private val context: Context) {
      * 切换到指定的镜头类型
      */
     fun switchToLens(lensType: LensType) {
+        // Keep all camera-selection state writes on the Camera2 lifecycle looper.
+        val handler = cameraHandler
+        if (handler != null && Looper.myLooper() != handler.looper) {
+            if (handler.post { switchToLens(lensType) }) return
+        }
+
         val cameras = _state.value.availableCameras
         val currentLensType = _state.value.currentLensType
 
@@ -8446,6 +8460,16 @@ class Camera2Controller(private val context: Context) {
      * 切换到指定的相机 ID
      */
     fun switchToCameraId(cameraId: String) {
+        // Lens selection and CameraDevice lifecycle must be serialized. Previously this
+        // state mutation ran on the Compose/UI caller while openCameraNow and session
+        // callbacks read the same CameraState on CameraBackground. A fast 1x/0.5x/1x
+        // sequence could therefore configure a session against a mixed camera selection.
+        // Posting here preserves call order with the following zoom/open requests.
+        val handler = cameraHandler
+        if (handler != null && Looper.myLooper() != handler.looper) {
+            if (handler.post { switchToCameraId(cameraId) }) return
+        }
+
         val cameras = _state.value.availableCameras
         val targetCamera = cameras.find { it.cameraId == cameraId }
 
