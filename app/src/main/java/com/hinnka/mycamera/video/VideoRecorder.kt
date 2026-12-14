@@ -155,6 +155,7 @@ class VideoRecorder(
     private var requestedRecordingTreeUri: String? = null
     private var preferredAudioInputId: String = VIDEO_AUDIO_INPUT_AUTO
     private var requestedColorConfig: VideoEncoderColorRequest = VideoEncoderColorRequest()
+    @Volatile private var requestedLumoEnabled: Boolean = false
     @Volatile private var requestedHumanVisionDepthEnabled: Boolean = false
     @Volatile private var requestedHumanVisionDepthIntensity: Float = 1f
     @Volatile private var requestedApplyHumanVisionDepthToRecording: Boolean = false
@@ -1146,6 +1147,11 @@ class VideoRecorder(
         preferredAudioInputId = audioInputId.ifBlank { VIDEO_AUDIO_INPUT_AUTO }
     }
 
+    fun setLumoEnabled(enabled: Boolean) {
+        requestedLumoEnabled = enabled
+        renderer?.setLumoEnabled(enabled)
+    }
+
     fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
         requestedHumanVisionDepthEnabled = enabled
         requestedHumanVisionDepthIntensity =
@@ -1203,6 +1209,7 @@ class VideoRecorder(
             cameraInputRollDegrees = requestedCameraInputRollDegrees,
             watermarkLabel = if (sharedTimelineStreamName != null) MediaWatermark.SPECIAL_VIDEO else null,
         )
+        realtimeRenderer.setLumoEnabled(requestedLumoEnabled)
         realtimeRenderer.setHumanVisionDepthEnabled(
             requestedHumanVisionDepthEnabled,
             requestedHumanVisionDepthIntensity,
