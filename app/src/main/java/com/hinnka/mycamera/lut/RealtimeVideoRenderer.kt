@@ -210,6 +210,7 @@ class RealtimeVideoRenderer(
     private var indexBuffer: ShortBuffer? = null
     private var initialized = false
     @Volatile private var humanVisionDepthEnabled = false
+    @Volatile private var lumoEnabled = false
     @Volatile private var humanVisionDepthIntensity = 1f
     @Volatile private var applyHumanVisionDepthToRecording = false
     private val humanVisionDepthTexture = HumanVisionDepthTexture()
@@ -373,6 +374,10 @@ class RealtimeVideoRenderer(
     fun updateCreativeRecipeParams(params: ColorRecipeParams) {
         layers.last().params = params
         PLog.i(TAG, "Live recording recipe updated")
+    }
+
+    fun setLumoEnabled(enabled: Boolean) {
+        lumoEnabled = enabled
     }
 
     fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
@@ -1381,6 +1386,10 @@ class RealtimeVideoRenderer(
         GLES30.glUniform1i(
             locations.uVideoLogEnabledLocation,
             if (enableVideoLog && videoLogProfile.isEnabled) 1 else 0,
+        )
+        GLES30.glUniform1i(
+            locations.uLumoEnabledLocation,
+            if (lumoEnabled && !videoLogProfile.isEnabled && !cameraInputAlreadyHlg10) 1 else 0,
         )
         GLES30.glUniform1i(
             locations.uHumanVisionDepthEnabledLocation,
