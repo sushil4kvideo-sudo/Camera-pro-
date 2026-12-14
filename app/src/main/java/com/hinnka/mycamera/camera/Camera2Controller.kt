@@ -110,7 +110,9 @@ class Camera2Controller(private val context: Context) {
         private const val TAG = "Camera2Controller"
         private const val ULTRA_WIDE_AE_HANDOFF_MAX_AGE_MS = 900L
         private const val DEFAULT_VIDEO_EIS_CROP_ZOOM = 1.1111111f
-        private const val MAIN_1X_VIDEO_EIS_CROP_ZOOM = 1.3f
+        // Keep the 1x main lens at the same EIS crop margin as ultra-wide.
+        // The previous 1.3x value caused an unnecessary extra crop on the main lens.
+        private const val MAIN_1X_VIDEO_EIS_CROP_ZOOM = DEFAULT_VIDEO_EIS_CROP_ZOOM
 
         // 自定义错误代码
         const val ERROR_CAMERA_DISCONNECTED = 1000
