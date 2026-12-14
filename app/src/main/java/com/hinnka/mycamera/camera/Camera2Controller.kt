@@ -10597,6 +10597,12 @@ class Camera2Controller(private val context: Context) {
         _state.value = _state.value.copy(videoConfig = _state.value.videoConfig.copy(logLutMode = mode))
     }
 
+    fun setLumoEnabled(enabled: Boolean) {
+        videoRecorder.setLumoEnabled(enabled)
+        spatialVideoRecorder.setLumoEnabled(enabled)
+        spatialVideoTelephotoRecorder.setLumoEnabled(enabled)
+    }
+
     fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
         videoRecorder.setHumanVisionDepthEnabled(enabled, intensity)
         spatialVideoRecorder.setHumanVisionDepthEnabled(enabled, intensity)
