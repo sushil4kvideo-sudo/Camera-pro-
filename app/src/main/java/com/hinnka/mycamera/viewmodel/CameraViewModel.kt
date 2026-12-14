@@ -950,6 +950,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setLumoEnabled(enabled: Boolean) {
+        glSurfaceView?.setLumoEnabled(enabled)
+        cameraController.setLumoEnabled(enabled)
+    }
+
     fun setHumanVisionDepthEnabled(enabled: Boolean, intensity: Float) {
         val safeIntensity = intensity.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
         glSurfaceView?.setHumanVisionDepthEnabled(enabled, safeIntensity)
