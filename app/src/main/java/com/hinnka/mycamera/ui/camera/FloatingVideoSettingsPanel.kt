@@ -71,8 +71,6 @@ fun FloatingVideoSettingsPanel(
     videoCapabilities: VideoCapabilities,
     onResolutionSelected: (VideoResolutionPreset) -> Unit,
     onFpsSelected: (VideoFpsPreset) -> Unit,
-    lumoEnabled: Boolean,
-    onLumoEnabledChange: (Boolean) -> Unit,
     virtualTelephotoEnabled: Boolean,
     onVirtualTelephotoEnabledChange: (Boolean) -> Unit,
     topOffZoomAvailable: Boolean,
@@ -268,43 +266,6 @@ fun FloatingVideoSettingsPanel(
                                 .fillMaxWidth()
                                 .testTag("video_resolution_description"),
                         )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("lumo_pipeline_toggle"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = "-LUMO",
-                                    color = VideoSelectorText,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = "Natural colour and maximum available dynamic range",
-                                    color = VideoSelectorDescription,
-                                    fontSize = 11.5.sp,
-                                )
-                            }
-                            Switch(
-                                checked = lumoEnabled,
-                                onCheckedChange = onLumoEnabledChange,
-                                modifier = Modifier.testTag("lumo_pipeline_switch"),
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = VideoSelectorGold,
-                                    checkedTrackColor = VideoSelectorGold.copy(alpha = 0.34f),
-                                    uncheckedThumbColor = Color.White.copy(alpha = 0.78f),
-                                    uncheckedTrackColor = Color.White.copy(alpha = 0.18f),
-                                ),
-                            )
-                        }
 
                         Spacer(modifier = Modifier.height(14.dp))
                         Row(
