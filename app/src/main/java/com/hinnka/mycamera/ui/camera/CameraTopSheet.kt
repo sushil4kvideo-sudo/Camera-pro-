@@ -707,7 +707,7 @@ fun CameraTopSheet(
                             },
                             checked = humanVisionDepthEnabled,
                             onClick = onHumanVisionDepthToggle,
-                            modifier = itemModifier,
+                            modifier = Modifier.width(68.dp).height(48.dp),
                         )
                     }
 
