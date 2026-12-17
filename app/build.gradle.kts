@@ -51,6 +51,12 @@ val cinematicModelAssets = listOf(
         sha256 = "bec9bce704789e504ec306196fcb0aabe90fd25c2b9d7db382339741950890ca",
         expectedSize = 33_507_904L,
     ),
+    CinematicModelAsset(
+        assetName = "tracking_models/efficientdet_lite0_int8.tflite",
+        url = "https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/resolve/main/efficientdet_lite0_int8.tflite",
+        sha256 = "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb",
+        expectedSize = 4_602_795L,
+    ),
 )
 val downloadCinematicModels by tasks.registering {
     inputs.property("modelUrls", cinematicModelAssets.joinToString("|") { it.url })
