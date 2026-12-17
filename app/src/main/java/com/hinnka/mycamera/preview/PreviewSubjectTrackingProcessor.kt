@@ -116,6 +116,7 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     private var missingFrames = 0
     private var pendingVisualSeed: Target? = null
     private var manualSelectionActive = false
+    private var latestCandidates: List<Candidate> = emptyList()
 
     /**
      * Consumes [frame.bitmap]. Busy frames are dropped immediately so inference never
@@ -202,30 +203,40 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         val height = 0.36f
         val left = (centerX - width * 0.5f).coerceIn(0f, 1f - width)
         val top = (centerY - height * 0.5f).coerceIn(0f, 1f - height)
-        val selected = Target(
-            left = left,
-            top = top,
-            right = left + width,
-            bottom = top + height,
-            label = "Selected target",
-            confidence = 1f,
-        )
-        synchronized(lock) {
-            manualSelectionActive = true
+        val selected = synchronized(lock) {
+            // Prefer the detector box under the finger. If the detector has not
+            // recognised this item yet, seed a local visual patch around the hold point.
+            val containing = latestCandidates
+                .filter { centerX >= it.left && centerX <= it.right && centerY >= it.top && centerY <= it.bottom }
+                .minByOrNull { it.area }
+            val nearest = latestCandidates.minByOrNull { centerDistanceToPoint(it, centerX, centerY) }
+                ?.takeIf { centerDistanceToPoint(it, centerX, centerY) <= 0.22f }
+            val detected = containing ?: nearest
+            val target = detected?.toTarget() ?: Target(
+                left = left,
+                top = top,
+                right = left + width,
+                bottom = top + height,
+                label = "Selected target",
+                confidence = 1f,
+            )
+            manualSelectionActive = detected == null
             activeDetectorTrackingId = null
             visualTrackingPaused = false
             lastBounds = Candidate(
-                left = selected.left,
-                top = selected.top,
-                right = selected.right,
-                bottom = selected.bottom,
-                label = selected.label,
-                confidence = selected.confidence,
+                left = target.left,
+                top = target.top,
+                right = target.right,
+                bottom = target.bottom,
+                label = target.label,
+                confidence = target.confidence,
             )
-            pendingVisualSeed = selected
+            pendingVisualSeed = target
             velocityX = 0f
             velocityY = 0f
             missingFrames = 0
+            patchTracker.reset()
+            target
         }
         dispatchTarget(selected)
     }
@@ -236,6 +247,7 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             lastBounds = null
             pendingVisualSeed = null
             manualSelectionActive = false
+            latestCandidates = emptyList()
             activeDetectorTrackingId = null
             visualTrackingPaused = false
             velocityX = 0f
@@ -386,6 +398,7 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         synchronized(lock) {
             resultGeneration = pendingGeneration
             cleanupPendingInputLocked()
+            latestCandidates = candidates
             nextTarget = if (released.get() || resultGeneration != generation.get()) {
                 null
             } else {
@@ -587,6 +600,9 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     private fun recycle(bitmap: Bitmap?) {
         if (bitmap != null && !bitmap.isRecycled) bitmap.recycle()
     }
+
+    private fun centerDistanceToPoint(candidate: Candidate, x: Float, y: Float): Float =
+        hypot(candidate.centerX - x, candidate.centerY - y)
 
     private fun intersectionOverUnion(a: Candidate, b: Candidate): Float {
         val left = maxOf(a.left, b.left)
