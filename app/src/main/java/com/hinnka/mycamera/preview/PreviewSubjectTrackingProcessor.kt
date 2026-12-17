@@ -192,8 +192,8 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     }
 
     /**
-     * Selects the visual region under a viewfinder tap. This path works even when the
-     * object detector cannot classify the item (or cannot detect it at all).
+     * Locks one visual region under a deliberate viewfinder long-press. Prefer the
+     * detector box under the finger; use a local patch seed when the model has no class.
      */
     fun selectTargetAt(normalizedX: Float, normalizedY: Float) {
         if (released.get() || !normalizedX.isFinite() || !normalizedY.isFinite()) return
@@ -444,7 +444,7 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
     }
 
     private fun selectTargetLocked(candidates: List<Candidate>): Target? {
-        // Unlike the previous model path, OppoCam only locks after a deliberate tap.
+        // Only the one explicitly long-pressed object is allowed to become the active target.
         // The detector may still publish visible candidates before selection.
         val previous = lastBounds ?: return null
 
@@ -455,7 +455,7 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
                     centerDistance(previous, it) <= MANUAL_DETECTION_MATCH_RADIUS
                 }
                 if (match == null) {
-                    // Keep the tapped visual ROI even when ML Kit has no category for it.
+                    // Keep the held visual ROI even when EfficientDet has no category for it.
                     missingFrames = 0
                     return previous.toTarget()
                 }
