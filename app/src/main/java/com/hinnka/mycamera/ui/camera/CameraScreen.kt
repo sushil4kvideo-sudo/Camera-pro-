@@ -530,6 +530,8 @@ fun CameraScreen(
             return@LaunchedEffect
         }
 
+        // Do not display the previous model's depth map while switching engines.
+        viewModel.setHumanVisionDepthMap(null)
         val temporalFilter = TemporalRelativeDepthFilter()
         val guideSize = when {
             cinematicActive && cinematicMode == CinematicMode.LITE -> 256
