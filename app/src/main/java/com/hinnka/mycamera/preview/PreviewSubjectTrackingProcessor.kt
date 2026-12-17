@@ -80,6 +80,14 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             isDaemon = true
         }
     }
+    private val detectorExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "CameraProEfficientDet").apply {
+            // Detection is periodic and may be slower than the visual patch tracker.
+            // Keep it below the frame-follow worker so camera UI stays responsive.
+            priority = Thread.NORM_PRIORITY - 2
+            isDaemon = true
+        }
+    }
     private val frameInFlight = AtomicBoolean(false)
     private val visualFrameInFlight = AtomicBoolean(false)
     private val generation = AtomicInteger(0)
@@ -172,7 +180,7 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         detectorBitmap?.let { detectionInput ->
             val frameGeneration = generation.get()
             try {
-                executor.execute {
+                detectorExecutor.execute {
                     submitFrame(detectionInput, frameGeneration)
                 }
             } catch (_: RejectedExecutionException) {
@@ -557,14 +565,17 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
         generation.incrementAndGet()
         onTargetChanged = null
         onDetectionsChanged = null
+        // Stop accepting visual work immediately; finish and close the detector on
+        // its own worker so interpreter teardown never blocks the preview tracker.
+        executor.shutdown()
         try {
-            executor.execute {
+            detectorExecutor.execute {
                 cleanupPendingInput()
                 runCatching { detector?.close() }
                 detector = null
                 frameInFlight.set(false)
             }
-            executor.shutdown()
+            detectorExecutor.shutdown()
         } catch (_: RejectedExecutionException) {
             cleanupPendingInput()
             runCatching { detector?.close() }
