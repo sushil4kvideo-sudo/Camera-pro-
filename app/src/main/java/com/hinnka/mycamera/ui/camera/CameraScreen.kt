@@ -158,7 +158,8 @@ enum class ActivePanel {
 private enum class CameraShootingMode {
     PROFESSIONAL,
     PHOTO,
-    VIDEO
+    VIDEO,
+    CINEMATIC
 }
 
 private const val PreviewTransitionRevealDurationMillis = 800
@@ -269,6 +270,28 @@ fun CameraScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by viewModel.state.collectAsState()
+    var selectedShootingMode by rememberSaveable {
+        mutableStateOf(
+            when {
+                state.captureMode == CaptureMode.VIDEO -> CameraShootingMode.VIDEO
+                state.useRaw -> CameraShootingMode.PROFESSIONAL
+                else -> CameraShootingMode.PHOTO
+            }
+        )
+    }
+    LaunchedEffect(state.captureMode, state.useRaw) {
+        selectedShootingMode = when (state.captureMode) {
+            CaptureMode.VIDEO -> when (selectedShootingMode) {
+                CameraShootingMode.CINEMATIC -> CameraShootingMode.CINEMATIC
+                else -> CameraShootingMode.VIDEO
+            }
+            CaptureMode.PHOTO -> if (state.useRaw) {
+                CameraShootingMode.PROFESSIONAL
+            } else {
+                CameraShootingMode.PHOTO
+            }
+        }
+    }
     var showPositionLockUltraWideDiagnostics by rememberSaveable { mutableStateOf(false) }
     var aiSubjectTrackingEnabled by rememberSaveable { mutableStateOf(false) }
     val aiSubjectPanController = remember {
@@ -476,10 +499,12 @@ fun CameraScreen(
         cinematicBlurStyle,
         cinematicFocusXAnimated,
         cinematicFocusYAnimated,
+        selectedShootingMode,
     ) {
         val isVideo = state.captureMode == CaptureMode.VIDEO
-        val enableHvde = humanVisionDepthEnabled && isVideo
-        CinematicVideoState.mode = if (isVideo) cinematicMode else CinematicMode.OFF
+        val isCinematic = isVideo && selectedShootingMode == CameraShootingMode.CINEMATIC
+        val enableHvde = humanVisionDepthEnabled && isVideo && !isCinematic
+        CinematicVideoState.mode = if (isCinematic) cinematicMode else CinematicMode.OFF
         CinematicVideoState.aperture = cinematicAperture.coerceIn(1.4f, 16f)
         CinematicVideoState.edgeSoftness = cinematicEdgeSoftness.coerceIn(0f, 1f)
         CinematicVideoState.blurStyle = cinematicBlurStyle
@@ -504,9 +529,12 @@ fun CameraScreen(
         installedDepthModelsRevision,
     ) {
         val glView = cameraGLSurfaceView
-        val cinematicActive = cinematicMode != CinematicMode.OFF &&
+        val cinematicActive = selectedShootingMode == CameraShootingMode.CINEMATIC &&
+            cinematicMode != CinematicMode.OFF &&
             state.captureMode == CaptureMode.VIDEO
-        val shouldInfer = (cinematicActive || humanVisionDepthEnabled) &&
+        val normalVideoDepthActive = selectedShootingMode == CameraShootingMode.VIDEO &&
+            humanVisionDepthEnabled
+        val shouldInfer = (cinematicActive || normalVideoDepthActive) &&
             state.captureMode == CaptureMode.VIDEO
         val inferenceEngine = if (cinematicActive) {
             cinematicDepthEngine
@@ -1339,16 +1367,32 @@ fun CameraScreen(
 
     fun setShootingModeImmediately(mode: CameraShootingMode) {
         if (mode == CameraShootingMode.PROFESSIONAL && !state.isRawSupported) return
+        if (state.videoRecordingState.isRecording || state.videoRecordingState.isProcessing) return
+
+        selectedShootingMode = mode
+        if (mode == CameraShootingMode.CINEMATIC) {
+            // Cinematic is a dedicated recording mode, not a Video sub-option.
+            // Disable the mutually exclusive multi-camera video-only pipelines.
+            if (dualCaptureEnabled) {
+                dualCaptureEnabled = false
+                viewModel.setDualCaptureEnabled(false)
+            }
+            if (spatialVideoEnabled) viewModel.setSpatialVideoEnabled(false)
+            videoSettingsPanelOpen = false
+            activePanel = ActivePanel.NONE
+        }
 
         val targetCaptureMode = when (mode) {
             CameraShootingMode.PROFESSIONAL,
             CameraShootingMode.PHOTO -> CaptureMode.PHOTO
-            CameraShootingMode.VIDEO -> CaptureMode.VIDEO
+            CameraShootingMode.VIDEO,
+            CameraShootingMode.CINEMATIC -> CaptureMode.VIDEO
         }
         val targetUseRaw = when (mode) {
             CameraShootingMode.PROFESSIONAL -> true
             CameraShootingMode.PHOTO -> false
-            CameraShootingMode.VIDEO -> null
+            CameraShootingMode.VIDEO,
+            CameraShootingMode.CINEMATIC -> null
         }
         if (
             targetCaptureMode == state.captureMode &&
@@ -1785,6 +1829,7 @@ fun CameraScreen(
         val topBar = @Composable {
             CameraTopBar(
                 captureMode = state.captureMode,
+                isCinematicMode = isCinematicMode,
                 isRecording = state.videoRecordingState.isRecording,
                 recordingElapsedMs = state.videoRecordingState.elapsedMs,
                 flashMode = state.flashMode,
@@ -3346,7 +3391,7 @@ fun CameraScreen(
                     }
                 },
                 onVideoPillBoundsChanged = { bounds -> videoEditPillBounds = bounds },
-                cinematicEnabled = cinematicMode != CinematicMode.OFF,
+                cinematicEnabled = isCinematicMode,
                 onCinematicClick = {
                     if (state.videoRecordingState.isRecording || state.videoRecordingState.isProcessing) {
                         Toast.makeText(context, "Stop recording before changing Cinematic settings.", Toast.LENGTH_SHORT).show()
@@ -3648,7 +3693,7 @@ fun CameraScreen(
         }
 
         CinematicSettingsDialog(
-            isOpen = cinematicPanelOpen && isVideoMode,
+            isOpen = cinematicPanelOpen && isCinematicMode,
             mode = cinematicMode,
             engine = cinematicDepthEngine,
             depthAnythingReady = depthAnythingV2Ready,
@@ -3671,6 +3716,7 @@ fun CameraScreen(
             glassBlurStrength = cameraMenuBlurRadius,
             onGlassBoundsChanged = { settingsGlassBounds = it },
             captureMode = state.captureMode,
+            isCinematicMode = isCinematicMode,
             aspectRatio = state.aspectRatio,
             topSheetAspectRatios = topSheetAspectRatios,
             onAspectRatioChange = { runPreviewTransition { viewModel.setAspectRatio(it) } },
@@ -4725,7 +4771,7 @@ private fun Controls(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    if (state.captureMode == CaptureMode.VIDEO) {
+                    if (cinematicEnabled) {
                         PhysicalButton(
                             onClick = onCinematicClick,
                             modifier = Modifier.size(38.dp),
@@ -4779,11 +4825,7 @@ private fun Controls(
                     oppoStyle = uiStyle == "OPPO",
                     modeSwitcherBackdrop = modeSwitcherBackdrop,
                     // Pro/RAW remains an internal capture option, not a visible mode.
-                    shootingMode = if (state.captureMode == CaptureMode.VIDEO) {
-                        CameraShootingMode.VIDEO
-                    } else {
-                        CameraShootingMode.PHOTO
-                    },
+                    shootingMode = selectedShootingMode,
                     enabled = modeSwitchEnabled &&
                         !state.videoRecordingState.isRecording &&
                         !state.videoRecordingState.isProcessing,
