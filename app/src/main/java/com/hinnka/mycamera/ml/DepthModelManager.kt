@@ -7,6 +7,9 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.MappedByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -31,9 +34,23 @@ enum class DepthEngine(
     val displayName: String,
     internal val directory: String,
     internal val fileName: String,
+    internal val assetPath: String,
+    internal val assetSha256: String,
 ) {
-    DEPTH_ANYTHING_V2("Depth Anything V2", "ml_models/depth_anything_v2", "depth_anything_v2.tflite"),
-    MIDAS("MiDaS", "ml_models/midas", "midas_small.tflite"),
+    DEPTH_ANYTHING_V2(
+        "Depth Anything V2",
+        "ml_models/depth_anything_v2",
+        "depth_anything_v2.tflite",
+        "depth_models/depth_anything_v2_small.tflite",
+        "847901d843cc708e5ba5ab34bab09474e91a14a019af5b16c3ff7685b5cf0a12",
+    ),
+    MIDAS(
+        "MiDaS",
+        "ml_models/midas",
+        "midas_small.tflite",
+        "depth_models/midas_small.tflite",
+        "bec9bce704789e504ec306196fcb0aabe90fd25c2b9d7db382339741950890ca",
+    ),
 }
 
 sealed interface DepthModelDownloadState {
@@ -100,8 +117,44 @@ object DepthModelManager {
         isInstalled(context, DepthEngine.DEPTH_ANYTHING_V2)
 
     fun isInstalled(context: Context, engine: DepthEngine): Boolean {
-        if (engine == DepthEngine.DEPTH_ANYTHING_V2) initialize(context.applicationContext)
-        return installedModelFileOrNull(context, engine) != null
+        val appContext = context.applicationContext
+        if (engine == DepthEngine.DEPTH_ANYTHING_V2) initialize(appContext)
+        return hasBundledModel(appContext, engine) ||
+            installedModelFileOrNull(appContext, engine) != null
+    }
+
+    /**
+     * The two cinematic networks are packaged as uncompressed TFLite assets.
+     * Memory-map them directly from the APK; no first-run copy/download is needed.
+     */
+    fun openModelBuffer(context: Context, engine: DepthEngine): MappedByteBuffer {
+        val appContext = context.applicationContext
+        if (hasBundledModel(appContext, engine)) {
+            val descriptor = appContext.assets.openFd(engine.assetPath)
+            descriptor.use { asset ->
+                FileInputStream(asset.fileDescriptor).channel.use { channel ->
+                    return channel.map(
+                        FileChannel.MapMode.READ_ONLY,
+                        asset.startOffset,
+                        asset.declaredLength,
+                    )
+                }
+            }
+        }
+
+        val modelFile = installedModelFileOrNull(appContext, engine)
+            ?: throw IllegalStateException("${engine.displayName} model is not available")
+        return FileInputStream(modelFile).channel.use { channel ->
+            channel.map(FileChannel.MapMode.READ_ONLY, 0L, channel.size())
+        }
+    }
+
+    fun hasBundledModel(context: Context, engine: DepthEngine): Boolean {
+        return runCatching {
+            context.applicationContext.assets.openFd(engine.assetPath).use { descriptor ->
+                descriptor.declaredLength > 8L
+            }
+        }.getOrDefault(false)
     }
 
     fun installedModelFileOrNull(context: Context): File? =
@@ -124,6 +177,7 @@ object DepthModelManager {
         installedModelFingerprint(context, DepthEngine.DEPTH_ANYTHING_V2)
 
     internal fun installedModelFingerprint(context: Context, engine: DepthEngine): String {
+        if (hasBundledModel(context, engine)) return engine.assetSha256
         return sha256(requireInstalledModelFile(context.applicationContext, engine))
     }
 
@@ -202,7 +256,10 @@ object DepthModelManager {
             if (initialized) {
                 return
             }
-            _state.value = if (installedModelFileOrNull(context) != null) {
+            _state.value = if (
+                hasBundledModel(context, DepthEngine.DEPTH_ANYTHING_V2) ||
+                installedModelFileOrNull(context) != null
+            ) {
                 DepthModelDownloadState.Ready
             } else {
                 DepthModelDownloadState.Missing
