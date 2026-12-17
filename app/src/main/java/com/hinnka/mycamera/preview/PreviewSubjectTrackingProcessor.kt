@@ -19,13 +19,14 @@ import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
 import kotlin.math.hypot
 
 /**
- * On-demand, single-frame-in-flight object detector for the live viewfinder.
+ * On-demand EfficientDet-Lite0 detector plus visual patch tracker for the live viewfinder.
  *
- * This processor is deliberately not created or prewarmed by Application startup.
- * The ML Kit detector is opened only after the user enables AI tracking and the
- * first preview frame arrives. Input bitmaps are always consumed by this class.
+ * EfficientDet performs periodic object detection; the visual patch tracker follows the
+ * selected target between detector frames. The Top-Off crop controller moves the preview
+ * to keep the selected target near the centre. No model is initialized at app startup.
+ * Input bitmaps are always consumed by this class.
  */
-class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Context) : Closeable {
+class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
 
     data class Target(
         val left: Float,
