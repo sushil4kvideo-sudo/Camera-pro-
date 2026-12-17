@@ -83,6 +83,7 @@ fun FloatingVideoSettingsPanel(
     glassBlurStrength: Float,
     onGlassBoundsChanged: (Rect?) -> Unit,
     modifier: Modifier = Modifier,
+    isCinematicMode: Boolean = false,
 ) {
     if (!isOpen) return
 
@@ -267,43 +268,46 @@ fun FloatingVideoSettingsPanel(
                                 .testTag("video_resolution_description"),
                         )
 
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("special_video_virtual_telephoto_row"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                        if (!isCinematicMode) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("special_video_virtual_telephoto_row"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text(
-                                    text = "Virtual telephoto",
-                                    color = VideoSelectorText,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = "Include the 3.5× lens in Special Video",
-                                    color = VideoSelectorDescription,
-                                    fontSize = 11.5.sp,
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Virtual telephoto",
+                                        color = VideoSelectorText,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "Include the 3.5× lens in Special Video",
+                                        color = VideoSelectorDescription,
+                                        fontSize = 11.5.sp,
+                                    )
+                                }
+                                Switch(
+                                    checked = virtualTelephotoEnabled,
+                                    onCheckedChange = onVirtualTelephotoEnabledChange,
+                                    modifier = Modifier.testTag("special_video_virtual_telephoto_toggle"),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = VideoSelectorGold,
+                                        checkedTrackColor = VideoSelectorGold.copy(alpha = 0.34f),
+                                        uncheckedThumbColor = Color.White.copy(alpha = 0.78f),
+                                        uncheckedTrackColor = Color.White.copy(alpha = 0.18f),
+                                    ),
                                 )
                             }
-                            Switch(
-                                checked = virtualTelephotoEnabled,
-                                onCheckedChange = onVirtualTelephotoEnabledChange,
-                                modifier = Modifier.testTag("special_video_virtual_telephoto_toggle"),
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = VideoSelectorGold,
-                                    checkedTrackColor = VideoSelectorGold.copy(alpha = 0.34f),
-                                    uncheckedThumbColor = Color.White.copy(alpha = 0.78f),
-                                    uncheckedTrackColor = Color.White.copy(alpha = 0.18f),
-                                ),
-                            )
+    
+    
                         }
-
                         Spacer(modifier = Modifier.height(14.dp))
                         if (topOffZoomAvailable) {
                             Row(
