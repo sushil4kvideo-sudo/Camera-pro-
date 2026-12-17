@@ -90,7 +90,7 @@ data class TopOffPanPreset(
             gyroPreset(BUILTIN_GYRO_POSITION_LOCK_ID, "Gyro Position Lock", GyroPanMode.POSITION_LOCK),
             TopOffPanPreset(
                 id = BUILTIN_AI_SUBJECT_TRACKING_ID,
-                name = "AI Subject Tracking",
+                name = "AI Subject Center Lock",
                 points = listOf(
                     TopOffPanWaypoint(0f, 0f, 3f),
                     TopOffPanWaypoint(0f, 0f, 3f),
