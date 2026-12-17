@@ -10,10 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -24,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hinnka.mycamera.ml.DepthEngine
-import com.hinnka.mycamera.ml.DepthModelDownloadState
 import com.hinnka.mycamera.video.CinematicBlurStyle
 import com.hinnka.mycamera.video.CinematicMode
 import java.util.Locale
@@ -36,14 +33,11 @@ fun CinematicSettingsDialog(
     engine: DepthEngine,
     depthAnythingReady: Boolean,
     miDaSReady: Boolean,
-    modelOperationState: DepthModelDownloadState,
     aperture: Float,
     edgeSoftness: Float,
     blurStyle: CinematicBlurStyle,
     onModeChange: (CinematicMode) -> Unit,
     onEngineChange: (DepthEngine) -> Unit,
-    onImportModel: () -> Unit,
-    onDownloadDepthAnything: () -> Unit,
     onApertureChange: (Float) -> Unit,
     onEdgeSoftnessChange: (Float) -> Unit,
     onBlurStyleChange: (CinematicBlurStyle) -> Unit,
@@ -98,40 +92,14 @@ fun CinematicSettingsDialog(
                     }
                 }
                 Text(
-                    when {
-                        selectedModelReady -> "✓ ${engine.displayName} model ready"
-                        modelOperationState is DepthModelDownloadState.Importing -> "Importing and validating model…"
-                        modelOperationState is DepthModelDownloadState.Downloading ->
-                            if (modelOperationState.isInstalling) "Installing Depth Anything V2…"
-                            else "Downloading Depth Anything V2…"
-                        modelOperationState is DepthModelDownloadState.Failed -> "Model import/download failed. Try another TFLite file."
-                        else -> "${engine.displayName} model not installed"
+                    if (selectedModelReady) {
+                        "✓ Bundled in APK · ready offline"
+                    } else {
+                        "${engine.displayName} asset is missing from this build"
                     },
-                    color = if (selectedModelReady) Color(0xFF9ED8A8) else Color(0xFFFFC66D),
+                    color = if (selectedModelReady) Color(0xFF9ED8A8) else Color(0xFFFF8A80),
                     fontSize = 12.sp,
                 )
-                val modelOperationBusy = modelOperationState is DepthModelDownloadState.Importing ||
-                    modelOperationState is DepthModelDownloadState.Downloading
-                if (!selectedModelReady) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onImportModel,
-                            enabled = !modelOperationBusy,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Import .tflite")
-                        }
-                        if (engine == DepthEngine.DEPTH_ANYTHING_V2) {
-                            Button(
-                                onClick = onDownloadDepthAnything,
-                                enabled = !modelOperationBusy,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Download")
-                            }
-                        }
-                    }
-                }
 
                 Spacer(Modifier.height(2.dp))
                 Row {
