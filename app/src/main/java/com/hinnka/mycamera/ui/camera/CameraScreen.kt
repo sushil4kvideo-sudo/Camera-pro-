@@ -1381,6 +1381,13 @@ fun CameraScreen(
                 viewModel.setDualCaptureEnabled(false)
             }
             if (spatialVideoEnabled) viewModel.setSpatialVideoEnabled(false)
+            if (state.videoConfig.dualAspectRatio != null) viewModel.setDualVideoAspectRatio(null)
+            if (state.videoConfig.logProfile.isEnabled) {
+                viewModel.setVideoLogProfile(VideoLogProfile.OFF)
+            }
+            if (videoHdrEnabled) viewModel.setVideoHdrEnabled(false)
+            lumoEnabled = false
+            humanVisionDepthEnabled = false
             videoSettingsPanelOpen = false
             activePanel = ActivePanel.NONE
             cinematicPanelOpen = false
@@ -5365,7 +5372,8 @@ private fun CaptureModeSwitcher(
                     enabled = enabled,
                     onClick = { onModeSelected(CameraShootingMode.VIDEO) },
                     modifier = Modifier.weight(1f),
-                    selectedContentColor = Color(0xFFFF9A32)
+                    selectedContentColor = Color(0xFFFF9A32),
+                    fontSize = 12.sp,
                 )
                 ModeSwitcherItem(
                     label = stringResource(R.string.capture_mode_photo).uppercase() +
@@ -5382,7 +5390,8 @@ private fun CaptureModeSwitcher(
                     enabled = enabled,
                     onClick = { onModeSelected(CameraShootingMode.CINEMATIC) },
                     modifier = Modifier.weight(1f),
-                    selectedContentColor = Color(0xFFFFD400)
+                    selectedContentColor = Color(0xFFFFD400),
+                    fontSize = 11.sp,
                 )
             }
         }
@@ -5512,7 +5521,8 @@ private fun ModeSwitcherItem(
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    selectedContentColor: Color = Color.Black
+    selectedContentColor: Color = Color.Black,
+    fontSize: androidx.compose.ui.unit.TextUnit = 14.sp,
 ) {
     Box(
         modifier = modifier
@@ -5528,7 +5538,7 @@ private fun ModeSwitcherItem(
                 enabled -> Color.White.copy(alpha = 0.82f)
                 else -> Color.White.copy(alpha = 0.3f)
             },
-            fontSize = 14.sp,
+            fontSize = fontSize,
             lineHeight = 16.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1
