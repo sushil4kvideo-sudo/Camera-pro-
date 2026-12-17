@@ -1640,6 +1640,31 @@ fun CameraScreen(
             aiSubjectFreeformPanSupported -> 2
             else -> 0
         }
+        val aiSubjectCameraInfo = state.getCurrentCameraInfo()
+        val aiSubjectOnUltraWide = aiSubjectCameraInfo?.let { camera ->
+            camera.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                (camera.lensType == com.hinnka.mycamera.camera.LensType.BACK_ULTRA_WIDE ||
+                    (camera.intrinsicZoomRatio.isFinite() &&
+                        camera.intrinsicZoomRatio in 0.2f..0.85f))
+        } == true
+        val aiSubjectCropZoomRatio = when {
+            aiSubjectAutoPanMode == 1 && aiSubjectOnUltraWide -> topOffZoomFactor
+            aiSubjectAutoPanMode == 1 -> topOffZoomLockedRatio.takeIf {
+                it.isFinite() && it >= 1f
+            } ?: (state.zoomRatio.coerceAtLeast(1f) * topOffZoomFactor)
+            aiSubjectAutoPanMode == 2 -> state.zoomRatio.coerceAtLeast(1f)
+            else -> 1f
+        }
+        val aiSubjectCropPanX = when (aiSubjectAutoPanMode) {
+            1 -> topOffZoomPanX
+            2 -> state.zoomPanX
+            else -> 0f
+        }
+        val aiSubjectCropPanY = when (aiSubjectAutoPanMode) {
+            1 -> topOffZoomPanY
+            2 -> state.zoomPanY
+            else -> 0f
+        }
 
         // Restore only crop/zoom settings that AI changed itself. When tracking is
         // disabled while recording, cleanup waits until the encoder has stopped.
@@ -1700,25 +1725,12 @@ fun CameraScreen(
                     if (now - aiTrackingLastPanAtMs >= 50L) {
                         val currentPanX = if (aiSubjectAutoPanMode == 1) topOffZoomPanX else state.zoomPanX
                         val currentPanY = if (aiSubjectAutoPanMode == 1) topOffZoomPanY else state.zoomPanY
-                        val selectedCameraInfo = state.getCurrentCameraInfo()
-                        val subjectOnUltraWide = selectedCameraInfo?.let { camera ->
-                            camera.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
-                                (camera.lensType == com.hinnka.mycamera.camera.LensType.BACK_ULTRA_WIDE ||
-                                    (camera.intrinsicZoomRatio.isFinite() &&
-                                        camera.intrinsicZoomRatio in 0.2f..0.85f))
-                        } == true
-                        val activeTopOffCropZoom = if (subjectOnUltraWide) {
-                            topOffZoomFactor
-                        } else {
-                            topOffZoomLockedRatio.takeIf { it.isFinite() && it >= 1f }
-                                ?: (state.zoomRatio.coerceAtLeast(1f) * topOffZoomFactor)
-                        }
                         val update = aiSubjectPanController.update(
                             subjectCenterX = target.centerX,
                             subjectCenterY = target.centerY,
                             currentPanX = currentPanX,
                             currentPanY = currentPanY,
-                            cropZoomRatio = activeTopOffCropZoom,
+                            cropZoomRatio = aiSubjectCropZoomRatio,
                         )
                         aiTrackingLastPanAtMs = now
                         if (update.changed) {
@@ -2580,6 +2592,9 @@ fun CameraScreen(
                             },
                             subjectTrackingTarget = if (aiSubjectTrackingActive) aiSubjectTarget else null,
                             subjectTrackingDetections = if (aiSubjectTrackingActive) aiDetectedObjects else emptyList(),
+                            subjectTrackingCropZoomRatio = aiSubjectCropZoomRatio,
+                            subjectTrackingCropPanX = aiSubjectCropPanX,
+                            subjectTrackingCropPanY = aiSubjectCropPanY,
                             onFirstPreviewFrame = viewModel::onFirstPreviewFrame,
                             onGLSurfaceViewReady = {
                                 viewModel.attachCameraGLSurfaceView(it)
