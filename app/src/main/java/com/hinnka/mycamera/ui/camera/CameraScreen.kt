@@ -532,7 +532,7 @@ fun CameraScreen(
             humanVisionAiDepthReady
         }
         if (!shouldInfer || !modelReady || glView == null) {
-            if (!shouldInfer || glView == null) viewModel.setHumanVisionDepthMap(null)
+            viewModel.setHumanVisionDepthMap(null)
             return@LaunchedEffect
         }
 
