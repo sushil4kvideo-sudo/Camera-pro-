@@ -513,7 +513,6 @@ fun CameraScreen(
         cameraGLSurfaceView,
         state.captureMode,
         installedDepthModelsRevision,
-        installedDepthModelsRevision,
     ) {
         val glView = cameraGLSurfaceView
         val cinematicActive = cinematicMode != CinematicMode.OFF &&
