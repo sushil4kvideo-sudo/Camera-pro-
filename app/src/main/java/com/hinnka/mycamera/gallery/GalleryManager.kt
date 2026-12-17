@@ -747,7 +747,11 @@ object GalleryManager {
         return null
     }
 
-    private fun readVideoRecordInfo(context: Context, uri: Uri): VideoRecordInfo? {
+    private fun readVideoRecordInfo(
+        context: Context,
+        uri: Uri,
+        thumbnailFile: File? = null,
+    ): VideoRecordInfo? {
         return try {
             val projection = arrayOf(
                 MediaStore.Video.Media.DISPLAY_NAME,
@@ -802,6 +806,11 @@ object GalleryManager {
                     hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)?.let {
                         it == "yes" || it == "true" || it == "1"
                     }
+                    thumbnailFile?.let { file ->
+                        if (!saveVideoThumbnail(retriever, file, resolvedDurationMs)) {
+                            PLog.w(TAG, "Video thumbnail not generated for $uri")
+                        }
+                    }
                 } catch (e: Exception) {
                     PLog.w(TAG, "Video retriever metadata unavailable for $uri: ${e.message}")
                 } finally {
@@ -829,15 +838,27 @@ object GalleryManager {
         }
     }
 
-    private fun saveVideoThumbnail(context: Context, uri: Uri, outputFile: File): Boolean {
+    private fun saveVideoThumbnail(
+        retriever: MediaMetadataRetriever,
+        outputFile: File,
+        durationMs: Long,
+    ): Boolean {
         return try {
-            val retriever = MediaMetadataRetriever()
-            val bitmap = try {
-                retriever.setDataSource(context, uri)
-                retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            } finally {
-                retriever.release()
-            } ?: return false
+            // Avoid the very first encoder frame, which can be black while the camera/encoder
+            // settles. Reuse the already-open metadata retriever so publishing a video needs
+            // only one decoder setup instead of opening it a second time for the thumbnail.
+            val frameTimeUs = if (durationMs > 0L) {
+                minOf(250_000L, durationMs.coerceAtLeast(1L) * 500L)
+            } else {
+                250_000L
+            }
+            val bitmap = retriever.getFrameAtTime(
+                frameTimeUs,
+                MediaMetadataRetriever.OPTION_CLOSEST,
+            ) ?: retriever.getFrameAtTime(
+                0L,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+            ) ?: return false
 
             val thumbnail = createScaledThumbnail(bitmap, THUMBNAIL_MAX_EDGE)
 
@@ -851,7 +872,7 @@ object GalleryManager {
             thumbnail.recycle()
             true
         } catch (e: Exception) {
-            PLog.e(TAG, "Failed to save video thumbnail for $uri", e)
+            PLog.e(TAG, "Failed to save video thumbnail for ${outputFile.absolutePath}", e)
             false
         }
     }
@@ -5528,7 +5549,12 @@ object GalleryManager {
         uri: Uri,
         photoId: String = UUID.randomUUID().toString()
     ): String? = withContext(Dispatchers.IO) {
-        val info = readVideoRecordInfo(context, uri) ?: return@withContext null
+        val dir = getPhotoDir(context, photoId, true)
+        val thumbnailFile = getThumbnailFile(context, photoId)
+        val info = readVideoRecordInfo(context, uri, thumbnailFile) ?: run {
+            dir.deleteRecursively()
+            return@withContext null
+        }
         val metadata = MediaMetadata(
             mediaType = MediaType.VIDEO,
             dateTaken = info.dateTaken,
@@ -5545,8 +5571,7 @@ object GalleryManager {
             videoHeight = info.height,
             captureMode = "video"
         )
-        val dir = getPhotoDir(context, photoId, true)
-        val thumbnailSaved = saveVideoThumbnail(context, uri, getThumbnailFile(context, photoId))
+        val thumbnailSaved = thumbnailFile.isFile && thumbnailFile.length() > 0L
         if (!thumbnailSaved) {
             PLog.w(TAG, "Video thumbnail not generated for $uri")
         }
