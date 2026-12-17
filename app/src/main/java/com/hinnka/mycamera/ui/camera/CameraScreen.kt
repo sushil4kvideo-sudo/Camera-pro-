@@ -1644,7 +1644,9 @@ fun CameraScreen(
         ) {
             viewModel.isTopOffZoomAvailable()
         }
+        // AI subject centering is intentionally limited to standard Video mode.
         val topOffZoomJoystickSupported = isVideoMode &&
+            selectedShootingMode == CameraShootingMode.VIDEO &&
             topOffZoomEnabled &&
             topOffZoomAvailable &&
             !spatialVideoEnabled &&
@@ -1657,15 +1659,43 @@ fun CameraScreen(
         val canShowZoomJoystick = activePanel == ActivePanel.NONE &&
             (zoomJoystickSupported || topOffZoomJoystickSupported)
         val aiSubjectTrackingActive = aiSubjectTrackingEnabled &&
-            isVideoMode && state.isPreviewActive && !state.isCapturing
+            isVideoMode &&
+            selectedShootingMode == CameraShootingMode.VIDEO &&
+            state.isPreviewActive && !state.isCapturing
         val aiSubjectFreeformPanSupported = !state.useRaw &&
             isVideoMode &&
+            selectedShootingMode == CameraShootingMode.VIDEO &&
             state.zoomRatio > 1.001f &&
             state.getCurrentCameraInfo()?.supportsFreeformZoomPan == true
         val aiSubjectAutoPanMode = when {
             topOffZoomJoystickSupported -> 1
             aiSubjectFreeformPanSupported -> 2
             else -> 0
+        }
+        val aiSubjectCameraInfo = state.getCurrentCameraInfo()
+        val aiSubjectOnUltraWide = aiSubjectCameraInfo?.let { camera ->
+            camera.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                (camera.lensType == com.hinnka.mycamera.camera.LensType.BACK_ULTRA_WIDE ||
+                    (camera.intrinsicZoomRatio.isFinite() &&
+                        camera.intrinsicZoomRatio in 0.2f..0.85f))
+        } == true
+        val aiSubjectCropZoomRatio = when {
+            aiSubjectAutoPanMode == 1 && aiSubjectOnUltraWide -> topOffZoomFactor
+            aiSubjectAutoPanMode == 1 -> topOffZoomLockedRatio.takeIf {
+                it.isFinite() && it >= 1f
+            } ?: (state.zoomRatio.coerceAtLeast(1f) * topOffZoomFactor)
+            aiSubjectAutoPanMode == 2 -> state.zoomRatio.coerceAtLeast(1f)
+            else -> 1f
+        }
+        val aiSubjectCropPanX = when (aiSubjectAutoPanMode) {
+            1 -> topOffZoomPanX
+            2 -> state.zoomPanX
+            else -> 0f
+        }
+        val aiSubjectCropPanY = when (aiSubjectAutoPanMode) {
+            1 -> topOffZoomPanY
+            2 -> state.zoomPanY
+            else -> 0f
         }
 
         // Restore only crop/zoom settings that AI changed itself. When tracking is
@@ -1732,6 +1762,7 @@ fun CameraScreen(
                             subjectCenterY = target.centerY,
                             currentPanX = currentPanX,
                             currentPanY = currentPanY,
+                            cropZoomRatio = aiSubjectCropZoomRatio,
                         )
                         aiTrackingLastPanAtMs = now
                         if (update.changed) {
@@ -2592,6 +2623,9 @@ fun CameraScreen(
                             },
                             subjectTrackingTarget = if (aiSubjectTrackingActive) aiSubjectTarget else null,
                             subjectTrackingDetections = if (aiSubjectTrackingActive) aiDetectedObjects else emptyList(),
+                            subjectTrackingCropZoomRatio = aiSubjectCropZoomRatio,
+                            subjectTrackingCropPanX = aiSubjectCropPanX,
+                            subjectTrackingCropPanY = aiSubjectCropPanY,
                             onFirstPreviewFrame = viewModel::onFirstPreviewFrame,
                             onGLSurfaceViewReady = {
                                 viewModel.attachCameraGLSurfaceView(it)
@@ -3474,11 +3508,17 @@ fun CameraScreen(
                 onGalleryClick = {
                     onGalleryClick()
                 },
-                showTrackingPad = topOffZoomEnabled && isVideoMode && topOffZoomAvailable &&
+                showTrackingPad = topOffZoomEnabled && isVideoMode &&
+                    selectedShootingMode == CameraShootingMode.VIDEO &&
+                    topOffZoomAvailable &&
                     !spatialVideoEnabled && !dualCaptureEnabled,
-                showTopOffPanPresetControls = topOffZoomEnabled && isVideoMode && topOffZoomAvailable &&
+                showTopOffPanPresetControls = topOffZoomEnabled && isVideoMode &&
+                    selectedShootingMode == CameraShootingMode.VIDEO &&
+                    topOffZoomAvailable &&
                     !spatialVideoEnabled && !dualCaptureEnabled,
-                showTopOffZoomRunButton = topOffZoomEnabled && isVideoMode && topOffZoomAvailable &&
+                showTopOffZoomRunButton = topOffZoomEnabled && isVideoMode &&
+                    selectedShootingMode == CameraShootingMode.VIDEO &&
+                    topOffZoomAvailable &&
                     !spatialVideoEnabled && !dualCaptureEnabled,
                 aiSubjectTrackingEnabled = aiSubjectTrackingEnabled,
                 onAiSubjectTrackingToggle = {
@@ -4312,7 +4352,7 @@ private fun Controls(
         TopOffPanPreset.builtInPresets() + customTopOffPanPresets
     }
     var selectedTopOffPanPresetId by rememberSaveable {
-        mutableStateOf(TopOffPanPreset.BUILTIN_LEFT_RIGHT_ID)
+        mutableStateOf(TopOffPanPreset.BUILTIN_AI_SUBJECT_TRACKING_ID)
     }
     var showTopOffPanPresetPicker by remember { mutableStateOf(false) }
     var runningTopOffPanPreset by remember { mutableStateOf<TopOffPanPreset?>(null) }

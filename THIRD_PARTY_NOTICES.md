@@ -12,6 +12,13 @@ The pretrained checkpoint at `app/src/main/assets/time_aware_awb/model-awb.pt` a
 
 This notice is not legal advice. The upstream license restricts commercial use and requires attribution. Obtain separate permission from the rights holder before commercial distribution or use.
 
+## EfficientDet-Lite0 object detector
+
+- Project: https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0
+- Model: EfficientDet-Lite0 INT8, packaged as `tracking_models/efficientdet_lite0_int8.tflite`.
+- License: Apache License 2.0 (see the upstream model repository).
+- Use: on-demand object detection for the selected live-viewfinder tracking target. The model is bundled in the APK and does not download at runtime.
+
 ## PhotonCamera editor components
 
 - Project: https://github.com/bjzhou/PhotonCamera

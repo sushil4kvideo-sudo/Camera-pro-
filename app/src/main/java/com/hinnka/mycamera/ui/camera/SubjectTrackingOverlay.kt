@@ -3,18 +3,10 @@ package com.hinnka.mycamera.ui.camera
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -25,12 +17,14 @@ import androidx.compose.ui.unit.dp
 import com.hinnka.mycamera.preview.PreviewSubjectTrackingProcessor
 
 private val TrackingAccent = Color(0xFF43E68A)
-private val DetectionAccent = Color(0xFF6BCBFF)
 
 @Composable
 internal fun SubjectTrackingOverlay(
     target: PreviewSubjectTrackingProcessor.Target?,
-    detections: List<PreviewSubjectTrackingProcessor.Target> = emptyList(),
+    @Suppress("UNUSED_PARAMETER") detections: List<PreviewSubjectTrackingProcessor.Target> = emptyList(),
+    cropZoomRatio: Float = 1f,
+    cropPanX: Float = 0f,
+    cropPanY: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     val animation = spring<Float>(dampingRatio = 0.9f, stiffness = 520f)
@@ -57,29 +51,20 @@ internal fun SubjectTrackingOverlay(
 
     Box(modifier = modifier) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Show the detector's full multi-object result set in light blue.
-            detections.take(12).forEach { detection ->
-                val l = detection.left.coerceIn(0f, 1f) * size.width
-                val t = detection.top.coerceIn(0f, 1f) * size.height
-                val r = detection.right.coerceIn(0f, 1f) * size.width
-                val b = detection.bottom.coerceIn(0f, 1f) * size.height
-                if (r > l && b > t) {
-                    drawRoundRect(
-                        color = DetectionAccent.copy(alpha = 0.78f),
-                        topLeft = Offset(l, t),
-                        size = Size(r - l, b - t),
-                        cornerRadius = CornerRadius(7.dp.toPx()),
-                        style = Stroke(width = 1.5.dp.toPx()),
-                    )
-                }
-            }
-
-            // The selected/actively tracked object stays visually distinct in green.
+            // Draw only the one object explicitly selected by the user. Detector
+            // categories, confidence labels and unselected detections stay invisible.
             if (target != null) {
-                val l = left * size.width
-                val t = top * size.height
-                val r = right * size.width
-                val b = bottom * size.height
+                // Tracking bounds are in the uncropped source frame; map them through
+                // the same active crop as the GL preview so the box stays over the object.
+                val zoom = cropZoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: 1f
+                val panX = cropPanX.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+                val panY = cropPanY.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+                val cropOffsetX = (zoom - 1f) * (0.5f + 0.5f * panX)
+                val cropOffsetY = (zoom - 1f) * (0.5f + 0.5f * panY)
+                val l = (left * zoom - cropOffsetX).coerceIn(0f, 1f) * size.width
+                val t = (top * zoom - cropOffsetY).coerceIn(0f, 1f) * size.height
+                val r = (right * zoom - cropOffsetX).coerceIn(0f, 1f) * size.width
+                val b = (bottom * zoom - cropOffsetY).coerceIn(0f, 1f) * size.height
                 if (r > l && b > t) {
                     drawRoundRect(
                         color = TrackingAccent,
@@ -99,31 +84,6 @@ internal fun SubjectTrackingOverlay(
                     drawLine(TrackingAccent, Offset(l, b), Offset(l + corner, b), stroke)
                     drawLine(TrackingAccent, Offset(r - corner, b), Offset(r, b), stroke)
                     drawLine(TrackingAccent, Offset(r, b), Offset(r, b - corner), stroke)
-                }
-            }
-        }
-
-        val visibleLabels = detections.distinctBy { it.label }.take(4)
-        if (visibleLabels.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                visibleLabels.forEach { detection ->
-                    Text(
-                        text = "${detection.label} ${(detection.confidence * 100).toInt()}%",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier
-                            .background(
-                                color = Color.Black.copy(alpha = 0.72f),
-                                shape = RoundedCornerShape(50),
-                            )
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
-                    )
                 }
             }
         }

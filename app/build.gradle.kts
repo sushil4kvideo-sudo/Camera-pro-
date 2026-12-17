@@ -51,6 +51,13 @@ val cinematicModelAssets = listOf(
         sha256 = "bec9bce704789e504ec306196fcb0aabe90fd25c2b9d7db382339741950890ca",
         expectedSize = 33_507_904L,
     ),
+    // Bundled offline detector for AI subject/object tracking.
+    CinematicModelAsset(
+        assetName = "tracking_models/efficientdet_lite0_int8.tflite",
+        url = "https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/resolve/main/efficientdet_lite0_int8.tflite",
+        sha256 = "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb",
+        expectedSize = 4_602_795L,
+    ),
     CinematicModelAsset(
         assetName = "segmentation_models/selfie_segmenter.tflite",
         url = "https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square/resolve/main/selfie_segmenter.tflite",
@@ -406,8 +413,6 @@ dependencies {
     // MediaPipe Face Detector for human eye autofocus
     implementation("com.google.mediapipe:tasks-vision:1.0.0")
 
-    // Same bundled ML Kit Object Detection backend as OppoCam AI Subject Tracking.
-    implementation("com.google.mlkit:object-detection:17.0.2")
 
 
     // Bugly crash reporting
