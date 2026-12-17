@@ -23,6 +23,7 @@ import com.hinnka.mycamera.stabilization.StabilizationUseCase
 import com.hinnka.mycamera.stabilization.normalizeStabilizationLookahead
 import com.hinnka.mycamera.stabilization.normalizeStabilizationStrength
 import com.hinnka.mycamera.utils.PLog
+import com.hinnka.mycamera.video.CinematicVideoState
 import com.hinnka.mycamera.video.VideoLogProfile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -1033,6 +1034,33 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         GLES30.glUniform1i(
             locations.uHumanVisionDepthMapAvailableLocation,
             if (applyHumanVisionDepth && hasDepthMap) 1 else 0,
+        )
+
+        val cinematicEnabled = CinematicVideoState.isEnabled && applyHumanVisionDepth && hasDepthMap
+        GLES30.glUniform1i(
+            locations.uCinematicBokehEnabledLocation,
+            if (cinematicEnabled) 1 else 0,
+        )
+        GLES30.glUniform1f(
+            locations.uCinematicApertureLocation,
+            CinematicVideoState.aperture.coerceIn(1.4f, 16f),
+        )
+        GLES30.glUniform1f(
+            locations.uCinematicEdgeSoftnessLocation,
+            CinematicVideoState.edgeSoftness.coerceIn(0f, 1f),
+        )
+        GLES30.glUniform1i(
+            locations.uCinematicBlurStyleLocation,
+            CinematicVideoState.blurStyle.shaderId,
+        )
+        GLES30.glUniform2f(
+            locations.uCinematicFocusPointLocation,
+            CinematicVideoState.focusX.coerceIn(0f, 1f),
+            CinematicVideoState.focusY.coerceIn(0f, 1f),
+        )
+        GLES30.glUniform1f(
+            locations.uCinematicBlurStrengthLocation,
+            CinematicVideoState.blurStrength,
         )
 
         GLES30.glUniformMatrix4fv(locations.uMVPMatrixLocation, 1, false, targetMvpMatrix, 0)
