@@ -10,6 +10,7 @@ import com.hinnka.mycamera.utils.PLog
 import com.hinnka.mycamera.utils.StartupTrace
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.gpu.GpuDelegate
 import org.tensorflow.lite.nnapi.NnApiDelegate
 import org.tensorflow.lite.Tensor
 import org.tensorflow.lite.support.tensorbuffer.TensorBuffer
@@ -22,6 +23,7 @@ class DepthEstimator(
 ) {
     private var interpreter: Interpreter? = null
     private var nnApiDelegate: NnApiDelegate? = null
+    private var gpuDelegate: GpuDelegate? = null
     private var isInitialized = false
     private var inputWidth = 518
     private var inputHeight = 518
@@ -37,22 +39,15 @@ class DepthEstimator(
         get() = isInitialized
 
     init {
-        val modelFile = DepthModelManager.requireInstalledModelFile(context, engine)
         try {
-            val modelBuffer = StartupTrace.measure("DepthEstimator.mapModelFile") {
-                FileInputStream(modelFile).channel.use { channel ->
-                    channel.map(
-                        java.nio.channels.FileChannel.MapMode.READ_ONLY,
-                        0L,
-                        channel.size()
-                    )
-                }
+            val modelBuffer = StartupTrace.measure("DepthEstimator.mapBundledModelAsset") {
+                DepthModelManager.openModelBuffer(context, engine)
             }
             val delegateCache = MlDelegateCacheFactory.create(
                 context = context,
                 tag = TAG,
                 cacheName = "depth_estimator_${engine.name.lowercase()}",
-                modelAssetName = modelFile.name,
+                modelAssetName = engine.assetPath.substringAfterLast('/'),
                 modelSizeBytes = modelBuffer.capacity(),
                 modelFingerprint = DepthModelManager.installedModelFingerprint(context, engine)
             )
@@ -85,15 +80,37 @@ class DepthEstimator(
                 nnApiDelegate = null
             }
 
-            // Fallback to CPU
+            // MiDaS Small FP16 is GPU-clean. Keep Depth Anything V2 on the
+            // known-safe NNAPI/CPU path, and try GPU only for MiDaS.
+            if (!isInitialized && engine == DepthEngine.MIDAS) {
+                try {
+                    gpuDelegate = StartupTrace.measure("DepthEstimator.GpuDelegate()") {
+                        GpuDelegate()
+                    }
+                    val gpuOptions = Interpreter.Options().addDelegate(gpuDelegate)
+                    interpreter = StartupTrace.measure("DepthEstimator.Interpreter(GPU)") {
+                        Interpreter(modelBuffer, gpuOptions)
+                    }
+                    isInitialized = true
+                    PLog.d(TAG, "Using TFLite GPU delegate for MiDaS")
+                } catch (e: Exception) {
+                    PLog.w(TAG, "MiDaS GPU delegate unavailable; falling back to CPU", e)
+                    gpuDelegate?.close()
+                    gpuDelegate = null
+                }
+            }
+
+            // MiDaS FP16 may be declined by XNNPACK; use reference kernels as the
+            // final compatibility fallback rather than failing tensor allocation.
             if (!isInitialized) {
                 val cpuOptions = Interpreter.Options()
                 cpuOptions.setNumThreads(4)
+                if (engine == DepthEngine.MIDAS) cpuOptions.setUseXNNPACK(false)
                 interpreter = StartupTrace.measure("DepthEstimator.Interpreter(CPU)") {
                     Interpreter(modelBuffer, cpuOptions)
                 }
                 isInitialized = true
-                PLog.d(TAG, "Using CPU for depth model")
+                PLog.d(TAG, "Using CPU fallback for ${engine.displayName}")
             }
 
             interpreter?.let {
@@ -224,11 +241,13 @@ class DepthEstimator(
             "Depth model input"
         ) ?: throw OutOfMemoryError("Failed to allocate depth model input buffer")
         fun normalizedChannelValue(pixel: Int, channel: Int): Float {
-            return when (channel) {
+            val channelValue = when (channel) {
                 0 -> (pixel shr 16) and 0xFF
                 1 -> (pixel shr 8) and 0xFF
                 else -> pixel and 0xFF
             } / 255.0f
+            // Both bundled LiteRT exports require ImageNet RGB normalization.
+            return (channelValue - IMAGENET_MEAN[channel]) / IMAGENET_STD[channel]
         }
         val quantization = inputTensor.quantizationParams()
         fun putChannel(pixel: Int, channel: Int) {
@@ -349,11 +368,15 @@ class DepthEstimator(
         interpreter = null
         nnApiDelegate?.close()
         nnApiDelegate = null
+        gpuDelegate?.close()
+        gpuDelegate = null
         isInitialized = false
     }
 
     companion object {
         private const val TAG = "DepthEstimator"
         private const val NORMALIZATION_EMA_ALPHA = 0.1f
+        private val IMAGENET_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
+        private val IMAGENET_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
     }
 }
