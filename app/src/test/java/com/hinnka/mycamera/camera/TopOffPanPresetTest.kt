@@ -15,7 +15,7 @@ class TopOffPanPresetTest {
         }
 
         assertNotNull(preset)
-        assertEquals("AI Subject Tracking", preset?.name)
+        assertEquals("AI Subject Center Lock", preset?.name)
         assertTrue(preset?.aiSubjectTracking == true)
         assertEquals(2, preset?.points?.size)
     }
