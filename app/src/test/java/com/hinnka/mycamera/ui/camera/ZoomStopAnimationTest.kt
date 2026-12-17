@@ -224,4 +224,30 @@ class ZoomStopAnimationTest {
             0.0001f,
         )
     }
+    @Test
+    fun selectedUltraWideAlwaysShowsLiveViewfinderWithoutAnimationFlag() {
+        assertTrue(
+            shouldShowNormalVideoUltraWidePreview(
+                isUltraWideSelected = true,
+                handoffPreviewVisible = false,
+            )
+        )
+    }
+
+    @Test
+    fun mainLensKeepsUltraWideVisibleOnlyDuringReverseHandoff() {
+        assertTrue(
+            shouldShowNormalVideoUltraWidePreview(
+                isUltraWideSelected = false,
+                handoffPreviewVisible = true,
+            )
+        )
+        assertFalse(
+            shouldShowNormalVideoUltraWidePreview(
+                isUltraWideSelected = false,
+                handoffPreviewVisible = false,
+            )
+        )
+    }
+
 }

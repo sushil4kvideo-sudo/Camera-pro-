@@ -113,6 +113,15 @@ internal fun normalVideoUltraWideHandoffPreviewScale(
     val safeTarget = targetZoomRatio.takeIf { it.isFinite() && it > 0f } ?: 1f
     return (safeTarget / safeIntrinsic).coerceIn(1f, 8f)
 }
+/**
+ * The live ultra-wide viewfinder must be visible whenever that lens is selected.
+ * Keep it visible during the reverse handoff too, while the main lens takes over.
+ */
+internal fun shouldShowNormalVideoUltraWidePreview(
+    isUltraWideSelected: Boolean,
+    handoffPreviewVisible: Boolean,
+): Boolean = isUltraWideSelected || handoffPreviewVisible
+
 internal val ZoomStopAnimationEasing = CubicBezierEasing(0.4f, 0f, 0.6f, 1f)
 
 internal fun interpolateZoomRatio(

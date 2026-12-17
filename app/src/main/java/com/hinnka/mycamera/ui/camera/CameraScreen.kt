@@ -2512,9 +2512,16 @@ fun CameraScreen(
                                 ?.intrinsicZoomRatio
                             normalVideoUltraWideHandoffPreviewScale(ultraWideIntrinsicZoom)
                         }
+                        // The selected ultra-wide feed is the actual viewfinder source.
+                        // Do not gate it on the animated-handoff flag: direct lens switches can
+                        // update Camera2/encoder selection without entering that animation path.
                         val normalVideoUltraWidePreviewAlpha =
-                            if (normalVideoUltraWideHandoffPreviewActive &&
-                                normalVideoUltraWidePreviewVisible
+                            if (
+                                shouldShowNormalVideoUltraWidePreview(
+                                    isUltraWideSelected = showUltraWideFullScreen,
+                                    handoffPreviewVisible = normalVideoUltraWideHandoffPreviewActive &&
+                                        normalVideoUltraWidePreviewVisible,
+                                )
                             ) 1f else 0f
                         val applyTopOffCropToUltraWideTexture =
                             normalVideoUltraWideHandoffPreviewActive &&
