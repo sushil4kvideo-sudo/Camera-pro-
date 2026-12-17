@@ -5347,143 +5347,116 @@ private fun CaptureModeSwitcher(
     onVideoEditSwipeUp: () -> Unit,
     onVideoPillBoundsChanged: (Rect) -> Unit
 ) {
+    // Keep the original two-segment viewport and typography. The third mode is
+    // available by horizontal scrolling instead of shrinking all three labels.
     val selectedIndex = when (shootingMode) {
-        CameraShootingMode.VIDEO -> 0
-        CameraShootingMode.PHOTO, CameraShootingMode.PROFESSIONAL -> 1
-        CameraShootingMode.CINEMATIC -> 2
+        CameraShootingMode.CINEMATIC -> 0
+        CameraShootingMode.VIDEO -> 1
+        CameraShootingMode.PHOTO, CameraShootingMode.PROFESSIONAL -> 2
     }
     val videoSelected = shootingMode == CameraShootingMode.VIDEO
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
 
-    if (oppoStyle) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .width(188.dp)
-                .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
-                .onGloballyPositioned { coordinates ->
-                    val bounds = coordinates.boundsInRoot()
-                    onVideoPillBoundsChanged(
-                        Rect(bounds.left, bounds.top, bounds.left + bounds.width / 3f, bounds.bottom)
+    LaunchedEffect(selectedIndex) {
+        when (selectedIndex) {
+            0 -> scrollState.animateScrollTo(0)
+            2 -> scrollState.animateScrollTo(scrollState.maxValue)
+            // VIDEO is visible at either scroll position; keep the user's current
+            // side of the selector so swiping to Cinematic or Photo feels natural.
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .width(252.dp)
+            .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
+            .onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInRoot()
+                val viewportWidthPx = coordinates.size.width.toFloat()
+                val itemWidthPx = viewportWidthPx / 2f
+                val videoLeftPx = itemWidthPx - scrollState.value
+                val visibleLeft = videoLeftPx.coerceIn(0f, viewportWidthPx)
+                val visibleRight = (videoLeftPx + itemWidthPx).coerceIn(0f, viewportWidthPx)
+                onVideoPillBoundsChanged(
+                    Rect(
+                        left = bounds.left + visibleLeft,
+                        top = bounds.top,
+                        right = bounds.left + visibleRight,
+                        bottom = bounds.bottom,
                     )
-                }
-                .videoPillSwipeUpGesture(
-                    videoSelected = videoSelected,
-                    enabled = enabled,
-                    onSwipeUp = onVideoEditSwipeUp
-                )
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF202020))
-                .padding(3.dp)
-        ) {
-            val knobWidth = maxWidth / 3
-            val knobOffset = knobWidth * selectedIndex
-
-            Box(
-                modifier = Modifier
-                    .offset(x = knobOffset)
-                    .width(knobWidth)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(Color(0xFF303030))
-            )
-
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ModeSwitcherItem(
-                    label = stringResource(R.string.capture_mode_video).uppercase() +
-                        if (videoSelected) " ▴" else "",
-                    selected = videoSelected,
-                    enabled = enabled,
-                    onClick = { onModeSelected(CameraShootingMode.VIDEO) },
-                    modifier = Modifier.weight(1f),
-                    selectedContentColor = Color(0xFFFF9A32),
-                    fontSize = 10.sp,
-                )
-                ModeSwitcherItem(
-                    label = stringResource(R.string.capture_mode_photo).uppercase() +
-                        if (selectedIndex == 1) " ▴" else "",
-                    selected = selectedIndex == 1,
-                    enabled = enabled,
-                    onClick = { onModeSelected(CameraShootingMode.PHOTO) },
-                    modifier = Modifier.weight(1f),
-                    selectedContentColor = Color(0xFFFF9A32),
-                    fontSize = 10.sp,
-                )
-                ModeSwitcherItem(
-                    label = "CINEMATIC" + if (shootingMode == CameraShootingMode.CINEMATIC) " ▴" else "",
-                    selected = shootingMode == CameraShootingMode.CINEMATIC,
-                    enabled = enabled,
-                    onClick = { onModeSelected(CameraShootingMode.CINEMATIC) },
-                    modifier = Modifier.weight(1f),
-                    selectedContentColor = Color(0xFFFFD400),
-                    fontSize = 9.sp,
                 )
             }
-        }
-    } else {
+            .videoPillSwipeUpGesture(
+                videoSelected = videoSelected,
+                enabled = enabled,
+                videoSegmentStartPx = with(density) { (maxWidth / 2f).toPx() } - scrollState.value,
+                videoSegmentWidthPx = with(density) { (maxWidth / 2f).toPx() },
+                onSwipeUp = onVideoEditSwipeUp,
+            )
+            .clip(if (oppoStyle) RoundedCornerShape(18.dp) else CircleShape)
+            .background(
+                if (oppoStyle) Color(0xFF202020)
+                else Color(0xFF787880).copy(alpha = 0.36f)
+            )
+            .padding(if (oppoStyle) 3.dp else 2.dp)
+    ) {
+        val itemWidth = maxWidth / 2f
+        val contentWidth = itemWidth * 3f
+
         Box(
             modifier = Modifier
-                .width(188.dp)
-                .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
-                .clip(CircleShape)
-                .background(Color(0xFF787880).copy(alpha = 0.36f))
-                .onGloballyPositioned { coordinates ->
-                    val bounds = coordinates.boundsInRoot()
-                    onVideoPillBoundsChanged(
-                        Rect(bounds.left, bounds.top, bounds.left + bounds.width / 3f, bounds.bottom)
+                .fillMaxSize()
+                .horizontalScroll(scrollState)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(contentWidth)
+                    .fillMaxHeight()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = itemWidth * selectedIndex)
+                        .width(itemWidth)
+                        .fillMaxHeight()
+                        .clip(if (oppoStyle) RoundedCornerShape(15.dp) else CircleShape)
+                        .background(
+                            if (oppoStyle) Color(0xFF303030)
+                            else Color.White.copy(alpha = 0.28f)
+                        )
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ModeSwitcherItem(
+                        label = "CINEMATIC",
+                        selected = shootingMode == CameraShootingMode.CINEMATIC,
+                        enabled = enabled,
+                        onClick = { onModeSelected(CameraShootingMode.CINEMATIC) },
+                        modifier = Modifier.width(itemWidth),
+                        selectedContentColor = Color(0xFFFFD400),
+                    )
+                    ModeSwitcherItem(
+                        label = stringResource(R.string.capture_mode_video).uppercase() +
+                            if (videoSelected) " ▴" else "",
+                        selected = videoSelected,
+                        enabled = enabled,
+                        onClick = { onModeSelected(CameraShootingMode.VIDEO) },
+                        modifier = Modifier.width(itemWidth),
+                        selectedContentColor = Color(0xFFFF9A32),
+                    )
+                    ModeSwitcherItem(
+                        label = stringResource(R.string.capture_mode_photo).uppercase(),
+                        selected = selectedIndex == 2,
+                        enabled = enabled,
+                        onClick = { onModeSelected(CameraShootingMode.PHOTO) },
+                        modifier = Modifier.width(itemWidth),
+                        selectedContentColor = Color(0xFFFF9A32),
                     )
                 }
-                .videoPillSwipeUpGesture(
-                    videoSelected = videoSelected,
-                    enabled = enabled,
-                    onSwipeUp = onVideoEditSwipeUp
-                )
-                .pointerInput(enabled) {
-                    if (!enabled) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent(PointerEventPass.Initial)
-                                    .changes
-                                    .forEach { it.consume() }
-                            }
-                        }
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            PrismalSegmentedControl(
-                labels = listOf(
-                    stringResource(R.string.capture_mode_video).uppercase(),
-                    stringResource(R.string.capture_mode_photo).uppercase(),
-                    "CINEMATIC"
-                ),
-                selectedIndex = selectedIndex,
-                onSelected = { index ->
-                    if (enabled) {
-                        onModeSelected(
-                            when (index) {
-                                0 -> CameraShootingMode.VIDEO
-                                2 -> CameraShootingMode.CINEMATIC
-                                else -> CameraShootingMode.PHOTO
-                            }
-                        )
-                    }
-                },
-                backdrop = modeSwitcherBackdrop,
-                modifier = Modifier.fillMaxSize(),
-                textStyle = TextStyle(
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.sp
-                ),
-                textColor = Color.White,
-                trackColor = Color.Transparent,
-                thumbColor = Color.White.copy(alpha = 0.28f),
-                height = CameraControlsLayoutDefaults.ModeSwitcherHeight,
-                hapticFeedback = enabled
-            )
+            }
         }
     }
 }
@@ -5496,13 +5469,13 @@ private fun CaptureModeSwitcher(
 private fun Modifier.videoPillSwipeUpGesture(
     videoSelected: Boolean,
     enabled: Boolean,
+    videoSegmentStartPx: Float,
+    videoSegmentWidthPx: Float,
     onSwipeUp: () -> Unit
 ): Modifier = composed {
-    // The callback is recreated by the parent composable. Keep the pointer-input
-    // coroutine alive during recomposition and always invoke the latest callback.
     val currentOnSwipeUp by rememberUpdatedState(onSwipeUp)
 
-    pointerInput(videoSelected, enabled) {
+    pointerInput(videoSelected, enabled, videoSegmentStartPx, videoSegmentWidthPx) {
         if (!videoSelected || !enabled) return@pointerInput
 
         awaitEachGesture {
@@ -5511,15 +5484,15 @@ private fun Modifier.videoPillSwipeUpGesture(
                 pass = PointerEventPass.Initial
             )
 
-            // Only the first third is Video. Photo and Cinematic gestures remain untouched.
-            if (down.position.x >= size.width / 3f) {
+            val videoStart = videoSegmentStartPx.coerceIn(0f, size.width.toFloat())
+            val videoEnd = (videoSegmentStartPx + videoSegmentWidthPx)
+                .coerceIn(0f, size.width.toFloat())
+            if (down.position.x < videoStart || down.position.x > videoEnd) {
                 return@awaitEachGesture
             }
 
             var triggered = false
             while (true) {
-                // Observe after child handlers so the segmented control cannot hide
-                // movement from this parent-level swipe detector.
                 val event = awaitPointerEvent(PointerEventPass.Final)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 val drag = change.position - down.position
