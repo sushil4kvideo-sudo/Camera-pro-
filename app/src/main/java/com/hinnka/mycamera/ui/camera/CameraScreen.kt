@@ -1700,11 +1700,25 @@ fun CameraScreen(
                     if (now - aiTrackingLastPanAtMs >= 50L) {
                         val currentPanX = if (aiSubjectAutoPanMode == 1) topOffZoomPanX else state.zoomPanX
                         val currentPanY = if (aiSubjectAutoPanMode == 1) topOffZoomPanY else state.zoomPanY
+                        val selectedCameraInfo = state.getCurrentCameraInfo()
+                        val subjectOnUltraWide = selectedCameraInfo?.let { camera ->
+                            camera.lensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                                (camera.lensType == com.hinnka.mycamera.camera.LensType.BACK_ULTRA_WIDE ||
+                                    (camera.intrinsicZoomRatio.isFinite() &&
+                                        camera.intrinsicZoomRatio in 0.2f..0.85f))
+                        } == true
+                        val activeTopOffCropZoom = if (subjectOnUltraWide) {
+                            topOffZoomFactor
+                        } else {
+                            topOffZoomLockedRatio.takeIf { it.isFinite() && it >= 1f }
+                                ?: (state.zoomRatio.coerceAtLeast(1f) * topOffZoomFactor)
+                        }
                         val update = aiSubjectPanController.update(
                             subjectCenterX = target.centerX,
                             subjectCenterY = target.centerY,
                             currentPanX = currentPanX,
                             currentPanY = currentPanY,
+                            cropZoomRatio = activeTopOffCropZoom,
                         )
                         aiTrackingLastPanAtMs = now
                         if (update.changed) {
@@ -2494,14 +2508,8 @@ fun CameraScreen(
                                 if (activePanel != ActivePanel.NONE) {
                                     activePanel = ActivePanel.NONE
                                 } else {
-                                    // While AI tracking is active, a preview tap locks that
-                                    // visual region. Autofocus remains available on the same tap.
-                                    if (aiSubjectTrackingActive && w > 0 && h > 0) {
-                                        subjectTrackingProcessor?.selectTargetAt(
-                                            normalizedX = x / w.toFloat(),
-                                            normalizedY = y / h.toFloat(),
-                                        )
-                                    }
+                                    // A normal tap remains an autofocus action. Subject selection
+                                    // is intentionally reserved for a deliberate long press.
                                     // Cinematic rack focus follows the tapped scene point with a
                                     // short eased transition while ordinary AF still runs normally.
                                     if (state.captureMode == CaptureMode.VIDEO &&
@@ -2519,6 +2527,13 @@ fun CameraScreen(
                                 if (activePanel != ActivePanel.NONE) {
                                     activePanel = ActivePanel.NONE
                                 } else {
+                                    if (aiSubjectTrackingActive && w > 0 && h > 0) {
+                                        // Replace the previous lock: only this held object is followed.
+                                        subjectTrackingProcessor?.selectTargetAt(
+                                            normalizedX = x / w.toFloat(),
+                                            normalizedY = y / h.toFloat(),
+                                        )
+                                    }
                                     viewModel.lockFocusOnPoint(x, y, w, h)
                                 }
                             },
