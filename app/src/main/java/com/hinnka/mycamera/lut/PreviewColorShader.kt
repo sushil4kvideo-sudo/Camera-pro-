@@ -195,7 +195,8 @@ internal object PreviewColorShader {
                     vec2 direction = vec2(cos(angle), sin(angle));
 
                     if (uCinematicBlurStyle == 1) {
-                        direction = vec2(cos(angle + blurAmount * 1.35), sin(angle + blurAmount * 1.35));
+                        float swirlAngle = angle + blurAmount * 3.0 * float(tap) / 7.0;
+                        direction = vec2(cos(swirlAngle), sin(swirlAngle));
                     } else if (uCinematicBlurStyle == 2) {
                         direction *= vec2(1.65, 0.58);
                     } else if (uCinematicBlurStyle == 3) {
