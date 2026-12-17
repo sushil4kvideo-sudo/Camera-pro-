@@ -14589,17 +14589,30 @@ class Camera2Controller(private val context: Context) {
                 return
             }
         } else if (spatialVideoEnabled) {
-            // Companion tracks must use the same baseline crop as the stabilized 1x stream.
-            // Read the active EIS+ calibration rather than hardcoding a second crop value.
-            val specialVideoEisBaseCropZoom = realtimeStabilizationCoordinator
-                .currentDefaultVideoCropZoom()
-                .takeIf { it.isFinite() && it >= 1f }
-                ?.coerceIn(1f, 2f)
-                ?: DEFAULT_VIDEO_EIS_CROP_ZOOM
+            // Match the effective crop of the primary 1x MGC stream without adding
+            // stabilization crop when EIS+/Position Lock is not active.
+            val specialVideoDefaultEisCropZoom = if (useMgcStabilization) {
+                realtimeStabilizationCoordinator.currentDefaultVideoCropZoom()
+                    .takeIf { it.isFinite() && it >= 1f }
+                    ?.coerceIn(1f, 2f)
+                    ?: DEFAULT_VIDEO_EIS_CROP_ZOOM
+            } else {
+                1f
+            }
+            val specialVideoPositionLockCropZoom = if (positionLockStabilization) {
+                _positionLockCropZoom.value.takeIf { it.isFinite() && it >= 1f }
+                    ?.coerceIn(1f, 10f)
+                    ?: POSITION_LOCK_CROP_ZOOM
+            } else {
+                1f
+            }
+            val specialVideoEisBaseCropZoom =
+                specialVideoDefaultEisCropZoom * specialVideoPositionLockCropZoom
             PLog.i(
                 TAG,
-                "Special Video crop compensation: baseEis=${specialVideoEisBaseCropZoom}x, " +
-                    "ultraWide=${specialVideoEisBaseCropZoom}x, " +
+                "Special Video crop compensation: mgc=${specialVideoDefaultEisCropZoom}x, " +
+                    "positionLock=${specialVideoPositionLockCropZoom}x, " +
+                    "effective=${specialVideoEisBaseCropZoom}x, " +
                     "telephoto=${3.5f * specialVideoEisBaseCropZoom}x"
             )
             val primaryUri = videoRecorder.pendingOutputUri
