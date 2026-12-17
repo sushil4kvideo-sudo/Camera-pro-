@@ -5382,7 +5382,8 @@ private fun CaptureModeSwitcher(
                     enabled = enabled,
                     onClick = { onModeSelected(CameraShootingMode.PHOTO) },
                     modifier = Modifier.weight(1f),
-                    selectedContentColor = Color(0xFFFF9A32)
+                    selectedContentColor = Color(0xFFFF9A32),
+                    fontSize = 10.sp,
                 )
                 ModeSwitcherItem(
                     label = "CINEMATIC" + if (shootingMode == CameraShootingMode.CINEMATIC) " ▴" else "",
@@ -5447,8 +5448,8 @@ private fun CaptureModeSwitcher(
                 backdrop = modeSwitcherBackdrop,
                 modifier = Modifier.fillMaxSize(),
                 textStyle = TextStyle(
-                    fontSize = 9.sp,
-                    lineHeight = 11.sp,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.sp
                 ),
