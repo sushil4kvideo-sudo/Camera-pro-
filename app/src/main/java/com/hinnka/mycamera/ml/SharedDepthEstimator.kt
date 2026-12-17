@@ -18,7 +18,9 @@ object SharedDepthEstimator {
         }
     }.asCoroutineDispatcher()
 
-    private val estimators = mutableMapOf<DepthEngine, DepthEstimator>()
+    // Keep only the selected model resident. Both model files remain installed independently.
+    private var estimator: DepthEstimator? = null
+    private var estimatorEngine: DepthEngine? = null
     private var estimatorInstallationRevision = -1L
 
     suspend fun prewarm(
@@ -56,17 +58,19 @@ object SharedDepthEstimator {
     ): T = withContext(estimatorDispatcher) {
         mutex.withLock {
             val currentRevision = DepthModelManager.installationRevision
-            if (estimatorInstallationRevision != currentRevision) {
-                estimators.values.forEach(DepthEstimator::close)
-                estimators.clear()
+            if (estimatorInstallationRevision != currentRevision || estimatorEngine != engine) {
+                estimator?.close()
+                estimator = null
+                estimatorEngine = null
                 estimatorInstallationRevision = currentRevision
             }
-            val resolved = estimators[engine] ?: DepthEstimator(context.applicationContext, engine).also { created ->
+            val resolved = estimator ?: DepthEstimator(context.applicationContext, engine).also { created ->
                 if (!created.isReady) {
                     created.close()
                     throw IllegalStateException("${engine.displayName} depth model interpreter initialization failed")
                 }
-                estimators[engine] = created
+                estimator = created
+                estimatorEngine = engine
             }
             block(resolved)
         }
@@ -75,8 +79,9 @@ object SharedDepthEstimator {
     suspend fun close() {
         withContext(estimatorDispatcher) {
             mutex.withLock {
-                estimators.values.forEach(DepthEstimator::close)
-                estimators.clear()
+                estimator?.close()
+                estimator = null
+                estimatorEngine = null
                 estimatorInstallationRevision = -1L
             }
         }
