@@ -84,6 +84,7 @@ fun CameraTopSheet(
     glassBlurStrength: Float,
     onGlassBoundsChanged: (Rect?) -> Unit,
     captureMode: CaptureMode,
+    isCinematicMode: Boolean = false,
     aspectRatio: AspectRatio,
     topSheetAspectRatios: List<AspectRatio>,
     onAspectRatioChange: (AspectRatio) -> Unit,
@@ -498,50 +499,53 @@ fun CameraTopSheet(
                                     }
                                 }
                             }
-                        val dualSelected = dualVideoAspectRatio != null
-                        val dualShape = RoundedCornerShape(15.dp)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .then(
-                                    if (dualSelected) Modifier.clip(dualShape).background(AccentColor)
-                                    else Modifier.menuCardSurface(shape = dualShape, background = VideoMenuCard, elevation = 3.dp)
-                                )
-                                .clickable { onDualVideoAspectToggle() }
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        if (!isCinematicMode) {
+                            val dualSelected = dualVideoAspectRatio != null
+                            val dualShape = RoundedCornerShape(15.dp)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .then(
+                                        if (dualSelected) Modifier.clip(dualShape).background(AccentColor)
+                                        else Modifier.menuCardSurface(shape = dualShape, background = VideoMenuCard, elevation = 3.dp)
+                                    )
+                                    .clickable { onDualVideoAspectToggle() }
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(AppIcons.Videocam, contentDescription = null,
-                                    tint = if (dualSelected) OnAccentColor else AccentColor,
-                                    modifier = Modifier.size(21.dp))
-                                Text("DUAL", color = if (dualSelected) OnAccentColor else Color.White,
-                                    fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(AppIcons.Videocam, contentDescription = null,
+                                        tint = if (dualSelected) OnAccentColor else AccentColor,
+                                        modifier = Modifier.size(21.dp))
+                                    Text("DUAL", color = if (dualSelected) OnAccentColor else Color.White,
+                                        fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
                             }
                         }
-                    }
-
-                    AnimatedVisibility(visible = dualVideoAspectRatio != null) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            DualVideoAspectRatio.entries
-                                .filterNot { it.matchesPrimary(videoAspectRatio) }
-                                .forEach { ratio ->
-                                    VideoOptionChip(
-                                        title = ratio.displayName,
-                                        selected = dualVideoAspectRatio == ratio,
-                                        onClick = { onDualVideoAspectRatioChange(ratio) }
-                                    )
-                                }
+    
+                        AnimatedVisibility(visible = dualVideoAspectRatio != null) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                DualVideoAspectRatio.entries
+                                    .filterNot { it.matchesPrimary(videoAspectRatio) }
+                                    .forEach { ratio ->
+                                        VideoOptionChip(
+                                            title = ratio.displayName,
+                                            selected = dualVideoAspectRatio == ratio,
+                                            onClick = { onDualVideoAspectRatioChange(ratio) }
+                                        )
+                                    }
+                            }
                         }
-                    }
+    
+                        }
 
                     Spacer(modifier = Modifier.height(7.dp))
 
@@ -551,22 +555,25 @@ fun CameraTopSheet(
                         horizontalSpacing = 5.dp,
                         verticalSpacing = 4.dp
                     ) { itemModifier ->
-                        VideoSettingTile(
-                            leadingIcon = { tint ->
-                                Icon(AppIcons.BarChart, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
-                            },
-                            title = stringResource(R.string.video_log_chip),
-                            summary = videoLogProfileLabel(videoLogProfile),
-                            expanded = expandedVideoPanel == VideoSettingPanel.LOG_PROFILE,
-                            onClick = {
-                                expandedVideoPanel = if (expandedVideoPanel == VideoSettingPanel.LOG_PROFILE) {
-                                    null
-                                } else {
-                                    VideoSettingPanel.LOG_PROFILE
-                                }
-                            },
-                            modifier = itemModifier
-                        )
+                        if (!isCinematicMode) {
+                            VideoSettingTile(
+                                leadingIcon = { tint ->
+                                    Icon(AppIcons.BarChart, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                                },
+                                title = stringResource(R.string.video_log_chip),
+                                summary = videoLogProfileLabel(videoLogProfile),
+                                expanded = expandedVideoPanel == VideoSettingPanel.LOG_PROFILE,
+                                onClick = {
+                                    expandedVideoPanel = if (expandedVideoPanel == VideoSettingPanel.LOG_PROFILE) {
+                                        null
+                                    } else {
+                                        VideoSettingPanel.LOG_PROFILE
+                                    }
+                                },
+                                modifier = itemModifier
+                            )
+    
+                        }
                         VideoSettingTile(
                             leadingIcon = { tint ->
                                 Icon(AppIcons.Layers, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
@@ -635,13 +642,16 @@ fun CameraTopSheet(
                             onClick = onVideoTorchToggle,
                             modifier = itemModifier
                         )
-                        VideoMenuToggleTile(
-                            title = "HDR",
-                            leadingIcon = { tint -> VideoHdrMenuGlyph(tint) },
-                            checked = videoHdrEnabled,
-                            onClick = onVideoHdrToggle,
-                            modifier = itemModifier
-                        )
+                        if (!isCinematicMode) {
+                            VideoMenuToggleTile(
+                                title = "HDR",
+                                leadingIcon = { tint -> VideoHdrMenuGlyph(tint) },
+                                checked = videoHdrEnabled,
+                                onClick = onVideoHdrToggle,
+                                modifier = itemModifier
+                            )
+                        }
+
                         VideoMenuToggleTile(
                             title = "ACTION",
                             leadingIcon = { tint ->
@@ -660,55 +670,61 @@ fun CameraTopSheet(
                             },
                             modifier = itemModifier
                         )
-                        VideoMenuToggleTile(
-                            title = "SPECIAL VIDEO",
-                            leadingIcon = { tint ->
-                                Icon(AppIcons.Videocam, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-                            },
-                            checked = spatialVideoEnabled,
-                            enabled = true,
-                            onClick = onVideoSpatialVideoClick,
-                            modifier = itemModifier
-                        )
-                        VideoMenuToggleTile(
-                            title = "-LUMO",
-                            leadingIcon = { tint ->
-                                Icon(AppIcons.Layers, contentDescription = "LUMO natural video processing", tint = tint, modifier = Modifier.size(21.dp))
-                            },
-                            checked = lumoEnabled,
-                            onClick = onLumoToggle,
-                            modifier = itemModifier
-                        )
-                        VideoMenuActionTile(
-                            title = "DUAL CAPTURE",
-                            value = "Open",
-                            leadingIcon = { tint ->
-                                Icon(AppIcons.Videocam, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-                            },
-                            onClick = onVideoDualCaptureClick,
-                            modifier = itemModifier
-                        )
+                        if (!isCinematicMode) {
+                            VideoMenuToggleTile(
+                                title = "SPECIAL VIDEO",
+                                leadingIcon = { tint ->
+                                    Icon(AppIcons.Videocam, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                                },
+                                checked = spatialVideoEnabled,
+                                enabled = true,
+                                onClick = onVideoSpatialVideoClick,
+                                modifier = itemModifier
+                            )
+                            VideoMenuToggleTile(
+                                title = "-LUMO",
+                                leadingIcon = { tint ->
+                                    Icon(AppIcons.Layers, contentDescription = "LUMO natural video processing", tint = tint, modifier = Modifier.size(21.dp))
+                                },
+                                checked = lumoEnabled,
+                                onClick = onLumoToggle,
+                                modifier = itemModifier
+                            )
+                            VideoMenuActionTile(
+                                title = "DUAL CAPTURE",
+                                value = "Open",
+                                leadingIcon = { tint ->
+                                    Icon(AppIcons.Videocam, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                                },
+                                onClick = onVideoDualCaptureClick,
+                                modifier = itemModifier
+                            )
+                        }
+
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        VideoMenuToggleTile(
-                            title = "HVDE",
-                            leadingIcon = { tint ->
-                                Icon(
-                                    AppIcons.Layers,
-                                    contentDescription = "Human Vision Depth Engine",
-                                    tint = tint,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            },
-                            checked = humanVisionDepthEnabled,
-                            onClick = onHumanVisionDepthToggle,
-                            modifier = Modifier.width(68.dp).height(48.dp),
-                        )
+                    if (!isCinematicMode) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            VideoMenuToggleTile(
+                                title = "HVDE",
+                                leadingIcon = { tint ->
+                                    Icon(
+                                        AppIcons.Layers,
+                                        contentDescription = "Human Vision Depth Engine",
+                                        tint = tint,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                },
+                                checked = humanVisionDepthEnabled,
+                                onClick = onHumanVisionDepthToggle,
+                                modifier = Modifier.width(68.dp).height(48.dp),
+                            )
+                        }
+    
                     }
 
                     AnimatedVisibility(
@@ -832,11 +848,13 @@ fun CameraTopSheet(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
-                    VideoEditTile(
-                        onClick = onVideoEditClick,
-                        modifier = Modifier.fillMaxWidth().height(34.dp)
-                    )
+                    if (!isCinematicMode) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        VideoEditTile(
+                            onClick = onVideoEditClick,
+                            modifier = Modifier.fillMaxWidth().height(34.dp)
+                        )
+                    }
                 }
 
                 Box(
