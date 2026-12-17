@@ -21,11 +21,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 
 /**
- * Compose port of OppoCam's LIQUID_GLASS FrostedGlassBox material.
+ * Dark camera glass surface for the live GL preview.
  *
- * The camera backdrop is blurred by LutRenderer from the existing live GL preview texture,
- * so this surface only renders the physical glass substrate and specular layers. It deliberately
- * does not capture a second view, read a bitmap, or create another camera stream.
+ * LutRenderer supplies the actual blurred camera frame behind this substrate. Keep the
+ * substrate consistently dark and avoid extra multi-stop white diffusion layers, which can
+ * read as horizontal bands on top of a moving camera image.
  */
 @Composable
 fun OppoCameraGlassSurface(
@@ -36,22 +36,20 @@ fun OppoCameraGlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val userTransparency = transparency.coerceIn(0f, 1f)
-    val opacityMultiplier = 1f - userTransparency * 0.90f
-    val finalSubstrateAlpha = (0.85f * opacityMultiplier).coerceIn(0.06f, 0.98f)
-    val boundedBlur = blurStrength.coerceIn(0f, 50f)
-    val blurDiffusionAlpha = (
-        (boundedBlur / 50f) * 0.38f * (0.35f + 0.65f * opacityMultiplier)
-    ).coerceIn(0f, 0.42f)
-    val tintAlpha = (finalSubstrateAlpha * 0.92f).coerceIn(0.08f, 0.95f)
-    val sheenAlpha = 0.24f * (0.4f + 0.6f * opacityMultiplier)
+    val blurAmount = blurStrength.coerceIn(0f, 50f) / 50f
+    // Even at the most transparent setting, retain a dark 78% substrate so the menu never
+    // turns pale or loses contrast over bright camera scenes.
+    val substrateAlpha = (0.78f + (1f - userTransparency) * 0.08f + blurAmount * 0.02f)
+        .coerceIn(0.76f, 0.90f)
+    val shadowStrength = 1f - userTransparency * 0.28f
 
     val shape = RoundedCornerShape(30.dp)
     val borderBrush = remember {
         Brush.linearGradient(
             colors = listOf(
-                Color(0x99FFD54F),
-                Color(0x66FFFFFF),
-                Color(0x18FFFFFF),
+                Color.White.copy(alpha = 0.20f),
+                Color.White.copy(alpha = 0.10f),
+                Color.Black.copy(alpha = 0.22f),
             )
         )
     }
@@ -63,69 +61,31 @@ fun OppoCameraGlassSurface(
                 elevation = 16.dp,
                 shape = shape,
                 clip = false,
-                ambientColor = Color.Black.copy(
-                    alpha = (0.35f * opacityMultiplier).coerceIn(0.10f, 0.40f)
-                ),
-                spotColor = Color.Black.copy(
-                    alpha = (0.65f * opacityMultiplier).coerceIn(0.20f, 0.70f)
-                ),
+                ambientColor = Color.Black.copy(alpha = 0.34f * shadowStrength),
+                spotColor = Color.Black.copy(alpha = 0.62f * shadowStrength),
             )
             .clip(shape)
             .border(width = 1.dp, brush = borderBrush, shape = shape)
     ) {
-        // Layer 2: Tinted glass substrate (the real blurred camera frame sits directly below).
+        // The GPU renderer blurs the preview underneath; this uniform dark tint controls
+        // readability without creating additional bright bands across the glass.
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF0F121C).copy(alpha = tintAlpha),
-                            Color(0xFF07090F).copy(alpha = (tintAlpha + 0.08f).coerceAtMost(0.98f)),
+                            Color(0xFF090B10).copy(alpha = substrateAlpha),
+                            Color(0xFF040509).copy(alpha = (substrateAlpha + 0.045f).coerceAtMost(0.94f)),
                         )
                     )
                 )
         )
 
-        // Layer 3: Frosted-glass light diffusion.
-        if (blurDiffusionAlpha > 0f) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = blurDiffusionAlpha * 0.55f),
-                                Color.White.copy(alpha = blurDiffusionAlpha * 0.15f),
-                                Color.White.copy(alpha = blurDiffusionAlpha * 0.35f),
-                            )
-                        )
-                    )
-            )
-        }
-
-        // Layer 4: OppoCam Liquid Glass gold/white specular sheen.
-        if (sheenAlpha > 0f) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color(0x33FFD54F).copy(alpha = 0.20f * opacityMultiplier),
-                                Color.White.copy(alpha = sheenAlpha),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.18f * opacityMultiplier),
-                            )
-                        )
-                    )
-            )
-        }
-
-        // Layer 5: Keep all controls sharp and readable above the optical material.
+        // Keep all controls sharp and readable above the optical material.
         content()
 
-        // Layer 6: Thin top specular highlight rim.
+        // A restrained neutral rim replaces the old bright white/gold sheen.
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -135,8 +95,8 @@ fun OppoCameraGlassSurface(
                     Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color.White.copy(alpha = 0.45f * (0.5f + 0.5f * opacityMultiplier)),
-                            Color.White.copy(alpha = 0.15f * (0.5f + 0.5f * opacityMultiplier)),
+                            Color.White.copy(alpha = 0.16f),
+                            Color.White.copy(alpha = 0.10f),
                             Color.Transparent,
                         )
                     )

@@ -142,7 +142,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     private var quickMenuGlassTextureId: Int = 0
     private var quickMenuGlassWidth: Int = 0
     private var quickMenuGlassHeight: Int = 0
-    // Quarter-resolution ping-pong targets keep the live Gaussian blur GPU-efficient.
+    // Half-resolution ping-pong targets reduce visible banding while keeping blur GPU-efficient.
     private var quickMenuGlassBlurFboId: Int = 0
     private var quickMenuGlassBlurTextureId: Int = 0
     private var quickMenuGlassBlurTempFboId: Int = 0
@@ -1948,41 +1948,92 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         releaseQuickMenuGlassFramebuffer()
         if (width <= 0 || height <= 0) return false
 
-        val texture = IntArray(1)
-        val framebuffer = IntArray(1)
-        GLES30.glGenTextures(1, texture, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
-        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA16F, width, height)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-
-        GLES30.glGenFramebuffers(1, framebuffer, 0)
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
-        GLES30.glFramebufferTexture2D(
-            GLES30.GL_FRAMEBUFFER,
-            GLES30.GL_COLOR_ATTACHMENT0,
-            GLES30.GL_TEXTURE_2D,
-            texture[0],
-            0,
-        )
-        val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
-        val error = GLES30.glGetError()
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-        if (status != GLES30.GL_FRAMEBUFFER_COMPLETE || error != GLES30.GL_NO_ERROR) {
-            PLog.e(TAG, "Quick-menu glass framebuffer failed: status=$status glError=$error")
-            GLES30.glDeleteFramebuffers(1, framebuffer, 0)
-            GLES30.glDeleteTextures(1, texture, 0)
-            return false
-        }
-
-        quickMenuGlassTextureId = texture[0]
-        quickMenuGlassFboId = framebuffer[0]
+        val target = createQuickMenuGlassTarget(width, height, "post-process") ?: return false
+        quickMenuGlassFboId = target.first
+        quickMenuGlassTextureId = target.second
         quickMenuGlassWidth = width
         quickMenuGlassHeight = height
         return true
+    }
+
+    /**
+     * Allocate a color-renderable glass target. Prefer half-float to preserve HDR precision,
+     * then fall back to GLES 3 RGBA8 on drivers that cannot render to RGBA16F.
+     */
+    private fun createQuickMenuGlassTarget(
+        width: Int,
+        height: Int,
+        label: String,
+    ): Pair<Int, Int>? {
+        if (width <= 0 || height <= 0) return null
+
+        val formats = arrayOf(
+            Triple(GLES30.GL_RGBA16F, GLES30.GL_HALF_FLOAT, "RGBA16F"),
+            Triple(GLES30.GL_RGBA8, GLES30.GL_UNSIGNED_BYTE, "RGBA8"),
+        )
+        for ((internalFormat, pixelType, formatName) in formats) {
+            // Clear a small number of stale errors so only this allocation is evaluated.
+            for (attempt in 0 until 8) {
+                if (GLES30.glGetError() == GLES30.GL_NO_ERROR) break
+            }
+
+            val texture = IntArray(1)
+            val framebuffer = IntArray(1)
+            GLES30.glGenTextures(1, texture, 0)
+            if (texture[0] == 0) continue
+
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
+            GLES30.glTexImage2D(
+                GLES30.GL_TEXTURE_2D,
+                0,
+                internalFormat,
+                width,
+                height,
+                0,
+                GLES30.GL_RGBA,
+                pixelType,
+                null,
+            )
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+
+            GLES30.glGenFramebuffers(1, framebuffer, 0)
+            if (framebuffer[0] == 0) {
+                GLES30.glDeleteTextures(1, texture, 0)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+                continue
+            }
+
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
+            GLES30.glFramebufferTexture2D(
+                GLES30.GL_FRAMEBUFFER,
+                GLES30.GL_COLOR_ATTACHMENT0,
+                GLES30.GL_TEXTURE_2D,
+                texture[0],
+                0,
+            )
+            val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+            val error = GLES30.glGetError()
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+
+            if (status == GLES30.GL_FRAMEBUFFER_COMPLETE && error == GLES30.GL_NO_ERROR) {
+                if (formatName != "RGBA16F") {
+                    PLog.d(TAG, "Quick-menu $label target using $formatName fallback")
+                }
+                return framebuffer[0] to texture[0]
+            }
+
+            PLog.e(
+                TAG,
+                "Quick-menu $label target failed for $formatName: status=$status glError=$error",
+            )
+            GLES30.glDeleteFramebuffers(1, framebuffer, 0)
+            GLES30.glDeleteTextures(1, texture, 0)
+        }
+        return null
     }
 
     private fun releaseQuickMenuGlassFramebuffer() {
@@ -2026,7 +2077,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             directionY = 0f,
         )
 
-        // Pass 2: vertical Gaussian blur. Both quarter-size targets share the camera UV space.
+        // Pass 2: vertical Gaussian blur. Both half-size targets share the camera UV space.
         drawQuickMenuGlassGaussianPass(
             sourceTextureId = quickMenuGlassBlurTextureId,
             targetFramebufferId = quickMenuGlassBlurTempFboId,
@@ -2039,6 +2090,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         )
 
         // Composite only inside the rounded panel bounds; leave the rest of the preview untouched.
+        GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, width, height)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
@@ -2085,6 +2137,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         directionX: Float,
         directionY: Float,
     ) {
+        GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targetFramebufferId)
         GLES30.glViewport(0, 0, targetWidth, targetHeight)
         GLES30.glUseProgram(quickMenuGlassBlurProgramId)
@@ -2113,8 +2166,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     }
 
     private fun ensureQuickMenuGlassBlurTargets(width: Int, height: Int): Boolean {
-        val targetWidth = ((width + 3) / 4).coerceAtLeast(1)
-        val targetHeight = ((height + 3) / 4).coerceAtLeast(1)
+        val targetWidth = ((width + 1) / 2).coerceAtLeast(1)
+        val targetHeight = ((height + 1) / 2).coerceAtLeast(1)
         if (
             quickMenuGlassBlurFboId != 0 &&
             quickMenuGlassBlurTextureId != 0 &&
@@ -2144,54 +2197,8 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         return true
     }
 
-    private fun createQuickMenuGlassBlurTarget(width: Int, height: Int): Pair<Int, Int>? {
-        val texture = IntArray(1)
-        val framebuffer = IntArray(1)
-        GLES30.glGenTextures(1, texture, 0)
-        if (texture[0] == 0) return null
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
-        GLES30.glTexImage2D(
-            GLES30.GL_TEXTURE_2D,
-            0,
-            GLES30.GL_RGBA16F,
-            width,
-            height,
-            0,
-            GLES30.GL_RGBA,
-            GLES30.GL_HALF_FLOAT,
-            null,
-        )
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-
-        GLES30.glGenFramebuffers(1, framebuffer, 0)
-        if (framebuffer[0] == 0) {
-            GLES30.glDeleteTextures(1, texture, 0)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-            return null
-        }
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
-        GLES30.glFramebufferTexture2D(
-            GLES30.GL_FRAMEBUFFER,
-            GLES30.GL_COLOR_ATTACHMENT0,
-            GLES30.GL_TEXTURE_2D,
-            texture[0],
-            0,
-        )
-        val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
-        val error = GLES30.glGetError()
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-        if (status != GLES30.GL_FRAMEBUFFER_COMPLETE || error != GLES30.GL_NO_ERROR) {
-            PLog.e(TAG, "Quick-menu Gaussian target failed: status=$status glError=$error")
-            GLES30.glDeleteFramebuffers(1, framebuffer, 0)
-            GLES30.glDeleteTextures(1, texture, 0)
-            return null
-        }
-        return framebuffer[0] to texture[0]
-    }
+    private fun createQuickMenuGlassBlurTarget(width: Int, height: Int): Pair<Int, Int>? =
+        createQuickMenuGlassTarget(width, height, "Gaussian")
 
     private fun releaseQuickMenuGlassBlurTargets() {
         if (quickMenuGlassBlurFboId != 0) {
