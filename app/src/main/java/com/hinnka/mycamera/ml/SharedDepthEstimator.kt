@@ -18,26 +18,29 @@ object SharedDepthEstimator {
         }
     }.asCoroutineDispatcher()
 
-    @Volatile
-    private var estimator: DepthEstimator? = null
+    private val estimators = mutableMapOf<DepthEngine, DepthEstimator>()
     private var estimatorInstallationRevision = -1L
 
-    suspend fun prewarm(context: Context) {
-        if (!DepthModelManager.isInstalled(context)) {
-            throw IllegalStateException("A compatible depth model is not installed")
+    suspend fun prewarm(
+        context: Context,
+        engine: DepthEngine = DepthEngine.DEPTH_ANYTHING_V2,
+    ) {
+        if (!DepthModelManager.isInstalled(context, engine)) {
+            throw IllegalStateException("A compatible ${engine.displayName} depth model is not installed")
         }
-        withEstimator(context) { }
+        withEstimator(context, engine) { }
     }
 
     suspend fun estimateDepth(
         context: Context,
-        inputBitmap: Bitmap
+        inputBitmap: Bitmap,
+        engine: DepthEngine = DepthEngine.DEPTH_ANYTHING_V2,
     ): RelativeDepthMap? {
-        if (!DepthModelManager.isInstalled(context)) {
+        if (!DepthModelManager.isInstalled(context, engine)) {
             return null
         }
         return try {
-            withEstimator(context) { estimator ->
+            withEstimator(context, engine) { estimator ->
                 estimator.estimateDepth(inputBitmap)
             }
         } catch (e: Exception) {
@@ -48,21 +51,22 @@ object SharedDepthEstimator {
 
     private suspend fun <T> withEstimator(
         context: Context,
-        block: (DepthEstimator) -> T
+        engine: DepthEngine,
+        block: (DepthEstimator) -> T,
     ): T = withContext(estimatorDispatcher) {
         mutex.withLock {
             val currentRevision = DepthModelManager.installationRevision
-            if (estimator != null && estimatorInstallationRevision != currentRevision) {
-                estimator?.close()
-                estimator = null
+            if (estimatorInstallationRevision != currentRevision) {
+                estimators.values.forEach(DepthEstimator::close)
+                estimators.clear()
+                estimatorInstallationRevision = currentRevision
             }
-            val resolved = estimator ?: DepthEstimator(context.applicationContext).also { created ->
+            val resolved = estimators[engine] ?: DepthEstimator(context.applicationContext, engine).also { created ->
                 if (!created.isReady) {
                     created.close()
-                    throw IllegalStateException("Depth model interpreter initialization failed")
+                    throw IllegalStateException("${engine.displayName} depth model interpreter initialization failed")
                 }
-                estimator = created
-                estimatorInstallationRevision = currentRevision
+                estimators[engine] = created
             }
             block(resolved)
         }
@@ -71,8 +75,8 @@ object SharedDepthEstimator {
     suspend fun close() {
         withContext(estimatorDispatcher) {
             mutex.withLock {
-                estimator?.close()
-                estimator = null
+                estimators.values.forEach(DepthEstimator::close)
+                estimators.clear()
                 estimatorInstallationRevision = -1L
             }
         }
