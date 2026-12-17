@@ -1591,7 +1591,8 @@ fun CameraScreen(
         val modeSwitcherBackdrop = rememberPrismalGlassLayer()
 
         val isVideoMode = state.captureMode == CaptureMode.VIDEO
-        val isPhotoStyleMode = state.captureMode != CaptureMode.VIDEO
+        val isCinematicMode = isVideoMode && selectedShootingMode == CameraShootingMode.CINEMATIC
+        val isPhotoStyleMode = !isVideoMode
         val topOffZoomAvailable = remember(
             state.currentCameraId,
             state.captureMode,
