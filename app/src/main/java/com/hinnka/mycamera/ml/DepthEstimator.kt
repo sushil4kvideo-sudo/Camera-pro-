@@ -14,7 +14,6 @@ import org.tensorflow.lite.gpu.GpuDelegate
 import org.tensorflow.lite.nnapi.NnApiDelegate
 import org.tensorflow.lite.Tensor
 import org.tensorflow.lite.support.tensorbuffer.TensorBuffer
-import java.io.FileInputStream
 import java.nio.ByteBuffer
 
 class DepthEstimator(
@@ -52,8 +51,8 @@ class DepthEstimator(
                 modelFingerprint = DepthModelManager.installedModelFingerprint(context, engine)
             )
 
-            // The GPU delegate is deliberately not used: this model can compile but
-            // produce a constant map on affected Qualcomm GLES drivers.
+            // NNAPI is preferred for both models. Depth Anything V2 stays off the
+            // TFLite GPU delegate because some Qualcomm GLES drivers return constant maps.
             PLog.d(TAG, "Depth model: trying NNAPI first")
             try {
                 val nnApiOptions = Interpreter.Options()
