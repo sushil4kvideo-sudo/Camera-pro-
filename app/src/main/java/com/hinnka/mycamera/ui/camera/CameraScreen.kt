@@ -4281,7 +4281,7 @@ private fun Controls(
         TopOffPanPreset.builtInPresets() + customTopOffPanPresets
     }
     var selectedTopOffPanPresetId by rememberSaveable {
-        mutableStateOf(TopOffPanPreset.BUILTIN_LEFT_RIGHT_ID)
+        mutableStateOf(TopOffPanPreset.BUILTIN_AI_SUBJECT_TRACKING_ID)
     }
     var showTopOffPanPresetPicker by remember { mutableStateOf(false) }
     var runningTopOffPanPreset by remember { mutableStateOf<TopOffPanPreset?>(null) }
@@ -4489,7 +4489,7 @@ private fun Controls(
                                 )
                                 Text(
                                     text = when {
-                                        preset.aiSubjectTracking -> "Tap a subject or object to lock visual tracking"
+                                        preset.aiSubjectTracking -> "Tap a subject or object; EfficientDet keeps it centred in the viewfinder"
                                         preset.gyroMode != null -> "Gyroscope · live orientation correction"
                                         else -> "${preset.points.size} points · ${preset.segmentDurationMs} ms per segment"
                                     },
