@@ -472,7 +472,7 @@ fun CameraScreen(
     var cameraGLSurfaceView by remember { mutableStateOf<CameraGLSurfaceView?>(null) }
     var humanVisionDepthEnabled by rememberSaveable { mutableStateOf(false) }
     var cinematicPanelOpen by rememberSaveable { mutableStateOf(false) }
-    var cinematicMode by rememberSaveable { mutableStateOf(CinematicMode.OFF) }
+    var cinematicMode by rememberSaveable { mutableStateOf(CinematicMode.AI) }
     var cinematicDepthEngine by rememberSaveable { mutableStateOf(DepthEngine.DEPTH_ANYTHING_V2) }
     var cinematicAperture by rememberSaveable { mutableFloatStateOf(8f) }
     var cinematicEdgeSoftness by rememberSaveable { mutableFloatStateOf(1f) }
@@ -1383,6 +1383,7 @@ fun CameraScreen(
             if (spatialVideoEnabled) viewModel.setSpatialVideoEnabled(false)
             videoSettingsPanelOpen = false
             activePanel = ActivePanel.NONE
+            cinematicPanelOpen = false
         }
 
         val targetCaptureMode = when (mode) {
