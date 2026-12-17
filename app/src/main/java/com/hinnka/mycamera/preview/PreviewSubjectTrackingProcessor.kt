@@ -323,17 +323,19 @@ class PreviewSubjectTrackingProcessor(context: Context) : Closeable {
             pendingGeneration = frameGeneration
         }
 
-        var mpImage: com.google.mediapipe.framework.image.MPImage? = null
         try {
-            mpImage = BitmapImageBuilder(submittedBitmap).build()
-            val result = activeDetector.detect(mpImage)
-            handleResult(result.detections(), inputWidth, inputHeight)
+            val mpImage = BitmapImageBuilder(submittedBitmap).build()
+            val detections = try {
+                activeDetector.detect(mpImage).detections()
+            } finally {
+                // Release the MPImage before handleResult recycles its source bitmap.
+                mpImage.close()
+            }
+            handleResult(detections, inputWidth, inputHeight)
         } catch (error: Exception) {
             cleanupPendingInput()
             frameInFlight.set(false)
             Log.w(TAG, "EfficientDet Lite0 rejected a preview frame", error)
-        } finally {
-            runCatching { mpImage?.close() }
         }
     }
 
