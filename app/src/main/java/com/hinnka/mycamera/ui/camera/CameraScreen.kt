@@ -5332,7 +5332,7 @@ private fun CaptureModeSwitcher(
     if (oppoStyle) {
         BoxWithConstraints(
             modifier = Modifier
-                .width(252.dp)
+                .width(188.dp)
                 .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
                 .onGloballyPositioned { coordinates ->
                     val bounds = coordinates.boundsInRoot()
@@ -5373,7 +5373,7 @@ private fun CaptureModeSwitcher(
                     onClick = { onModeSelected(CameraShootingMode.VIDEO) },
                     modifier = Modifier.weight(1f),
                     selectedContentColor = Color(0xFFFF9A32),
-                    fontSize = 12.sp,
+                    fontSize = 10.sp,
                 )
                 ModeSwitcherItem(
                     label = stringResource(R.string.capture_mode_photo).uppercase() +
@@ -5391,14 +5391,14 @@ private fun CaptureModeSwitcher(
                     onClick = { onModeSelected(CameraShootingMode.CINEMATIC) },
                     modifier = Modifier.weight(1f),
                     selectedContentColor = Color(0xFFFFD400),
-                    fontSize = 11.sp,
+                    fontSize = 9.sp,
                 )
             }
         }
     } else {
         Box(
             modifier = Modifier
-                .width(252.dp)
+                .width(188.dp)
                 .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
                 .clip(CircleShape)
                 .background(Color(0xFF787880).copy(alpha = 0.36f))
@@ -5447,8 +5447,8 @@ private fun CaptureModeSwitcher(
                 backdrop = modeSwitcherBackdrop,
                 modifier = Modifier.fillMaxSize(),
                 textStyle = TextStyle(
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.sp
                 ),
