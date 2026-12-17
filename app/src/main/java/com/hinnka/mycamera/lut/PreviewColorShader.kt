@@ -44,6 +44,12 @@ internal object PreviewColorShader {
             uniform float uHumanVisionDepthIntensity;
             uniform sampler2D uHumanVisionDepthTexture;
             uniform bool uHumanVisionDepthMapAvailable;
+            uniform bool uCinematicBokehEnabled;
+            uniform float uCinematicAperture;
+            uniform float uCinematicEdgeSoftness;
+            uniform int uCinematicBlurStyle;
+            uniform vec2 uCinematicFocusPoint;
+            uniform float uCinematicBlurStrength;
             uniform int uVideoLogCurve;
             uniform int uVideoColorSpace;
 
@@ -154,6 +160,69 @@ internal object PreviewColorShader {
                 vec4 sampled = texture(uCameraTexture, uv);
                 ${if (variant.includeEnginePreview) "sampled.rgb = sampleEnginePreview(sampled.rgb);" else ""}
                 return sampled;
+            }
+
+            // Depth-guided bokeh is applied before the colour recipe so defocused pixels
+            // receive the same LUT, Log and grading as the centre pixel.
+            vec3 applyCinematicBokeh(vec3 centerColor, vec2 uv) {
+                if (!uCinematicBokehEnabled || !uHumanVisionDepthMapAvailable) return centerColor;
+
+                vec2 depthUv = vec2(clamp(uv.x, 0.0, 1.0), 1.0 - clamp(uv.y, 0.0, 1.0));
+                vec2 focusUv = vec2(clamp(uCinematicFocusPoint.x, 0.0, 1.0),
+                                    1.0 - clamp(uCinematicFocusPoint.y, 0.0, 1.0));
+                float focusDepth = texture(uHumanVisionDepthTexture, focusUv).r;
+                float centerDepth = texture(uHumanVisionDepthTexture, depthUv).r;
+                float depthSeparation = abs(centerDepth - focusDepth);
+
+                float apertureBlur = 1.0 - smoothstep(1.4, 16.0, clamp(uCinematicAperture, 1.4, 16.0));
+                float feather = mix(0.018, 0.115, clamp(uCinematicEdgeSoftness, 0.0, 1.0));
+                float defocus = smoothstep(0.018 - feather * 0.35, 0.055 + feather, depthSeparation);
+                float blurAmount = clamp(apertureBlur * defocus * uCinematicBlurStrength, 0.0, 1.0);
+                if (blurAmount < 0.015) return centerColor;
+
+                vec2 texel = max(uTexelSize, vec2(1.0 / 8192.0));
+                vec2 baseRadius = texel * (1.0 + 22.0 * blurAmount);
+                vec2 minUv = texel * 0.5;
+                vec2 maxUv = vec2(1.0) - minUv;
+                float edgeScale = 1.0 - 0.28 * smoothstep(0.22, 0.76, length(uv - vec2(0.5)));
+                vec3 accumulated = centerColor;
+                float totalWeight = 1.0;
+
+                for (int tap = 0; tap < 8; ++tap) {
+                    float angle = 6.28318530718 * (float(tap) / 8.0);
+                    vec2 direction = vec2(cos(angle), sin(angle));
+
+                    if (uCinematicBlurStyle == 1) {
+                        direction = vec2(cos(angle + blurAmount * 1.35), sin(angle + blurAmount * 1.35));
+                    } else if (uCinematicBlurStyle == 2) {
+                        direction *= vec2(1.65, 0.58);
+                    } else if (uCinematicBlurStyle == 3) {
+                        direction *= 0.84 + 0.16 * cos(6.0 * angle);
+                    } else if (uCinematicBlurStyle == 4) {
+                        direction *= edgeScale;
+                        direction.x *= 1.12;
+                    }
+
+                    vec2 sampleUv = clamp(uv + direction * baseRadius, minUv, maxUv);
+                    float sampleDepth = texture(
+                        uHumanVisionDepthTexture,
+                        vec2(sampleUv.x, 1.0 - sampleUv.y)
+                    ).r;
+                    float sampleSeparation = abs(sampleDepth - focusDepth);
+
+                    // Avoid pulling sharp/in-focus subject pixels into the defocused region.
+                    float depthWeight = smoothstep(
+                        max(0.0, depthSeparation - 0.12),
+                        max(0.015, depthSeparation + 0.025),
+                        sampleSeparation
+                    );
+                    float weight = max(0.025, depthWeight) * (1.0 - 0.025 * float(tap));
+                    accumulated += samplePreviewSource(sampleUv).rgb * weight;
+                    totalWeight += weight;
+                }
+
+                vec3 blurred = accumulated / max(totalWeight, 0.0001);
+                return mix(centerColor, blurred, blurAmount);
             }
 
             // Human Vision Depth Engine: real-time, multi-scale monocular depth cues.
@@ -346,6 +415,8 @@ internal object PreviewColorShader {
                     color = vec4(r, g, b, a);
                 }
                 """ else "vec4 color = samplePreviewSource(uvCoord);"}
+
+                color.rgb = applyCinematicBokeh(color.rgb, uvCoord);
 
                 ${if (variant.includeJpegInputToneCurve) """
                 color.rgb = applyJpegInputToneCurve(color.rgb);
