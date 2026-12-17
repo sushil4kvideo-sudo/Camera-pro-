@@ -21,6 +21,7 @@ import com.hinnka.mycamera.stabilization.RealtimeStabilizationCoordinator
 import com.hinnka.mycamera.stabilization.StabilizationUseCase
 import com.hinnka.mycamera.utils.MediaWatermark
 import com.hinnka.mycamera.utils.PLog
+import com.hinnka.mycamera.video.CinematicVideoState
 import com.hinnka.mycamera.video.DualCaptureLayout
 import com.hinnka.mycamera.video.VideoEncoderColorConfig
 import com.hinnka.mycamera.video.VideoEncodedColorPipeline
@@ -1350,6 +1351,33 @@ class RealtimeVideoRenderer(
         GLES30.glUniform1i(
             locations.uHumanVisionDepthMapAvailableLocation,
             if (applyHumanVisionDepth && hasDepthMap) 1 else 0,
+        )
+
+        val cinematicEnabled = CinematicVideoState.isEnabled && applyHumanVisionDepth && hasDepthMap
+        GLES30.glUniform1i(
+            locations.uCinematicBokehEnabledLocation,
+            if (cinematicEnabled) 1 else 0,
+        )
+        GLES30.glUniform1f(
+            locations.uCinematicApertureLocation,
+            CinematicVideoState.aperture.coerceIn(1.4f, 16f),
+        )
+        GLES30.glUniform1f(
+            locations.uCinematicEdgeSoftnessLocation,
+            CinematicVideoState.edgeSoftness.coerceIn(0f, 1f),
+        )
+        GLES30.glUniform1i(
+            locations.uCinematicBlurStyleLocation,
+            CinematicVideoState.blurStyle.shaderId,
+        )
+        GLES30.glUniform2f(
+            locations.uCinematicFocusPointLocation,
+            CinematicVideoState.focusX.coerceIn(0f, 1f),
+            CinematicVideoState.focusY.coerceIn(0f, 1f),
+        )
+        GLES30.glUniform1f(
+            locations.uCinematicBlurStrengthLocation,
+            CinematicVideoState.blurStrength,
         )
 
         GLES30.glUniformMatrix4fv(locations.uMVPMatrixLocation, 1, false, mvpMatrix, 0)
