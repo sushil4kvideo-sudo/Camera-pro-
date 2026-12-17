@@ -5390,8 +5390,8 @@ private fun CaptureModeSwitcher(
             .videoPillSwipeUpGesture(
                 videoSelected = videoSelected,
                 enabled = enabled,
-                videoSegmentStartPx = with(density) { (maxWidth / 2f).toPx() } - scrollState.value,
-                videoSegmentWidthPx = with(density) { (maxWidth / 2f).toPx() },
+                videoSegmentStartPx = with(density) { 126.dp.toPx() } - scrollState.value,
+                videoSegmentWidthPx = with(density) { 126.dp.toPx() },
                 onSwipeUp = onVideoEditSwipeUp,
             )
             .clip(if (oppoStyle) RoundedCornerShape(18.dp) else CircleShape)
