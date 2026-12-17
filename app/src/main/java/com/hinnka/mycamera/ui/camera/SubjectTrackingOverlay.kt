@@ -22,6 +22,9 @@ private val TrackingAccent = Color(0xFF43E68A)
 internal fun SubjectTrackingOverlay(
     target: PreviewSubjectTrackingProcessor.Target?,
     @Suppress("UNUSED_PARAMETER") detections: List<PreviewSubjectTrackingProcessor.Target> = emptyList(),
+    cropZoomRatio: Float = 1f,
+    cropPanX: Float = 0f,
+    cropPanY: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     val animation = spring<Float>(dampingRatio = 0.9f, stiffness = 520f)
@@ -51,10 +54,17 @@ internal fun SubjectTrackingOverlay(
             // Draw only the one object explicitly selected by the user. Detector
             // categories, confidence labels and unselected detections stay invisible.
             if (target != null) {
-                val l = left * size.width
-                val t = top * size.height
-                val r = right * size.width
-                val b = bottom * size.height
+                // Tracking bounds are in the uncropped source frame; map them through
+                // the same active crop as the GL preview so the box stays over the object.
+                val zoom = cropZoomRatio.takeIf { it.isFinite() }?.coerceIn(1f, 10f) ?: 1f
+                val panX = cropPanX.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+                val panY = cropPanY.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+                val cropOffsetX = (zoom - 1f) * (0.5f + 0.5f * panX)
+                val cropOffsetY = (zoom - 1f) * (0.5f + 0.5f * panY)
+                val l = (left * zoom - cropOffsetX).coerceIn(0f, 1f) * size.width
+                val t = (top * zoom - cropOffsetY).coerceIn(0f, 1f) * size.height
+                val r = (right * zoom - cropOffsetX).coerceIn(0f, 1f) * size.width
+                val b = (bottom * zoom - cropOffsetY).coerceIn(0f, 1f) * size.height
                 if (r > l && b > t) {
                     drawRoundRect(
                         color = TrackingAccent,
