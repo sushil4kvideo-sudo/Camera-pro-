@@ -11,11 +11,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.objects.DetectedObject
-import com.google.mlkit.vision.objects.ObjectDetection
-import com.google.mlkit.vision.objects.ObjectDetector
-import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.components.containers.Detection
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
 import kotlin.math.hypot
 
 /**
@@ -63,12 +63,15 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
         private const val VISUAL_TRACK_INTERVAL_MS = 42L
         // OppoCam runs ML Kit Object Detection at roughly 8 FPS while the visual
         // tracker fills the gaps between detector frames.
-        private const val DETECTION_INTERVAL_MS = 125L
+        private const val DETECTION_INTERVAL_MS = 160L
+        private const val MODEL_ASSET_PATH = "tracking_models/efficientdet_lite0_int8.tflite"
+        private const val MAX_DETECTIONS = 15
         private const val MANUAL_DETECTION_MATCH_RADIUS = 0.24f
         private const val MAX_TARGET_CENTER_DISTANCE = 0.58f
     }
 
     private val lock = Any()
+    private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "CameraProSubjectTracking").apply {
@@ -319,18 +322,17 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
             pendingGeneration = frameGeneration
         }
 
+        var mpImage: com.google.mediapipe.framework.image.MPImage? = null
         try {
-            activeDetector.process(InputImage.fromBitmap(submittedBitmap, 0))
-                .addOnSuccessListener { detectedObjects ->
-                    handleResult(detectedObjects, inputWidth, inputHeight)
-                }
-                .addOnFailureListener { error ->
-                    handleError(error)
-                }
-        } catch (error: RuntimeException) {
+            mpImage = BitmapImageBuilder(submittedBitmap).build()
+            val result = activeDetector.detect(mpImage)
+            handleResult(result.detections(), inputWidth, inputHeight)
+        } catch (error: Exception) {
             cleanupPendingInput()
             frameInFlight.set(false)
-            Log.w(TAG, "ML Kit Object Detector rejected a preview frame", error)
+            Log.w(TAG, "EfficientDet Lite0 rejected a preview frame", error)
+        } finally {
+            runCatching { mpImage?.close() }
         }
     }
 
@@ -339,25 +341,29 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
         if (detectorInitializationFailed || released.get()) return null
 
         return try {
-            val options = ObjectDetectorOptions.Builder()
-                .setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
-                .enableMultipleObjects()
-                .enableClassification()
+            val baseOptions = BaseOptions.builder()
+                .setModelAssetPath(MODEL_ASSET_PATH)
                 .build()
-            ObjectDetection.getClient(options).also {
+            val options = ObjectDetector.ObjectDetectorOptions.builder()
+                .setBaseOptions(baseOptions)
+                .setRunningMode(RunningMode.IMAGE)
+                .setScoreThreshold(MIN_SCORE)
+                .setMaxResults(MAX_DETECTIONS)
+                .build()
+            ObjectDetector.createFromOptions(appContext, options).also {
                 detector = it
-                Log.i(TAG, "OppoCam-compatible ML Kit Object Detector initialized on demand")
+                Log.i(TAG, "Bundled EfficientDet-Lite0 INT8 object detector initialized on demand")
             }
-        } catch (error: RuntimeException) {
+        } catch (error: Exception) {
             detectorInitializationFailed = true
-            Log.e(TAG, "AI tracking model initialization failed; camera preview remains active", error)
+            Log.e(TAG, "EfficientDet-Lite0 initialization failed; camera preview remains active", error)
             dispatchTarget(null)
             null
         }
     }
 
     private fun handleResult(
-        detectedObjects: List<DetectedObject>,
+        detectedObjects: List<Detection>,
         inputWidth: Int,
         inputHeight: Int,
     ) {
@@ -384,21 +390,21 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
     }
 
     private fun readCandidates(
-        detectedObjects: List<DetectedObject>,
+        detectedObjects: List<Detection>,
         inputWidth: Int,
         inputHeight: Int,
     ): List<Candidate> {
         if (inputWidth <= 0 || inputHeight <= 0) return emptyList()
         return detectedObjects.mapNotNull { detection ->
-            val box = detection.boundingBox
-            val label = detection.labels.maxByOrNull { it.confidence }
-            val confidence = label?.confidence ?: 0.65f
+            val box = detection.boundingBox()
+            val category = detection.categories().maxByOrNull { it.score() }
+            val confidence = category?.score() ?: 0f
             if (!confidence.isFinite() || confidence < MIN_SCORE) return@mapNotNull null
 
-            val left = (box.left.toFloat() / inputWidth).coerceIn(0f, 1f)
-            val top = (box.top.toFloat() / inputHeight).coerceIn(0f, 1f)
-            val right = (box.right.toFloat() / inputWidth).coerceIn(0f, 1f)
-            val bottom = (box.bottom.toFloat() / inputHeight).coerceIn(0f, 1f)
+            val left = (box.left / inputWidth.toFloat()).coerceIn(0f, 1f)
+            val top = (box.top / inputHeight.toFloat()).coerceIn(0f, 1f)
+            val right = (box.right / inputWidth.toFloat()).coerceIn(0f, 1f)
+            val bottom = (box.bottom / inputHeight.toFloat()).coerceIn(0f, 1f)
             if (right - left < 0.015f || bottom - top < 0.015f) return@mapNotNull null
 
             Candidate(
@@ -406,9 +412,9 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
                 top = top,
                 right = right,
                 bottom = bottom,
-                label = label?.text?.takeIf { it.isNotBlank() } ?: "Object",
+                label = category?.categoryName()?.takeIf { it.isNotBlank() } ?: "Object",
                 confidence = confidence.coerceIn(0f, 1f),
-                detectorTrackingId = detection.trackingId,
+                detectorTrackingId = null,
             )
         }
     }
