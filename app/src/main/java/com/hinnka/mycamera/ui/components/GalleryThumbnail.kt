@@ -66,7 +66,7 @@ fun GalleryThumbnail(
                     .memoryCacheKey(
                         "gallery_thumbnail_${latestPhoto.id}_${latestPhoto.thumbnailUri}_${refreshKey}_${finalCaptureId}"
                     )
-                    .crossfade(capturePreview == null)
+                    .crossfade(capturePreview == null && latestPhoto.isImage)
                     .build(),
                 onSuccess = {
                     if (finalCaptureId != null) {
