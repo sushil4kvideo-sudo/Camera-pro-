@@ -94,7 +94,6 @@ import com.hinnka.mycamera.MyCameraApplication
 import com.hinnka.mycamera.R
 import com.hinnka.mycamera.camera.AiSubjectTrackingController
 import com.hinnka.mycamera.ml.DepthEngine
-import com.hinnka.mycamera.ml.DepthModelDownloadState
 import com.hinnka.mycamera.ml.DepthModelManager
 import com.hinnka.mycamera.ml.SharedDepthEstimator
 import com.hinnka.mycamera.ml.TemporalRelativeDepthFilter
@@ -469,14 +468,6 @@ fun CameraScreen(
         animationSpec = tween(520, easing = FastOutSlowInEasing),
         label = "cinematic_focus_y",
     )
-    val cinematicModelPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            DepthModelManager.importModel(context, uri, cinematicDepthEngine)
-        }
-    }
-
     LaunchedEffect(
         humanVisionDepthEnabled,
         cameraGLSurfaceView,
@@ -3655,16 +3646,11 @@ fun CameraScreen(
             engine = cinematicDepthEngine,
             depthAnythingReady = depthAnythingV2Ready,
             miDaSReady = miDaSDepthReady,
-            modelOperationState = humanVisionDepthModelState,
             aperture = cinematicAperture,
             edgeSoftness = cinematicEdgeSoftness,
             blurStyle = cinematicBlurStyle,
             onModeChange = { cinematicMode = it },
             onEngineChange = { cinematicDepthEngine = it },
-            onImportModel = {
-                cinematicModelPicker.launch(arrayOf("application/octet-stream", "application/x-tflite", "*/*"))
-            },
-            onDownloadDepthAnything = { DepthModelManager.download(context) },
             onApertureChange = { cinematicAperture = it },
             onEdgeSoftnessChange = { cinematicEdgeSoftness = it },
             onBlurStyleChange = { cinematicBlurStyle = it },
