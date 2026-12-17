@@ -16,7 +16,10 @@ import org.tensorflow.lite.support.tensorbuffer.TensorBuffer
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 
-class DepthEstimator(context: Context) {
+class DepthEstimator(
+    context: Context,
+    private val engine: DepthEngine = DepthEngine.DEPTH_ANYTHING_V2,
+) {
     private var interpreter: Interpreter? = null
     private var nnApiDelegate: NnApiDelegate? = null
     private var isInitialized = false
@@ -34,7 +37,7 @@ class DepthEstimator(context: Context) {
         get() = isInitialized
 
     init {
-        val modelFile = DepthModelManager.requireInstalledModelFile(context)
+        val modelFile = DepthModelManager.requireInstalledModelFile(context, engine)
         try {
             val modelBuffer = StartupTrace.measure("DepthEstimator.mapModelFile") {
                 FileInputStream(modelFile).channel.use { channel ->
@@ -48,10 +51,10 @@ class DepthEstimator(context: Context) {
             val delegateCache = MlDelegateCacheFactory.create(
                 context = context,
                 tag = TAG,
-                cacheName = "depth_estimator",
+                cacheName = "depth_estimator_${engine.name.lowercase()}",
                 modelAssetName = modelFile.name,
                 modelSizeBytes = modelBuffer.capacity(),
-                modelFingerprint = DepthModelManager.installedModelFingerprint(context)
+                modelFingerprint = DepthModelManager.installedModelFingerprint(context, engine)
             )
 
             // The GPU delegate is deliberately not used: this model can compile but
