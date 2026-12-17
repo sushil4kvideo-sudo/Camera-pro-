@@ -378,8 +378,6 @@ fun CameraScreen(
     val currentRecipeParams by viewModel.currentRecipeParams.collectAsState()
     val currentVideoRecipeParams by viewModel.currentVideoRecipeParams.collectAsState()
     val videoHdrEnabled by viewModel.videoHdrEnabled.collectAsState()
-    val humanVisionDepthModelFlow = remember(context) { DepthModelManager.observe(context) }
-    val humanVisionDepthModelState by humanVisionDepthModelFlow.collectAsState()
     val installedDepthModelsRevision by DepthModelManager.installationRevisionFlow.collectAsState()
     val depthAnythingV2Ready = DepthModelManager.isInstalled(context, DepthEngine.DEPTH_ANYTHING_V2)
     val miDaSDepthReady = DepthModelManager.isInstalled(context, DepthEngine.MIDAS)
