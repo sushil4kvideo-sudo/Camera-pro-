@@ -101,7 +101,7 @@ class DepthBokehProcessor(context: Context) {
         if (depthMap != null) {
             val subjectMask = SharedSubjectMaskEstimator.estimateMask(appContext, originalImage, depthMap)
             if (subjectMask == null) {
-                PLog.e(TAG, "U2NetP subject mask unavailable; bokeh was not applied")
+                PLog.e(TAG, "Selfie segmentation mask unavailable; bokeh was not applied")
                 return@withLock originalImage
             }
             val resolvedFocusX = focusX ?: 0.5f

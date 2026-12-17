@@ -10615,6 +10615,11 @@ class Camera2Controller(private val context: Context) {
         spatialVideoTelephotoRecorder.setHumanVisionDepthMap(depthMap)
     }
 
+    fun setHumanVisionSubjectMask(mask: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        // Cinematic recording uses the primary single-camera video renderer.
+        videoRecorder.setHumanVisionSubjectMask(mask)
+    }
+
     fun setVideoLogProfile(logProfile: VideoLogProfile) {
         val previousProfile = _state.value.videoConfig.logProfile
         if (previousProfile != logProfile) {

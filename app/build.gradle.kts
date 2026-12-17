@@ -57,6 +57,12 @@ val cinematicModelAssets = listOf(
         sha256 = "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb",
         expectedSize = 4_602_795L,
     ),
+    CinematicModelAsset(
+        assetName = "segmentation_models/selfie_segmenter.tflite",
+        url = "https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Square/resolve/main/selfie_segmenter.tflite",
+        sha256 = "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
+        expectedSize = 249_537L,
+    ),
 )
 val downloadCinematicModels by tasks.registering {
     inputs.property("modelUrls", cinematicModelAssets.joinToString("|") { it.url })

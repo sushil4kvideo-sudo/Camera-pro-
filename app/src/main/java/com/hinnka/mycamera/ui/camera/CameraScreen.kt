@@ -96,6 +96,8 @@ import com.hinnka.mycamera.camera.AiSubjectTrackingController
 import com.hinnka.mycamera.ml.DepthEngine
 import com.hinnka.mycamera.ml.DepthModelManager
 import com.hinnka.mycamera.ml.SharedDepthEstimator
+import com.hinnka.mycamera.ml.SharedSubjectMaskEstimator
+import com.hinnka.mycamera.ml.RelativeDepthMap
 import com.hinnka.mycamera.ml.TemporalRelativeDepthFilter
 import com.hinnka.mycamera.camera.AspectRatio
 import com.hinnka.mycamera.camera.ZoomCropGeometry
@@ -517,6 +519,7 @@ fun CameraScreen(
         viewModel.setHumanVisionDepthEnabled(enableHvde, 1f)
         if (!isVideo || (!enableHvde && (!isCinematic || cinematicMode == CinematicMode.OFF))) {
             viewModel.setHumanVisionDepthMap(null)
+            viewModel.setHumanVisionSubjectMask(null)
         }
     }
 
@@ -547,6 +550,7 @@ fun CameraScreen(
         val modelReady = DepthModelManager.isInstalled(context, inferenceEngine)
         if (!shouldInfer || !modelReady || glView == null) {
             viewModel.setHumanVisionDepthMap(null)
+            viewModel.setHumanVisionSubjectMask(null)
             return@LaunchedEffect
         }
 
@@ -556,12 +560,21 @@ fun CameraScreen(
         val modelPrewarmed = runCatching {
             SharedDepthEstimator.prewarm(context, inferenceEngine)
         }.isSuccess
-        if (!modelPrewarmed || !isActive) {
+        val segmenterPrewarmed = !cinematicActive || runCatching {
+            SharedSubjectMaskEstimator.prewarm(context)
+        }.isSuccess
+        if (!modelPrewarmed || !segmenterPrewarmed || !isActive) {
             viewModel.setHumanVisionDepthMap(null)
+            viewModel.setHumanVisionSubjectMask(null)
             return@LaunchedEffect
         }
 
         val temporalFilter = TemporalRelativeDepthFilter()
+        val subjectMaskTemporalFilter = TemporalRelativeDepthFilter(
+            stableAlpha = 0.38f,
+            fastAlpha = 0.92f,
+            changeThreshold = 0.18f,
+        )
         val guideSize = when {
             cinematicActive && cinematicMode == CinematicMode.LITE -> 256
             cinematicActive -> 320
@@ -587,7 +600,25 @@ fun CameraScreen(
                 try {
                     val depthMap = SharedDepthEstimator.estimateDepth(context, frame, inferenceEngine)
                     if (depthMap != null && isActive) {
-                        viewModel.setHumanVisionDepthMap(temporalFilter.update(depthMap))
+                        val filteredDepth = temporalFilter.update(depthMap)
+                        viewModel.setHumanVisionDepthMap(filteredDepth)
+
+                        if (cinematicActive) {
+                            val subjectMask = SharedSubjectMaskEstimator.estimateMask(
+                                context = context,
+                                inputBitmap = frame,
+                                depthMap = filteredDepth,
+                                focusCrop = false,
+                            )
+                            val subjectMaskMap = subjectMask?.let {
+                                RelativeDepthMap(it.width, it.height, it.values)
+                            }
+                            viewModel.setHumanVisionSubjectMask(
+                                subjectMaskMap?.let(subjectMaskTemporalFilter::update)
+                            )
+                        } else {
+                            viewModel.setHumanVisionSubjectMask(null)
+                        }
                     }
                 } finally {
                     if (!frame.isRecycled) frame.recycle()

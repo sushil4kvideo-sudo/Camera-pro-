@@ -599,9 +599,15 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     @Volatile
     var humanVisionDepthIntensity: Float = 1f
     private val humanVisionDepthTexture = HumanVisionDepthTexture()
+    private val cinematicSubjectMaskTexture = HumanVisionDepthTexture()
 
     fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
         humanVisionDepthTexture.setDepthMap(depthMap)
+        onRequestRender?.invoke()
+    }
+
+    fun setHumanVisionSubjectMask(mask: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        cinematicSubjectMaskTexture.setDepthMap(mask)
         onRequestRender?.invoke()
     }
 
@@ -835,6 +841,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         clarityOutputHeight = 0
         filmGrainGl.resetAfterContextLoss()
         humanVisionDepthTexture.resetAfterContextLoss()
+        cinematicSubjectMaskTexture.resetAfterContextLoss()
         highlightDiffusionGl.resetAfterContextLoss()
         filmGrainSourceTextureId = 0
         filmGrainSourceFboId = 0
@@ -1036,7 +1043,15 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             if (applyHumanVisionDepth && hasDepthMap) 1 else 0,
         )
 
-        val cinematicEnabled = CinematicVideoState.isEnabled && applyHumanVisionDepth && hasDepthMap
+        val hasSubjectMask = cinematicSubjectMaskTexture.bindAndUpload(textureUnit = 6)
+        GLES30.glUniform1i(locations.uCinematicSubjectMaskTextureLocation, 6)
+        GLES30.glUniform1i(
+            locations.uCinematicSubjectMaskAvailableLocation,
+            if (applyHumanVisionDepth && hasSubjectMask) 1 else 0,
+        )
+
+        val cinematicEnabled = CinematicVideoState.isEnabled &&
+            applyHumanVisionDepth && hasDepthMap && hasSubjectMask
         GLES30.glUniform1i(
             locations.uCinematicBokehEnabledLocation,
             if (cinematicEnabled) 1 else 0,

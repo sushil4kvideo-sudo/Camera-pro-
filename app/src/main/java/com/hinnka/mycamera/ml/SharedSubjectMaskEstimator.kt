@@ -22,24 +22,50 @@ import kotlinx.coroutines.withContext
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 
-/** Owns the bundled U2NetP interpreter on one thread for its complete lifetime. */
+/**
+ * Shared lightweight person-segmentation model used by still-photo bokeh and live Cinematic.
+ *
+ * The bundled MediaPipe Selfie Segmenter model returns a foreground confidence mask. Depth
+ * remains a separate input: it controls gradual background defocus, while this mask protects
+ * the focused person and prevents subject colours bleeding into blurred pixels.
+ */
 object SharedSubjectMaskEstimator {
     private const val TAG = "SharedSubjectMaskEstimator"
-    private const val MODEL_ASSET = "u2netp/u2netp.tflite"
-    private const val MODEL_SIZE = 320
+    private const val MODEL_ASSET = "segmentation_models/selfie_segmenter.tflite"
+    private const val MODEL_SIZE = 256
     private const val CHANNEL_COUNT = 3
     private const val MIN_OUTPUT_RANGE = 1e-6f
-    private val INPUT_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
-    private val INPUT_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
+
     private val mutex = Mutex()
     private val estimatorDispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, TAG).apply { isDaemon = true }
     }.asCoroutineDispatcher()
 
-    // Access, including initialization and destruction, is confined to the dispatcher.
+    // Interpreter creation, inference and close are confined to this dispatcher.
     private var interpreter: Interpreter? = null
 
-    suspend fun estimateMask(context: Context, inputBitmap: Bitmap, depthMap: RelativeDepthMap): SubjectMask? {
+    /** Load the small model before recording starts, avoiding first-frame initialization lag. */
+    suspend fun prewarm(context: Context) {
+        withContext(estimatorDispatcher) {
+            mutex.withLock {
+                ensureActive()
+                if (interpreter == null) {
+                    interpreter = createInterpreter(context.applicationContext)
+                }
+            }
+        }
+    }
+
+    /**
+     * Still photos may use a depth-guided subject crop for detail. Live video uses the full
+     * frame so its mask stays in the same UV space as the corresponding depth map.
+     */
+    suspend fun estimateMask(
+        context: Context,
+        inputBitmap: Bitmap,
+        depthMap: RelativeDepthMap,
+        focusCrop: Boolean = true,
+    ): SubjectMask? {
         return try {
             withContext(estimatorDispatcher) {
                 mutex.withLock {
@@ -48,19 +74,35 @@ object SharedSubjectMaskEstimator {
                         interpreter = it
                     }
                     ensureActive()
-                    val planStartedAt = SystemClock.elapsedRealtime()
-                    val plan = DepthSubjectCropPlanner.plan(depthMap, inputBitmap.width, inputBitmap.height)
-                    PLog.d(TAG, "U2NetP depth crop: reason=${plan.reason} crop=${plan.crop} " +
-                        "gain=${plan.linearGain} foreground=${plan.foregroundFraction} separation=${plan.separation} " +
-                        "plan=${SystemClock.elapsedRealtime() - planStartedAt}ms")
-                    var result = runInference(resolved, inputBitmap, plan.crop)
+
+                    val crop = if (focusCrop) {
+                        val startedAt = SystemClock.elapsedRealtime()
+                        val plan = DepthSubjectCropPlanner.plan(
+                            depthMap,
+                            inputBitmap.width,
+                            inputBitmap.height,
+                        )
+                        PLog.d(
+                            TAG,
+                            "Selfie segmentation crop: reason=${plan.reason} crop=${plan.crop} " +
+                                "foreground=${plan.foregroundFraction} separation=${plan.separation} " +
+                                "plan=${SystemClock.elapsedRealtime() - startedAt}ms"
+                        )
+                        plan.crop
+                    } else {
+                        DepthSubjectCropPlanner.Crop(0, 0, inputBitmap.width, inputBitmap.height)
+                    }
+
+                    var result = runInference(resolved, inputBitmap, crop)
                     ensureActive()
                     if (result.touchesInteriorCropBoundary()) {
-                        // The local prediction provides evidence that the proposed extent is
-                        // incomplete. Re-estimate from the complete image; never clip or fill it.
-                        PLog.d(TAG, "U2NetP crop rejected: foreground reaches crop boundary; evaluating full image")
-                        result = runInference(resolved, inputBitmap,
-                            DepthSubjectCropPlanner.Crop(0, 0, inputBitmap.width, inputBitmap.height))
+                        // A cut-off person is evidence that the local crop is incomplete.
+                        PLog.d(TAG, "Segmentation crop rejected at foreground boundary; retrying full frame")
+                        result = runInference(
+                            resolved,
+                            inputBitmap,
+                            DepthSubjectCropPlanner.Crop(0, 0, inputBitmap.width, inputBitmap.height),
+                        )
                     }
                     ensureActive()
                     result
@@ -69,7 +111,7 @@ object SharedSubjectMaskEstimator {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            PLog.e(TAG, "U2NetP subject mask inference failed", error)
+            PLog.e(TAG, "Selfie segmentation inference failed", error)
             null
         }
     }
@@ -88,31 +130,43 @@ object SharedSubjectMaskEstimator {
         val startedAt = SystemClock.elapsedRealtime()
         val model = context.assets.openFd(MODEL_ASSET).use { descriptor ->
             FileInputStream(descriptor.fileDescriptor).channel.use { channel ->
-                channel.map(FileChannel.MapMode.READ_ONLY, descriptor.startOffset, descriptor.declaredLength)
+                channel.map(
+                    FileChannel.MapMode.READ_ONLY,
+                    descriptor.startOffset,
+                    descriptor.declaredLength,
+                )
             }
         }
         val options = Interpreter.Options().apply {
-            setNumThreads(4)
+            // This small model uses XNNPACK on CPU for predictable low-latency inference.
+            setNumThreads(2)
             setUseXNNPACK(true)
         }
         val created = Interpreter(model, options)
         try {
             check(created.inputTensorCount == 1 && created.outputTensorCount == 1) {
-                "U2NetP requires exactly one input and one fused output"
+                "Selfie Segmenter requires one RGB input and one confidence-mask output"
             }
             val input = created.getInputTensor(0)
             val output = created.getOutputTensor(0)
-            check(input.dataType() == DataType.FLOAT32 &&
-                input.shape().contentEquals(intArrayOf(1, MODEL_SIZE, MODEL_SIZE, CHANNEL_COUNT))) {
-                "Unexpected U2NetP input: ${input.dataType()} ${input.shape().contentToString()}"
+            check(
+                input.dataType() == DataType.FLOAT32 &&
+                    input.shape().contentEquals(intArrayOf(1, MODEL_SIZE, MODEL_SIZE, CHANNEL_COUNT))
+            ) {
+                "Unexpected Selfie Segmenter input: ${input.dataType()} ${input.shape().contentToString()}"
             }
-            check(output.dataType() == DataType.FLOAT32 &&
-                output.shape().contentEquals(intArrayOf(1, MODEL_SIZE, MODEL_SIZE, 1))) {
-                "Unexpected U2NetP output: ${output.dataType()} ${output.shape().contentToString()}"
+            check(
+                output.dataType() == DataType.FLOAT32 &&
+                    output.shape().contentEquals(intArrayOf(1, MODEL_SIZE, MODEL_SIZE, 1))
+            ) {
+                "Unexpected Selfie Segmenter output: ${output.dataType()} ${output.shape().contentToString()}"
             }
-            PLog.d(TAG, "U2NetP ready: backend=CPU/XNNPACK threads=4 " +
-                "input=${input.shape().contentToString()} output=${output.shape().contentToString()} " +
-                "init=${SystemClock.elapsedRealtime() - startedAt}ms")
+            PLog.d(
+                TAG,
+                "Selfie Segmenter ready: backend=CPU/XNNPACK threads=2 " +
+                    "input=${input.shape().contentToString()} output=${output.shape().contentToString()} " +
+                    "init=${SystemClock.elapsedRealtime() - startedAt}ms"
+            )
             return created
         } catch (error: Throwable) {
             created.close()
@@ -130,72 +184,91 @@ object SharedSubjectMaskEstimator {
         var inputBytes: ByteBuffer? = null
         var outputBytes: ByteBuffer? = null
         try {
-            // Resize and color-convert in one draw; never allocate a full-size SDR copy.
+            // Resize and colour-convert in one draw, without allocating a full-resolution copy.
             val resized = Bitmap.createBitmap(
-                MODEL_SIZE, MODEL_SIZE, Bitmap.Config.ARGB_8888, false,
+                MODEL_SIZE,
+                MODEL_SIZE,
+                Bitmap.Config.ARGB_8888,
+                false,
                 ColorSpace.get(ColorSpace.Named.SRGB),
             )
             guide = resized
             Canvas(resized).drawBitmap(
-                inputBitmap, Rect(crop.left, crop.top, crop.right, crop.bottom), Rect(0, 0, MODEL_SIZE, MODEL_SIZE),
+                inputBitmap,
+                Rect(crop.left, crop.top, crop.right, crop.bottom),
+                Rect(0, 0, MODEL_SIZE, MODEL_SIZE),
                 Paint(Paint.FILTER_BITMAP_FLAG),
             )
-            val pixels = IntArray(MODEL_SIZE * MODEL_SIZE)
-            resized.getPixels(pixels, 0, MODEL_SIZE, 0, 0, MODEL_SIZE, MODEL_SIZE)
-            var maximumChannel = 0
-            for (pixel in pixels) {
-                val pixelMaximum = maxOf((pixel ushr 16) and 0xff,
-                    (pixel ushr 8) and 0xff, pixel and 0xff)
-                maximumChannel = maxOf(maximumChannel, pixelMaximum)
-            }
-            val inputScale = maximumChannel.coerceAtLeast(1).toFloat()
+
             val pixelCount = MODEL_SIZE * MODEL_SIZE
+            val pixels = IntArray(pixelCount)
+            resized.getPixels(pixels, 0, MODEL_SIZE, 0, 0, MODEL_SIZE, MODEL_SIZE)
+
             val inputBuffer = LargeDirectBuffer.allocate(
-                pixelCount.toLong() * CHANNEL_COUNT * Float.SIZE_BYTES, "U2NetP input",
-            ) ?: throw IllegalStateException("Unable to allocate U2NetP input buffer")
+                pixelCount.toLong() * CHANNEL_COUNT * Float.SIZE_BYTES,
+                "Selfie Segmenter input",
+            ) ?: throw IllegalStateException("Unable to allocate Selfie Segmenter input")
             inputBytes = inputBuffer
             val outputBuffer = LargeDirectBuffer.allocate(
-                pixelCount.toLong() * Float.SIZE_BYTES, "U2NetP output",
-            ) ?: throw IllegalStateException("Unable to allocate U2NetP output buffer")
+                pixelCount.toLong() * Float.SIZE_BYTES,
+                "Selfie Segmenter output",
+            ) ?: throw IllegalStateException("Unable to allocate Selfie Segmenter output")
             outputBytes = outputBuffer
+
+            // Model input normalization: RGB float values in [0, 1] (mean 0, std 255).
             val input = inputBuffer.asFloatBuffer()
-            val output = outputBuffer.asFloatBuffer()
             for (pixel in pixels) {
-                input.put((((pixel ushr 16) and 0xff) / inputScale - INPUT_MEAN[0]) / INPUT_STD[0])
-                input.put((((pixel ushr 8) and 0xff) / inputScale - INPUT_MEAN[1]) / INPUT_STD[1])
-                input.put(((pixel and 0xff) / inputScale - INPUT_MEAN[2]) / INPUT_STD[2])
+                input.put(((pixel ushr 16) and 0xff) / 255f)
+                input.put(((pixel ushr 8) and 0xff) / 255f)
+                input.put((pixel and 0xff) / 255f)
             }
             input.rewind()
-            output.rewind()
-            val runStartedAt = SystemClock.elapsedRealtime()
-            model.run(input, output)
-            val runFinishedAt = SystemClock.elapsedRealtime()
-            output.rewind()
+            inputBuffer.rewind()
+            outputBuffer.rewind()
+
+            val inferenceStartedAt = SystemClock.elapsedRealtime()
+            model.run(inputBuffer, outputBuffer)
+            val inferenceFinishedAt = SystemClock.elapsedRealtime()
+
+            outputBuffer.rewind()
+            val output = outputBuffer.asFloatBuffer()
             val values = FloatArray(pixelCount)
             output.get(values)
+
             var minimum = Float.POSITIVE_INFINITY
             var maximum = Float.NEGATIVE_INFINITY
-            for ((index, value) in values.withIndex()) {
-                check(value.isFinite() && value in 0f..1f) {
-                    "Invalid U2NetP sigmoid output at $index: $value"
-                }
-                minimum = minOf(minimum, value)
-                maximum = maxOf(maximum, value)
-            }
-            val range = maximum - minimum
-            PLog.d(TAG, "U2NetP inference: backend=CPU/XNNPACK " +
-                "run=${runFinishedAt - runStartedAt}ms " +
-                "total=${SystemClock.elapsedRealtime() - startedAt}ms " +
-                "rawMin=$minimum rawMax=$maximum inputMax=$maximumChannel " +
-                "source=${inputBitmap.width}x${inputBitmap.height} crop=$crop config=${inputBitmap.config}")
-            check(range > MIN_OUTPUT_RANGE) { "U2NetP output has no usable dynamic range: $range" }
             for (index in values.indices) {
-                values[index] = (values[index] - minimum) / range
+                val value = values[index]
+                check(value.isFinite()) {
+                    "Non-finite Selfie Segmenter confidence at pixel $index"
+                }
+                val confidence = value.coerceIn(0f, 1f)
+                values[index] = confidence
+                minimum = minOf(minimum, confidence)
+                maximum = maxOf(maximum, confidence)
             }
-            return SubjectMask(MODEL_SIZE, MODEL_SIZE, values, SubjectMaskRegion(
-                crop.left.toFloat() / inputBitmap.width, crop.top.toFloat() / inputBitmap.height,
-                crop.right.toFloat() / inputBitmap.width, crop.bottom.toFloat() / inputBitmap.height,
-            ))
+            check(maximum - minimum > MIN_OUTPUT_RANGE) {
+                "Selfie Segmenter returned a constant confidence mask"
+            }
+
+            PLog.d(
+                TAG,
+                "Selfie segmentation: backend=CPU/XNNPACK " +
+                    "run=${inferenceFinishedAt - inferenceStartedAt}ms " +
+                    "total=${SystemClock.elapsedRealtime() - startedAt}ms " +
+                    "confidence=$minimum..$maximum source=${inputBitmap.width}x${inputBitmap.height} crop=$crop"
+            )
+            return SubjectMask(
+                width = MODEL_SIZE,
+                height = MODEL_SIZE,
+                values = values,
+                region = SubjectMaskRegion(
+                    crop.left.toFloat() / inputBitmap.width,
+                    crop.top.toFloat() / inputBitmap.height,
+                    crop.right.toFloat() / inputBitmap.width,
+                    crop.bottom.toFloat() / inputBitmap.height,
+                ),
+            )
         } finally {
             LargeDirectBuffer.free(outputBytes)
             LargeDirectBuffer.free(inputBytes)

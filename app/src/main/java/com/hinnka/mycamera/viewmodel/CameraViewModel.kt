@@ -948,6 +948,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.setHumanVisionDepthMap(depthMap)
     }
 
+    fun setHumanVisionSubjectMask(mask: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        glSurfaceView?.setHumanVisionSubjectMask(mask)
+        cameraController.setHumanVisionSubjectMask(mask)
+    }
+
     fun getMergedRecipeParams(
         recipe: ColorRecipeParams? = null,
         forVideo: Boolean = state.value.captureMode == CaptureMode.VIDEO,

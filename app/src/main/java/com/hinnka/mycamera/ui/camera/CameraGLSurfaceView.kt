@@ -665,6 +665,11 @@ class CameraGLSurfaceView @JvmOverloads constructor(
         requestRender()
     }
 
+    fun setHumanVisionSubjectMask(mask: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        renderer.setHumanVisionSubjectMask(mask)
+        requestRender()
+    }
+
     fun setCaptureMode(mode: CaptureMode) {
         if (currentCaptureMode == mode) return
         currentCaptureMode = mode

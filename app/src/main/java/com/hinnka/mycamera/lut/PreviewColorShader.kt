@@ -44,6 +44,8 @@ internal object PreviewColorShader {
             uniform float uHumanVisionDepthIntensity;
             uniform sampler2D uHumanVisionDepthTexture;
             uniform bool uHumanVisionDepthMapAvailable;
+            uniform sampler2D uCinematicSubjectMaskTexture;
+            uniform bool uCinematicSubjectMaskAvailable;
             uniform bool uCinematicBokehEnabled;
             uniform float uCinematicAperture;
             uniform float uCinematicEdgeSoftness;
@@ -174,10 +176,27 @@ internal object PreviewColorShader {
                 float centerDepth = texture(uHumanVisionDepthTexture, depthUv).r;
                 float depthSeparation = abs(centerDepth - focusDepth);
 
+                // Segmentation supplies the person boundary; depth controls gradual background defocus.
+                float focusSubjectCoverage = uCinematicSubjectMaskAvailable
+                    ? texture(uCinematicSubjectMaskTexture, focusUv).r
+                    : 0.0;
+                float centerSubjectCoverage = uCinematicSubjectMaskAvailable
+                    ? texture(uCinematicSubjectMaskTexture, depthUv).r
+                    : 0.0;
+                float focusedPerson = uCinematicSubjectMaskAvailable
+                    ? smoothstep(0.28, 0.76, focusSubjectCoverage)
+                    : 0.0;
+                float protectFocusedPerson = focusedPerson *
+                    smoothstep(0.22, 0.76, centerSubjectCoverage);
+
                 float apertureBlur = 1.0 - smoothstep(1.4, 16.0, clamp(uCinematicAperture, 1.4, 16.0));
                 float feather = mix(0.018, 0.115, clamp(uCinematicEdgeSoftness, 0.0, 1.0));
                 float defocus = smoothstep(0.018 - feather * 0.35, 0.055 + feather, depthSeparation);
-                float blurAmount = clamp(apertureBlur * defocus * uCinematicBlurStrength, 0.0, 1.0);
+                float blurAmount = clamp(
+                    apertureBlur * defocus * uCinematicBlurStrength * (1.0 - protectFocusedPerson),
+                    0.0,
+                    1.0
+                );
                 if (blurAmount < 0.015) return centerColor;
 
                 vec2 texel = max(uTexelSize, vec2(1.0 / 8192.0));
@@ -213,15 +232,24 @@ internal object PreviewColorShader {
                     ).r;
                     float sampleSeparation = abs(sampleDepth - focusDepth);
 
-                    // Avoid pulling sharp/in-focus subject pixels into the defocused region.
+                    // Do not pull focused-person pixels into background blur taps (hair/shoulders).
                     float depthWeight = smoothstep(
                         max(0.0, depthSeparation - 0.12),
                         max(0.015, depthSeparation + 0.025),
                         sampleSeparation
                     );
-                    float weight = max(0.025, depthWeight) * (1.0 - 0.025 * float(tap));
-                    accumulated += samplePreviewSource(sampleUv).rgb * weight;
-                    totalWeight += weight;
+                    vec2 sampleMaskUv = vec2(sampleUv.x, 1.0 - sampleUv.y);
+                    float sampleSubjectCoverage = uCinematicSubjectMaskAvailable
+                        ? texture(uCinematicSubjectMaskTexture, sampleMaskUv).r
+                        : 0.0;
+                    float protectSubjectSample = focusedPerson *
+                        smoothstep(0.22, 0.72, sampleSubjectCoverage);
+                    float weight = max(0.0, depthWeight * (1.0 - protectSubjectSample)) *
+                        (1.0 - 0.025 * float(tap));
+                    if (weight > 0.0001) {
+                        accumulated += samplePreviewSource(sampleUv).rgb * weight;
+                        totalWeight += weight;
+                    }
                 }
 
                 vec3 blurred = accumulated / max(totalWeight, 0.0001);

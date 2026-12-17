@@ -159,6 +159,7 @@ class VideoRecorder(
     @Volatile private var requestedHumanVisionDepthEnabled: Boolean = false
     @Volatile private var requestedHumanVisionDepthIntensity: Float = 1f
     @Volatile private var requestedHumanVisionDepthMap: com.hinnka.mycamera.ml.RelativeDepthMap? = null
+    @Volatile private var requestedHumanVisionSubjectMask: com.hinnka.mycamera.ml.RelativeDepthMap? = null
     @Volatile private var requestedCameraInputIsHlg10: Boolean = false
     private var preparedEncoderColorConfig: VideoEncoderColorConfig? = null
     private var requestedOutputSize = Size(1080, 1920)
@@ -1165,6 +1166,11 @@ class VideoRecorder(
         renderer?.setHumanVisionDepthMap(depthMap)
     }
 
+    fun setHumanVisionSubjectMask(mask: com.hinnka.mycamera.ml.RelativeDepthMap?) {
+        requestedHumanVisionSubjectMask = mask
+        renderer?.setHumanVisionSubjectMask(mask)
+    }
+
     private fun initializeRealtimeRenderer() {
         val encoderSurface = inputSurface ?: throw IllegalStateException("Video encoder input surface is not prepared")
         val encoderColorConfig = preparedEncoderColorConfig ?: VideoEncoderColorConfig.sdrDisplay()
@@ -1208,6 +1214,7 @@ class VideoRecorder(
             requestedHumanVisionDepthIntensity,
         )
         realtimeRenderer.setHumanVisionDepthMap(requestedHumanVisionDepthMap)
+        realtimeRenderer.setHumanVisionSubjectMask(requestedHumanVisionSubjectMask)
         renderer = realtimeRenderer
         realtimeRenderer.initialize(
             encoderSurface = encoderSurface,
