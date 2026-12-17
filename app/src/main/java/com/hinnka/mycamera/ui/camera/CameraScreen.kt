@@ -4839,7 +4839,7 @@ private fun Controls(
                     oppoStyle = uiStyle == "OPPO",
                     modeSwitcherBackdrop = modeSwitcherBackdrop,
                     // Pro/RAW remains an internal capture option, not a visible mode.
-                    shootingMode = selectedShootingMode,
+                    shootingMode = shootingMode,
                     enabled = modeSwitchEnabled &&
                         !state.videoRecordingState.isRecording &&
                         !state.videoRecordingState.isProcessing,
