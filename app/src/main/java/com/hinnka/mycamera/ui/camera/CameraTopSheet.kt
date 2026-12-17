@@ -84,7 +84,6 @@ fun CameraTopSheet(
     glassBlurStrength: Float,
     onGlassBoundsChanged: (Rect?) -> Unit,
     captureMode: CaptureMode,
-    isCinematicMode: Boolean = false,
     aspectRatio: AspectRatio,
     topSheetAspectRatios: List<AspectRatio>,
     onAspectRatioChange: (AspectRatio) -> Unit,
@@ -167,6 +166,7 @@ fun CameraTopSheet(
     oppoPhotoSettings: OppoPhotoSettings,
     onOppoPhotoSettingsChange: (OppoPhotoSettings) -> Unit,
     refocusAvailable: Boolean,
+    isCinematicMode: Boolean = false,
     contentTopPadding: Dp = CameraTopSheetContentTopPadding,
     modifier: Modifier = Modifier,
 ) {
