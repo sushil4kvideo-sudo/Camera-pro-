@@ -25,6 +25,102 @@ val eyeFocusModelUrl =
     "https://huggingface.co/litert-community/MediaPipe-FaceDetector-BlazeFace-Full-Range/resolve/main/blaze_face_full_range.tflite"
 val eyeFocusModelSha256 = "3698b18f063835bc609069ef052228fbe86d9c9a6dc8dcb7c7c2d69aed2b181b"
 
+/**
+ * Cinematic depth engines are bundled as APK assets so first launch works offline.
+ * Both downloads are pinned by SHA-256 and the exact model I/O contracts are
+ * implemented in DepthEstimator. Files are written under build/ and never stored
+ * in app-private storage on the device.
+ */
+val cinematicAssetDirectory = layout.buildDirectory.dir("generated/cinematicAssets")
+data class CinematicModelAsset(
+    val assetName: String,
+    val url: String,
+    val sha256: String,
+    val expectedSize: Long,
+)
+val cinematicModelAssets = listOf(
+    CinematicModelAsset(
+        assetName = "depth_models/depth_anything_v2_small.tflite",
+        url = "https://huggingface.co/litert-community/depth-anything-v2-small/resolve/main/tflite/depth_anything_v2_small_wi8_afp32.tflite",
+        sha256 = "847901d843cc708e5ba5ab34bab09474e91a14a019af5b16c3ff7685b5cf0a12",
+        expectedSize = 27_749_560L,
+    ),
+    CinematicModelAsset(
+        assetName = "depth_models/midas_small.tflite",
+        url = "https://huggingface.co/litert-community/MiDaS-small/resolve/main/midas_small_256_fp16.tflite",
+        sha256 = "bec9bce704789e504ec306196fcb0aabe90fd25c2b9d7db382339741950890ca",
+        expectedSize = 33_507_904L,
+    ),
+)
+val downloadCinematicModels by tasks.registering {
+    inputs.property("modelUrls", cinematicModelAssets.joinToString("|") { it.url })
+    inputs.property("modelSha256", cinematicModelAssets.joinToString("|") { it.sha256 })
+    outputs.dir(cinematicAssetDirectory)
+
+    doLast {
+        fun sha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { byte ->
+                (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+            }
+        }
+
+        val root = cinematicAssetDirectory.get().asFile
+        for (model in cinematicModelAssets) {
+            val outputFile = File(root, model.assetName)
+            if (outputFile.isFile &&
+                outputFile.length() == model.expectedSize &&
+                sha256(outputFile) == model.sha256
+            ) {
+                logger.lifecycle("Bundled cinematic model verified: ${model.assetName}")
+                continue
+            }
+
+            outputFile.parentFile.mkdirs()
+            val tempFile = File(outputFile.parentFile, "${outputFile.name}.download")
+            val connection = URL(model.url).openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = true
+                connection.connectTimeout = 30_000
+                connection.readTimeout = 300_000
+                connection.setRequestProperty("User-Agent", "CameraPro-Android-build")
+                connection.inputStream.use { input ->
+                    tempFile.outputStream().use { output -> input.copyTo(output) }
+                }
+
+                if (tempFile.length() != model.expectedSize) {
+                    throw GradleException(
+                        "Cinematic model size mismatch for ${model.assetName}: " +
+                            "expected ${model.expectedSize}, got ${tempFile.length()}"
+                    )
+                }
+                val actualSha256 = sha256(tempFile)
+                if (actualSha256 != model.sha256) {
+                    throw GradleException(
+                        "Cinematic model checksum mismatch for ${model.assetName}: " +
+                            "expected ${model.sha256}, got $actualSha256"
+                    )
+                }
+                if (!tempFile.renameTo(outputFile)) {
+                    tempFile.copyTo(outputFile, overwrite = true)
+                }
+                logger.lifecycle("Bundled cinematic model: ${model.assetName}")
+            } finally {
+                connection.disconnect()
+                tempFile.delete()
+            }
+        }
+    }
+}
+
 
 /**
  * SamsungLabs Time-Aware AWB checkpoint exporter.
@@ -246,10 +342,11 @@ android {
 // Package the generated MediaPipe model as a normal Android asset.
 android.sourceSets.getByName("main").assets.srcDir(eyeFocusAssetDirectory)
 android.sourceSets.getByName("main").assets.srcDir(timeAwareAwbAssetDirectory)
+android.sourceSets.getByName("main").assets.srcDir(cinematicAssetDirectory)
 
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("Assets")) {
-        dependsOn(downloadEyeFocusModel, exportTimeAwareAwbModel)
+        dependsOn(downloadEyeFocusModel, exportTimeAwareAwbModel, downloadCinematicModels)
     }
 }
 
