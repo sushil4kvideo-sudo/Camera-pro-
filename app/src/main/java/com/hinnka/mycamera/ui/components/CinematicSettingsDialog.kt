@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hinnka.mycamera.ml.DepthEngine
+import com.hinnka.mycamera.ml.DepthModelDownloadState
 import com.hinnka.mycamera.video.CinematicBlurStyle
 import com.hinnka.mycamera.video.CinematicMode
 import java.util.Locale
@@ -35,6 +36,7 @@ fun CinematicSettingsDialog(
     engine: DepthEngine,
     depthAnythingReady: Boolean,
     miDaSReady: Boolean,
+    modelOperationState: DepthModelDownloadState,
     aperture: Float,
     edgeSoftness: Float,
     blurStyle: CinematicBlurStyle,
@@ -96,18 +98,35 @@ fun CinematicSettingsDialog(
                     }
                 }
                 Text(
-                    if (selectedModelReady) "✓ ${engine.displayName} model ready"
-                    else "${engine.displayName} model not installed",
+                    when {
+                        selectedModelReady -> "✓ ${engine.displayName} model ready"
+                        modelOperationState is DepthModelDownloadState.Importing -> "Importing and validating model…"
+                        modelOperationState is DepthModelDownloadState.Downloading ->
+                            if (modelOperationState.isInstalling) "Installing Depth Anything V2…"
+                            else "Downloading Depth Anything V2…"
+                        modelOperationState is DepthModelDownloadState.Failed -> "Model import/download failed. Try another TFLite file."
+                        else -> "${engine.displayName} model not installed"
+                    },
                     color = if (selectedModelReady) Color(0xFF9ED8A8) else Color(0xFFFFC66D),
                     fontSize = 12.sp,
                 )
+                val modelOperationBusy = modelOperationState is DepthModelDownloadState.Importing ||
+                    modelOperationState is DepthModelDownloadState.Downloading
                 if (!selectedModelReady) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onImportModel, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = onImportModel,
+                            enabled = !modelOperationBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
                             Text("Import .tflite")
                         }
                         if (engine == DepthEngine.DEPTH_ANYTHING_V2) {
-                            Button(onClick = onDownloadDepthAnything, modifier = Modifier.weight(1f)) {
+                            Button(
+                                onClick = onDownloadDepthAnything,
+                                enabled = !modelOperationBusy,
+                                modifier = Modifier.weight(1f),
+                            ) {
                                 Text("Download")
                             }
                         }
