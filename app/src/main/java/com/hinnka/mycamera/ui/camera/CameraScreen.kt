@@ -5311,19 +5311,26 @@ private fun CaptureModeSwitcher(
     onVideoEditSwipeUp: () -> Unit,
     onVideoPillBoundsChanged: (Rect) -> Unit
 ) {
-    val selectedIndex = if (shootingMode == CameraShootingMode.VIDEO) 0 else 1
+    val selectedIndex = when (shootingMode) {
+        CameraShootingMode.VIDEO -> 0
+        CameraShootingMode.PHOTO, CameraShootingMode.PROFESSIONAL -> 1
+        CameraShootingMode.CINEMATIC -> 2
+    }
+    val videoSelected = shootingMode == CameraShootingMode.VIDEO
 
     if (oppoStyle) {
         BoxWithConstraints(
             modifier = Modifier
-                .width(171.dp)
+                .width(252.dp)
                 .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
                 .onGloballyPositioned { coordinates ->
                     val bounds = coordinates.boundsInRoot()
-                    onVideoPillBoundsChanged(Rect(bounds.left, bounds.top, bounds.left + bounds.width / 2f, bounds.bottom))
+                    onVideoPillBoundsChanged(
+                        Rect(bounds.left, bounds.top, bounds.left + bounds.width / 3f, bounds.bottom)
+                    )
                 }
                 .videoPillSwipeUpGesture(
-                    videoSelected = shootingMode == CameraShootingMode.VIDEO,
+                    videoSelected = videoSelected,
                     enabled = enabled,
                     onSwipeUp = onVideoEditSwipeUp
                 )
@@ -5331,9 +5338,7 @@ private fun CaptureModeSwitcher(
                 .background(Color(0xFF202020))
                 .padding(3.dp)
         ) {
-            // Preserve the existing OPPO-style switcher; only the standard liquid-glass
-            // switcher is replaced by the Prismal segmented-control component.
-            val knobWidth = maxWidth / 2
+            val knobWidth = maxWidth / 3
             val knobOffset = knobWidth * selectedIndex
 
             Box(
@@ -5351,8 +5356,8 @@ private fun CaptureModeSwitcher(
             ) {
                 ModeSwitcherItem(
                     label = stringResource(R.string.capture_mode_video).uppercase() +
-                        if (shootingMode == CameraShootingMode.VIDEO) " ▴" else "",
-                    selected = shootingMode == CameraShootingMode.VIDEO,
+                        if (videoSelected) " ▴" else "",
+                    selected = videoSelected,
                     enabled = enabled,
                     onClick = { onModeSelected(CameraShootingMode.VIDEO) },
                     modifier = Modifier.weight(1f),
@@ -5360,33 +5365,38 @@ private fun CaptureModeSwitcher(
                 )
                 ModeSwitcherItem(
                     label = stringResource(R.string.capture_mode_photo).uppercase() +
-                        if (shootingMode != CameraShootingMode.VIDEO) " ▴" else "",
-                    selected = shootingMode != CameraShootingMode.VIDEO,
+                        if (selectedIndex == 1) " ▴" else "",
+                    selected = selectedIndex == 1,
                     enabled = enabled,
                     onClick = { onModeSelected(CameraShootingMode.PHOTO) },
                     modifier = Modifier.weight(1f),
                     selectedContentColor = Color(0xFFFF9A32)
                 )
+                ModeSwitcherItem(
+                    label = "CINEMATIC" + if (shootingMode == CameraShootingMode.CINEMATIC) " ▴" else "",
+                    selected = shootingMode == CameraShootingMode.CINEMATIC,
+                    enabled = enabled,
+                    onClick = { onModeSelected(CameraShootingMode.CINEMATIC) },
+                    modifier = Modifier.weight(1f),
+                    selectedContentColor = Color(0xFFFFD400)
+                )
             }
         }
     } else {
-        // Use the actual Prismal segmented control (the top component in the reference),
-        // not the bottom-tabs or horizontal-selector component. It provides the springy
-        // selected pill, refractive highlight, tap selection and draggable thumb.
         Box(
             modifier = Modifier
-                .width(171.dp)
+                .width(252.dp)
                 .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
-                // Match the outer track height to Prismal's full-height selected pill.
-                // The library's built-in track is intentionally inset by 6.dp vertically.
                 .clip(CircleShape)
                 .background(Color(0xFF787880).copy(alpha = 0.36f))
                 .onGloballyPositioned { coordinates ->
                     val bounds = coordinates.boundsInRoot()
-                    onVideoPillBoundsChanged(Rect(bounds.left, bounds.top, bounds.left + bounds.width / 2f, bounds.bottom))
+                    onVideoPillBoundsChanged(
+                        Rect(bounds.left, bounds.top, bounds.left + bounds.width / 3f, bounds.bottom)
+                    )
                 }
                 .videoPillSwipeUpGesture(
-                    videoSelected = shootingMode == CameraShootingMode.VIDEO,
+                    videoSelected = videoSelected,
                     enabled = enabled,
                     onSwipeUp = onVideoEditSwipeUp
                 )
@@ -5406,21 +5416,26 @@ private fun CaptureModeSwitcher(
             PrismalSegmentedControl(
                 labels = listOf(
                     stringResource(R.string.capture_mode_video).uppercase(),
-                    stringResource(R.string.capture_mode_photo).uppercase()
+                    stringResource(R.string.capture_mode_photo).uppercase(),
+                    "CINEMATIC"
                 ),
                 selectedIndex = selectedIndex,
                 onSelected = { index ->
                     if (enabled) {
                         onModeSelected(
-                            if (index == 0) CameraShootingMode.VIDEO else CameraShootingMode.PHOTO
+                            when (index) {
+                                0 -> CameraShootingMode.VIDEO
+                                2 -> CameraShootingMode.CINEMATIC
+                                else -> CameraShootingMode.PHOTO
+                            }
                         )
                     }
                 },
                 backdrop = modeSwitcherBackdrop,
                 modifier = Modifier.fillMaxSize(),
                 textStyle = TextStyle(
-                    fontSize = 14.sp,
-                    lineHeight = 16.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.sp
                 ),
@@ -5457,8 +5472,8 @@ private fun Modifier.videoPillSwipeUpGesture(
                 pass = PointerEventPass.Initial
             )
 
-            // The Video segment is the left half. Photo taps/drags remain untouched.
-            if (down.position.x >= size.width / 2f) {
+            // Only the first third is Video. Photo and Cinematic gestures remain untouched.
+            if (down.position.x >= size.width / 3f) {
                 return@awaitEachGesture
             }
 
