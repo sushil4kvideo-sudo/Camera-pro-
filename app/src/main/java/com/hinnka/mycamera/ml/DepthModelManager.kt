@@ -42,7 +42,7 @@ enum class DepthEngine(
         "ml_models/depth_anything_v2",
         "depth_anything_v2.tflite",
         "depth_models/depth_anything_v2_small.tflite",
-        "847901d843cc708e5ba5ab34bab09474e91a14a019af5b16c3ff7685b5cf0a12",
+        "f74509422e4a9270a354b249a9193abdd4903354be63701262238a7f4b869611",
     ),
     MIDAS(
         "MiDaS",
