@@ -115,7 +115,7 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
     /**
      * The viewfinder stream is split into two lightweight paths:
      * - visual patch tracking runs continuously on fresh frames (throttled to 24 fps);
-     * - ML Kit runs less often and is used to identify/reacquire the selected subject.
+     * - EfficientDet-Lite0 runs less often and is used to identify/reacquire the selected subject.
      *
      * The incoming bitmap is consumed here. A second bitmap is made only for the slower
      * detector path, so detector latency never blocks visual tracking.
@@ -253,7 +253,7 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
                 val fallback = lastBounds?.toTarget() ?: return@synchronized null
                 if (visualTrackingPaused) {
                     // Re-seed the lightweight tracker after an extended visual miss.
-                    // The ML detector can subsequently tighten/reassociate this region.
+                    // EfficientDet can subsequently tighten/reassociate this region.
                     patchTracker.initialize(bitmap, fallback)
                     visualTrackingPaused = false
                     fallback
@@ -439,7 +439,7 @@ class PreviewSubjectTrackingProcessor(@Suppress("UNUSED_PARAMETER") context: Con
                 match
             }
             else -> {
-                // Prefer ML Kit STREAM_MODE identity; use motion/overlap association
+                // EfficientDet is stateless; use motion/overlap association between detections
                 // when the detector temporarily changes or omits a tracking ID.
                 val predictionFrames = 1f + missingFrames.coerceAtMost(5) * 0.65f
                 val predicted = previous.translated(
