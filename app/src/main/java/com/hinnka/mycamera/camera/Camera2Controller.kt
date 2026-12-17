@@ -14589,6 +14589,19 @@ class Camera2Controller(private val context: Context) {
                 return
             }
         } else if (spatialVideoEnabled) {
+            // Companion tracks must use the same baseline crop as the stabilized 1x stream.
+            // Read the active EIS+ calibration rather than hardcoding a second crop value.
+            val specialVideoEisBaseCropZoom = realtimeStabilizationCoordinator
+                .currentDefaultVideoCropZoom()
+                .takeIf { it.isFinite() && it >= 1f }
+                ?.coerceIn(1f, 2f)
+                ?: DEFAULT_VIDEO_EIS_CROP_ZOOM
+            PLog.i(
+                TAG,
+                "Special Video crop compensation: baseEis=${specialVideoEisBaseCropZoom}x, " +
+                    "ultraWide=${specialVideoEisBaseCropZoom}x, " +
+                    "telephoto=${3.5f * specialVideoEisBaseCropZoom}x"
+            )
             val primaryUri = videoRecorder.pendingOutputUri
             val wideId = spatialVideoUltraWidePhysicalCameraId
             if (primaryUri == null || wideId == null) {
@@ -14651,6 +14664,7 @@ class Camera2Controller(private val context: Context) {
             val wideStarted = spatialVideoRecorder.startRecording(
                 size = outputSize,
                 cameraInputSize = wideInputSize,
+                cameraInputZoomRatio = specialVideoEisBaseCropZoom,
                 fps = _state.value.videoConfig.fps.fps,
                 bitrateMbps = _state.value.videoConfig.bitrate.bitrateMbps,
                 codecMime = _state.value.videoConfig.codec.mimeType,
@@ -14735,7 +14749,7 @@ class Camera2Controller(private val context: Context) {
                 val telephotoStarted = spatialVideoTelephotoRecorder.startRecording(
                     size = outputSize,
                     cameraInputSize = telephotoInputSize,
-                    cameraInputZoomRatio = 3.5f,
+                    cameraInputZoomRatio = 3.5f * specialVideoEisBaseCropZoom,
                     fps = _state.value.videoConfig.fps.fps,
                     bitrateMbps = _state.value.videoConfig.bitrate.bitrateMbps,
                     codecMime = _state.value.videoConfig.codec.mimeType,
