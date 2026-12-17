@@ -3375,6 +3375,7 @@ fun CameraScreen(
         val controls = @Composable { modifier: Modifier ->
             Controls(
                 state = state,
+                shootingMode = selectedShootingMode,
                 uiStyle = uiStyle,
                 viewModel = viewModel,
                 galleryViewModel = galleryViewModel,
@@ -4230,6 +4231,7 @@ fun MultipleExposureOverlay(
 @Composable
 private fun Controls(
     state: CameraState,
+    shootingMode: CameraShootingMode,
     uiStyle: String,
     viewModel: CameraViewModel,
     galleryViewModel: GalleryViewModel,
