@@ -46,6 +46,7 @@ import com.hinnka.mycamera.ui.icons.AppIcons
 @Composable
 fun CameraTopBar(
     captureMode: CaptureMode,
+    isCinematicMode: Boolean = false,
     isRecording: Boolean,
     recordingElapsedMs: Long,
     flashMode: Int,
@@ -68,6 +69,7 @@ fun CameraTopBar(
 ) {
     if (captureMode == CaptureMode.VIDEO) {
         VideoTopBar(
+            isCinematicMode = isCinematicMode,
             isRecording = isRecording,
             recordingElapsedMs = recordingElapsedMs,
             videoConfig = videoConfig,
@@ -255,6 +257,7 @@ private fun SixDotMenuIcon() {
 
 @Composable
 private fun VideoTopBar(
+    isCinematicMode: Boolean,
     isRecording: Boolean,
     recordingElapsedMs: Long,
     videoConfig: VideoConfig,
@@ -320,22 +323,24 @@ private fun VideoTopBar(
                         )
                     }
 
-                    TopBarActionButton(
-                        onClick = {
-                            if (!videoConfig.logProfile.isEnabled && !videoHdrAutoEnabled) onVideoHdrToggle()
-                        },
-                        contentDescription = "HDR"
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Contrast,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp).autoRotate(),
-                            tint = when {
-                                videoConfig.logProfile.isEnabled -> Color.White.copy(alpha = 0.3f)
-                                videoHdrEnabled -> AccentColor
-                                else -> Color.White
-                            }
-                        )
+                    if (!isCinematicMode) {
+                        TopBarActionButton(
+                            onClick = {
+                                if (!videoConfig.logProfile.isEnabled && !videoHdrAutoEnabled) onVideoHdrToggle()
+                            },
+                            contentDescription = "HDR"
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Contrast,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp).autoRotate(),
+                                tint = when {
+                                    videoConfig.logProfile.isEnabled -> Color.White.copy(alpha = 0.3f)
+                                    videoHdrEnabled -> AccentColor
+                                    else -> Color.White
+                                }
+                            )
+                        }
                     }
 
                     if (!isRecording) {
