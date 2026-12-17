@@ -852,7 +852,19 @@ object GalleryManager {
             } else {
                 250_000L
             }
-            val bitmap = retriever.getFrameAtTime(
+            val scaledFrame = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                runCatching {
+                    retriever.getScaledFrameAtTime(
+                        frameTimeUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST,
+                        THUMBNAIL_MAX_EDGE,
+                        THUMBNAIL_MAX_EDGE,
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            val bitmap = scaledFrame ?: retriever.getFrameAtTime(
                 frameTimeUs,
                 MediaMetadataRetriever.OPTION_CLOSEST,
             ) ?: retriever.getFrameAtTime(
