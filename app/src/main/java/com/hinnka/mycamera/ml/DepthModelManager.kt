@@ -185,7 +185,7 @@ object DepthModelManager {
         val appContext = context.applicationContext
         initialize(appContext)
         synchronized(lock) {
-            if (installedModelFileOrNull(appContext) != null) {
+            if (isInstalled(appContext, DepthEngine.DEPTH_ANYTHING_V2)) {
                 _state.value = DepthModelDownloadState.Ready
                 return
             }
