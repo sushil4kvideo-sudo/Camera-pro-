@@ -189,6 +189,8 @@ internal object PreviewColorShader {
                 float totalWeight = 1.0;
 
                 for (int tap = 0; tap < 8; ++tap) {
+                    // Lite mode uses four cardinal taps; AI mode uses the full eight-tap kernel.
+                    if (uCinematicBlurStrength < 0.8 && tap >= 4) break;
                     float angle = 6.28318530718 * (float(tap) / 8.0);
                     vec2 direction = vec2(cos(angle), sin(angle));
 
