@@ -27,6 +27,15 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.tensorflow.lite.Interpreter
 
+enum class DepthEngine(
+    val displayName: String,
+    internal val directory: String,
+    internal val fileName: String,
+) {
+    DEPTH_ANYTHING_V2("Depth Anything V2", "ml_models/depth_anything_v2", "depth_anything_v2.tflite"),
+    MIDAS("MiDaS", "ml_models/midas", "midas_small.tflite"),
+}
+
 sealed interface DepthModelDownloadState {
     data object Missing : DepthModelDownloadState
 
@@ -77,6 +86,8 @@ object DepthModelManager {
     @Volatile
     internal var installationRevision: Long = 0L
         private set
+    private val _installationRevisionFlow = MutableStateFlow(0L)
+    val installationRevisionFlow: StateFlow<Long> = _installationRevisionFlow.asStateFlow()
 
     val state: StateFlow<DepthModelDownloadState> = _state.asStateFlow()
 
@@ -85,23 +96,35 @@ object DepthModelManager {
         return state
     }
 
-    fun isInstalled(context: Context): Boolean {
-        initialize(context.applicationContext)
-        return installedModelFileOrNull(context.applicationContext) != null
+    fun isInstalled(context: Context): Boolean =
+        isInstalled(context, DepthEngine.DEPTH_ANYTHING_V2)
+
+    fun isInstalled(context: Context, engine: DepthEngine): Boolean {
+        if (engine == DepthEngine.DEPTH_ANYTHING_V2) initialize(context.applicationContext)
+        return installedModelFileOrNull(context, engine) != null
     }
 
-    fun installedModelFileOrNull(context: Context): File? {
-        val modelFile = modelFile(context.applicationContext)
+    fun installedModelFileOrNull(context: Context): File? =
+        installedModelFileOrNull(context, DepthEngine.DEPTH_ANYTHING_V2)
+
+    fun installedModelFileOrNull(context: Context, engine: DepthEngine): File? {
+        val modelFile = modelFile(context.applicationContext, engine)
         return modelFile.takeIf(::hasValidInstalledModelFile)
     }
 
-    fun requireInstalledModelFile(context: Context): File {
-        return installedModelFileOrNull(context)
-            ?: throw IllegalStateException("A compatible depth model is not installed")
+    fun requireInstalledModelFile(context: Context): File =
+        requireInstalledModelFile(context, DepthEngine.DEPTH_ANYTHING_V2)
+
+    fun requireInstalledModelFile(context: Context, engine: DepthEngine): File {
+        return installedModelFileOrNull(context, engine)
+            ?: throw IllegalStateException("A compatible ${engine.displayName} depth model is not installed")
     }
 
-    internal fun installedModelFingerprint(context: Context): String {
-        return sha256(requireInstalledModelFile(context.applicationContext))
+    internal fun installedModelFingerprint(context: Context): String =
+        installedModelFingerprint(context, DepthEngine.DEPTH_ANYTHING_V2)
+
+    internal fun installedModelFingerprint(context: Context, engine: DepthEngine): String {
+        return sha256(requireInstalledModelFile(context.applicationContext, engine))
     }
 
     fun download(context: Context) {
@@ -141,7 +164,10 @@ object DepthModelManager {
         }
     }
 
-    fun importModel(context: Context, source: Uri) {
+    fun importModel(context: Context, source: Uri) =
+        importModel(context, source, DepthEngine.DEPTH_ANYTHING_V2)
+
+    fun importModel(context: Context, source: Uri, engine: DepthEngine) {
         val appContext = context.applicationContext
         initialize(appContext)
         synchronized(lock) {
@@ -152,7 +178,7 @@ object DepthModelManager {
             _state.value = DepthModelDownloadState.Importing
             val newJob = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    importAndInstall(appContext, source)
+                    importAndInstall(appContext, source, engine)
                     _state.value = DepthModelDownloadState.Ready
                 } catch (e: Exception) {
                     PLog.e(TAG, "Failed to import or install depth model", e)
@@ -213,8 +239,8 @@ object DepthModelManager {
         }
     }
 
-    private fun importAndInstall(context: Context, source: Uri) {
-        val modelDirectory = modelDirectory(context)
+    private fun importAndInstall(context: Context, source: Uri, engine: DepthEngine) {
+        val modelDirectory = modelDirectory(context, engine)
         if (!modelDirectory.isDirectory && !modelDirectory.mkdirs()) {
             throw IOException("Cannot create depth model directory: ${modelDirectory.absolutePath}")
         }
@@ -240,9 +266,9 @@ object DepthModelManager {
                 )
             }
             validateImportedModel(modelPartFile)
-            installAtomically(modelPartFile, modelFile(context))
+            installAtomically(modelPartFile, modelFile(context, engine))
             publishInstallation()
-            PLog.d(TAG, "Compatible depth model imported successfully")
+            PLog.d(TAG, "Compatible ${engine.displayName} depth model imported successfully")
         } finally {
             importPartFile.deleteIfExistsOrLog()
             modelPartFile.deleteIfExistsOrLog()
@@ -432,6 +458,7 @@ object DepthModelManager {
     private fun publishInstallation() {
         synchronized(lock) {
             installationRevision += 1L
+            _installationRevisionFlow.value = installationRevision
         }
     }
 
@@ -483,9 +510,15 @@ object DepthModelManager {
         }
     }
 
-    private fun modelDirectory(context: Context): File = File(context.filesDir, MODEL_DIRECTORY)
+    private fun modelDirectory(
+        context: Context,
+        engine: DepthEngine = DepthEngine.DEPTH_ANYTHING_V2,
+    ): File = File(context.filesDir, engine.directory)
 
-    private fun modelFile(context: Context): File = File(modelDirectory(context), MODEL_FILE_NAME)
+    private fun modelFile(
+        context: Context,
+        engine: DepthEngine = DepthEngine.DEPTH_ANYTHING_V2,
+    ): File = File(modelDirectory(context, engine), engine.fileName)
 
     private fun File.deleteIfExistsOrThrow() {
         if (exists() && !delete()) {
