@@ -503,7 +503,9 @@ fun CameraScreen(
     ) {
         val isVideo = state.captureMode == CaptureMode.VIDEO
         val isCinematic = isVideo && selectedShootingMode == CameraShootingMode.CINEMATIC
-        val enableHvde = humanVisionDepthEnabled && isVideo && !isCinematic
+        val normalVideoDepthActive = humanVisionDepthEnabled &&
+            isVideo && selectedShootingMode == CameraShootingMode.VIDEO
+        val enableHvde = normalVideoDepthActive
         CinematicVideoState.mode = if (isCinematic) cinematicMode else CinematicMode.OFF
         CinematicVideoState.aperture = cinematicAperture.coerceIn(1.4f, 16f)
         CinematicVideoState.edgeSoftness = cinematicEdgeSoftness.coerceIn(0f, 1f)
@@ -513,7 +515,7 @@ fun CameraScreen(
         // HVDE remains an independent colour treatment; Cinematic uses the same
         // underlying depth texture but does not turn the HVDE colour effect on.
         viewModel.setHumanVisionDepthEnabled(enableHvde, 1f)
-        if (!isVideo || (!enableHvde && cinematicMode == CinematicMode.OFF)) {
+        if (!isVideo || (!enableHvde && (!isCinematic || cinematicMode == CinematicMode.OFF))) {
             viewModel.setHumanVisionDepthMap(null)
         }
     }
@@ -527,6 +529,7 @@ fun CameraScreen(
         cameraGLSurfaceView,
         state.captureMode,
         installedDepthModelsRevision,
+        selectedShootingMode,
     ) {
         val glView = cameraGLSurfaceView
         val cinematicActive = selectedShootingMode == CameraShootingMode.CINEMATIC &&
