@@ -93,6 +93,7 @@ import com.hinnka.mycamera.ui.theme.accentContentColor
 import com.hinnka.mycamera.MyCameraApplication
 import com.hinnka.mycamera.R
 import com.hinnka.mycamera.camera.AiSubjectTrackingController
+import com.hinnka.mycamera.ml.DepthEngine
 import com.hinnka.mycamera.ml.DepthModelDownloadState
 import com.hinnka.mycamera.ml.DepthModelManager
 import com.hinnka.mycamera.ml.SharedDepthEstimator
@@ -121,6 +122,9 @@ import com.hinnka.mycamera.utils.OrientationObserver
 import com.hinnka.mycamera.utils.PhotoCaptureCrashLogger
 import com.hinnka.mycamera.viewmodel.CameraViewModel
 import com.hinnka.mycamera.viewmodel.GalleryViewModel
+import com.hinnka.mycamera.video.CinematicBlurStyle
+import com.hinnka.mycamera.video.CinematicMode
+import com.hinnka.mycamera.video.CinematicVideoState
 import com.hinnka.mycamera.video.CaptureMode
 import com.hinnka.mycamera.video.DualCaptureLayout
 import com.hinnka.mycamera.video.DualCaptureSource
@@ -378,6 +382,9 @@ fun CameraScreen(
     val humanVisionDepthModelFlow = remember(context) { DepthModelManager.observe(context) }
     val humanVisionDepthModelState by humanVisionDepthModelFlow.collectAsState()
     val humanVisionAiDepthReady = humanVisionDepthModelState is DepthModelDownloadState.Ready
+    val installedDepthModelsRevision by DepthModelManager.installationRevisionFlow.collectAsState()
+    val depthAnythingV2Ready = DepthModelManager.isInstalled(context, DepthEngine.DEPTH_ANYTHING_V2)
+    val miDaSDepthReady = DepthModelManager.isInstalled(context, DepthEngine.MIDAS)
     val autoVideoHdrEnabled by viewModel.autoVideoHdrEnabled.collectAsState()
     val timeAwareAwbEnabled by viewModel.timeAwareAwbEnabled.collectAsState()
     val lutSelectorMode by viewModel.lutSelectorMode.collectAsState()
@@ -445,37 +452,105 @@ fun CameraScreen(
     var videoEditPillBounds by remember { mutableStateOf<Rect?>(null) }
     var cameraGLSurfaceView by remember { mutableStateOf<CameraGLSurfaceView?>(null) }
     var humanVisionDepthEnabled by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(humanVisionDepthEnabled, cameraGLSurfaceView, state.captureMode) {
-        val enabled = humanVisionDepthEnabled && state.captureMode == CaptureMode.VIDEO
-        // HVDE runs at fixed full strength; no intensity control is exposed.
-        viewModel.setHumanVisionDepthEnabled(enabled, 1f)
-        if (!enabled) viewModel.setHumanVisionDepthMap(null)
+    var cinematicPanelOpen by rememberSaveable { mutableStateOf(false) }
+    var cinematicMode by rememberSaveable { mutableStateOf(CinematicMode.OFF) }
+    var cinematicDepthEngine by rememberSaveable { mutableStateOf(DepthEngine.DEPTH_ANYTHING_V2) }
+    var cinematicAperture by rememberSaveable { mutableFloatStateOf(8f) }
+    var cinematicEdgeSoftness by rememberSaveable { mutableFloatStateOf(1f) }
+    var cinematicBlurStyle by rememberSaveable { mutableStateOf(CinematicBlurStyle.NORMAL) }
+    var cinematicFocusX by rememberSaveable { mutableFloatStateOf(0.5f) }
+    var cinematicFocusY by rememberSaveable { mutableFloatStateOf(0.5f) }
+    val cinematicFocusXAnimated by animateFloatAsState(
+        targetValue = cinematicFocusX,
+        animationSpec = tween(520, easing = FastOutSlowInEasing),
+        label = "cinematic_focus_x",
+    )
+    val cinematicFocusYAnimated by animateFloatAsState(
+        targetValue = cinematicFocusY,
+        animationSpec = tween(520, easing = FastOutSlowInEasing),
+        label = "cinematic_focus_y",
+    )
+    val cinematicModelPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            DepthModelManager.importModel(context, uri, cinematicDepthEngine)
+        }
     }
 
-    // Depth Anything V2 inference runs on its own single-threaded estimator dispatcher.
-    // Capture small EIS-aligned guide frames sparsely; never run inference on Camera2 or GL.
-    // The temporally filtered map is shared by preview and encoder rendering.
     LaunchedEffect(
         humanVisionDepthEnabled,
         cameraGLSurfaceView,
         state.captureMode,
+        cinematicMode,
+        cinematicAperture,
+        cinematicEdgeSoftness,
+        cinematicBlurStyle,
+        cinematicFocusXAnimated,
+        cinematicFocusYAnimated,
+    ) {
+        val isVideo = state.captureMode == CaptureMode.VIDEO
+        val enableHvde = humanVisionDepthEnabled && isVideo
+        CinematicVideoState.mode = if (isVideo) cinematicMode else CinematicMode.OFF
+        CinematicVideoState.aperture = cinematicAperture.coerceIn(1.4f, 16f)
+        CinematicVideoState.edgeSoftness = cinematicEdgeSoftness.coerceIn(0f, 1f)
+        CinematicVideoState.blurStyle = cinematicBlurStyle
+        CinematicVideoState.focusX = cinematicFocusXAnimated.coerceIn(0f, 1f)
+        CinematicVideoState.focusY = cinematicFocusYAnimated.coerceIn(0f, 1f)
+        // HVDE remains an independent colour treatment; Cinematic uses the same
+        // underlying depth texture but does not turn the HVDE colour effect on.
+        viewModel.setHumanVisionDepthEnabled(enableHvde, 1f)
+        if (!isVideo || (!enableHvde && cinematicMode == CinematicMode.OFF)) {
+            viewModel.setHumanVisionDepthMap(null)
+        }
+    }
+
+    // One low-resolution depth guide is shared by the GL preview and encoder.
+    // Inference never runs on Camera2 or either GL thread, and only one model executes at a time.
+    LaunchedEffect(
+        humanVisionDepthEnabled,
+        cinematicMode,
+        cinematicDepthEngine,
+        cameraGLSurfaceView,
+        state.captureMode,
         humanVisionAiDepthReady,
+        installedDepthModelsRevision,
     ) {
         val glView = cameraGLSurfaceView
-        if (!humanVisionDepthEnabled ||
-            state.captureMode != CaptureMode.VIDEO ||
-            !humanVisionAiDepthReady ||
-            glView == null
-        ) {
-            viewModel.setHumanVisionDepthMap(null)
+        val cinematicActive = cinematicMode != CinematicMode.OFF &&
+            state.captureMode == CaptureMode.VIDEO
+        val shouldInfer = (cinematicActive || humanVisionDepthEnabled) &&
+            state.captureMode == CaptureMode.VIDEO
+        val inferenceEngine = if (cinematicActive) {
+            cinematicDepthEngine
+        } else {
+            DepthEngine.DEPTH_ANYTHING_V2
+        }
+        val modelReady = if (cinematicActive) {
+            DepthModelManager.isInstalled(context, inferenceEngine)
+        } else {
+            humanVisionAiDepthReady
+        }
+        if (!shouldInfer || !modelReady || glView == null) {
+            if (!shouldInfer || glView == null) viewModel.setHumanVisionDepthMap(null)
             return@LaunchedEffect
         }
 
         val temporalFilter = TemporalRelativeDepthFilter()
+        val guideSize = when {
+            cinematicActive && cinematicMode == CinematicMode.LITE -> 256
+            cinematicActive -> 320
+            else -> 384
+        }
+        val targetIntervalMs = when {
+            cinematicActive && cinematicMode == CinematicMode.LITE -> 950L
+            cinematicActive -> 650L
+            else -> 850L
+        }
         while (isActive) {
+            val inferenceStartedAt = SystemClock.elapsedRealtime()
             val frame = suspendCancellableCoroutine<Bitmap?> { continuation ->
-                glView.captureOriginalPreviewFrame(384) { bitmap ->
+                glView.captureOriginalPreviewFrame(guideSize) { bitmap ->
                     if (continuation.isActive) {
                         continuation.resume(bitmap)
                     } else if (bitmap != null && !bitmap.isRecycled) {
@@ -485,7 +560,7 @@ fun CameraScreen(
             }
             if (frame != null) {
                 try {
-                    val depthMap = SharedDepthEstimator.estimateDepth(context, frame)
+                    val depthMap = SharedDepthEstimator.estimateDepth(context, frame, inferenceEngine)
                     if (depthMap != null && isActive) {
                         viewModel.setHumanVisionDepthMap(temporalFilter.update(depthMap))
                     }
@@ -493,7 +568,8 @@ fun CameraScreen(
                     if (!frame.isRecycled) frame.recycle()
                 }
             }
-            delay(850L)
+            val elapsed = SystemClock.elapsedRealtime() - inferenceStartedAt
+            delay((targetIntervalMs - elapsed).coerceAtLeast(80L))
         }
     }
 
@@ -2371,6 +2447,14 @@ fun CameraScreen(
                                             normalizedY = y / h.toFloat(),
                                         )
                                     }
+                                    // Cinematic rack focus follows the tapped scene point with a
+                                    // short eased transition while ordinary AF still runs normally.
+                                    if (state.captureMode == CaptureMode.VIDEO &&
+                                        cinematicMode != CinematicMode.OFF && w > 0 && h > 0
+                                    ) {
+                                        cinematicFocusX = (x / w.toFloat()).coerceIn(0f, 1f)
+                                        cinematicFocusY = (y / h.toFloat()).coerceIn(0f, 1f)
+                                    }
                                     // A fresh tap always replaces the previous AF point and
                                     // clears any long-press AE/AF lock in the same Camera2 request.
                                     viewModel.focusOnPoint(x, y, w, h)
@@ -3268,6 +3352,8 @@ fun CameraScreen(
                     }
                 },
                 onVideoPillBoundsChanged = { bounds -> videoEditPillBounds = bounds },
+                cinematicEnabled = cinematicMode != CinematicMode.OFF,
+                onCinematicClick = { cinematicPanelOpen = !cinematicPanelOpen },
                 onCaptureTap = {
                     val shouldDebounceRawCapture =
                         state.useRaw && state.captureMode == CaptureMode.PHOTO
@@ -3560,6 +3646,27 @@ fun CameraScreen(
                 onDismiss = { activePanel = ActivePanel.NONE }
             )
         }
+
+        CinematicSettingsDialog(
+            isOpen = cinematicPanelOpen && isVideoMode,
+            mode = cinematicMode,
+            engine = cinematicDepthEngine,
+            depthAnythingReady = depthAnythingV2Ready,
+            miDaSReady = miDaSDepthReady,
+            aperture = cinematicAperture,
+            edgeSoftness = cinematicEdgeSoftness,
+            blurStyle = cinematicBlurStyle,
+            onModeChange = { cinematicMode = it },
+            onEngineChange = { cinematicDepthEngine = it },
+            onImportModel = {
+                cinematicModelPicker.launch(arrayOf("application/octet-stream", "application/x-tflite", "*/*"))
+            },
+            onDownloadDepthAnything = { DepthModelManager.download(context) },
+            onApertureChange = { cinematicAperture = it },
+            onEdgeSoftnessChange = { cinematicEdgeSoftness = it },
+            onBlurStyleChange = { cinematicBlurStyle = it },
+            onDismiss = { cinematicPanelOpen = false },
+        )
 
         // TopSheet for settings
         CameraTopSheet(
@@ -4084,6 +4191,8 @@ private fun Controls(
     modeSwitcherBackdrop: PrismalBackdrop,
     onVideoEditSwipeUp: () -> Unit,
     onVideoPillBoundsChanged: (Rect) -> Unit,
+    cinematicEnabled: Boolean,
+    onCinematicClick: () -> Unit,
     onCaptureTap: () -> Unit,
     onGalleryClick: () -> Unit,
     showTrackingPad: Boolean,
@@ -4612,36 +4721,61 @@ private fun Controls(
                     .height(CameraControlsLayoutDefaults.ModeSwitcherHeight),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
+                Column(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .padding(start = sideControlInset ?: 32.dp)
-                        .onGloballyPositioned { coordinates ->
-                            onGalleryThumbnailBoundsChanged(coordinates.boundsInRoot())
-                        }
-                        .autoRotate()
+                        .autoRotate(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    GalleryThumbnail(
-                        latestPhoto = latestPhoto,
-                        viewModel = galleryViewModel,
-                        capturedThumbnail = capturedThumbnail,
-                        onCapturedThumbnailLoaded = viewModel::acknowledgeCapturedThumbnail,
-                        onClick = onGalleryClick
-                    )
-                    key(capturedThumbnail?.captureId) {
-                        GalleryProcessingOverlay(
-                            pendingCount = if (
-                                capturedThumbnail == null ||
-                                capturedThumbnail?.bitmap != null ||
-                                capturedThumbnail?.finalThumbnailLoaded == true
-                            ) {
-                                captureProcessingState.pendingCount
+                    if (state.captureMode == CaptureMode.VIDEO) {
+                        PhysicalButton(
+                            onClick = onCinematicClick,
+                            modifier = Modifier.size(38.dp),
+                            shape = CircleShape,
+                            backgroundColor = if (cinematicEnabled) {
+                                Color(0xFFFFD400).copy(alpha = 0.20f)
                             } else {
-                                0
+                                Color.White.copy(alpha = 0.12f)
                             },
-                            completedCount = captureProcessingState.completedCount,
-                            modifier = Modifier.matchParentSize()
+                        ) {
+                            Text(
+                                text = "ƒ",
+                                color = if (cinematicEnabled) Color(0xFFFFD400) else Color.White,
+                                fontSize = 25.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .onGloballyPositioned { coordinates ->
+                                onGalleryThumbnailBoundsChanged(coordinates.boundsInRoot())
+                            }
+                    ) {
+                        GalleryThumbnail(
+                            latestPhoto = latestPhoto,
+                            viewModel = galleryViewModel,
+                            capturedThumbnail = capturedThumbnail,
+                            onCapturedThumbnailLoaded = viewModel::acknowledgeCapturedThumbnail,
+                            onClick = onGalleryClick
                         )
+                        key(capturedThumbnail?.captureId) {
+                            GalleryProcessingOverlay(
+                                pendingCount = if (
+                                    capturedThumbnail == null ||
+                                    capturedThumbnail?.bitmap != null ||
+                                    capturedThumbnail?.finalThumbnailLoaded == true
+                                ) {
+                                    captureProcessingState.pendingCount
+                                } else {
+                                    0
+                                },
+                                completedCount = captureProcessingState.completedCount,
+                                modifier = Modifier.matchParentSize()
+                            )
+                        }
                     }
                 }
 
