@@ -3284,7 +3284,7 @@ private fun VideoDetailPlayer(
 
     val animatedZoomRatio by animateFloatAsState(
         targetValue = spatialZoomRatio.coerceIn(0.5f, 3.5f),
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "gallerySpatialZoom"
     )
 
@@ -3296,12 +3296,12 @@ private fun VideoDetailPlayer(
         val keepTelephotoSurfaceAttached = hasSpatialTelephoto && telephotoExoPlayer != null
         val wideHandoffAlpha by animateFloatAsState(
             targetValue = if (isUltraWideFeedRequested && isWideFeedSynced) 1f else 0f,
-            animationSpec = tween(durationMillis = 100, easing = LinearEasing),
+            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
             label = "wideLensFrameReady"
         )
         val telephotoHandoffAlpha by animateFloatAsState(
             targetValue = if (isTelephotoFeedRequested && isTelephotoFeedSynced) 1f else 0f,
-            animationSpec = tween(durationMillis = 100, easing = LinearEasing),
+            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
             label = "telephotoLensFrameReady"
         )
         val wideZoomAlpha = if (showWideFeed) {
