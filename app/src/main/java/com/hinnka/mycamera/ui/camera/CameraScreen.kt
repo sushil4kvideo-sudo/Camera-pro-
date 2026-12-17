@@ -4511,7 +4511,7 @@ private fun Controls(
                                 )
                                 Text(
                                     text = when {
-                                        preset.aiSubjectTracking -> "Tap a subject or object; EfficientDet keeps it centred in the viewfinder"
+                                        preset.aiSubjectTracking -> "Hold a subject or object; AI keeps this one target centred"
                                         preset.gyroMode != null -> "Gyroscope · live orientation correction"
                                         else -> "${preset.points.size} points · ${preset.segmentDurationMs} ms per segment"
                                     },
