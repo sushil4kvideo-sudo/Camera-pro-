@@ -5358,7 +5358,7 @@ private fun CaptureModeSwitcher(
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
 
-    LaunchedEffect(selectedIndex) {
+    LaunchedEffect(selectedIndex, scrollState.maxValue) {
         when (selectedIndex) {
             0 -> scrollState.animateScrollTo(0)
             2 -> scrollState.animateScrollTo(scrollState.maxValue)
@@ -5399,7 +5399,6 @@ private fun CaptureModeSwitcher(
                 if (oppoStyle) Color(0xFF202020)
                 else Color(0xFF787880).copy(alpha = 0.36f)
             )
-            .padding(if (oppoStyle) 3.dp else 2.dp)
     ) {
         val itemWidth = maxWidth / 2f
         val contentWidth = itemWidth * 3f
