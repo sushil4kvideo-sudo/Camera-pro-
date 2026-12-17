@@ -46,7 +46,6 @@ import com.hinnka.mycamera.ui.icons.AppIcons
 @Composable
 fun CameraTopBar(
     captureMode: CaptureMode,
-    isCinematicMode: Boolean = false,
     isRecording: Boolean,
     recordingElapsedMs: Long,
     flashMode: Int,
@@ -65,6 +64,7 @@ fun CameraTopBar(
     videoHdrAutoEnabled: Boolean = false,
     onVideoHdrToggle: () -> Unit,
     onSettingsClick: () -> Unit,
+    isCinematicMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (captureMode == CaptureMode.VIDEO) {
