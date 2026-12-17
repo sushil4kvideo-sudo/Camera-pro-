@@ -1,0 +1,17 @@
+Camera Pro bundled cinematic depth models
+
+Depth Anything V2 Small (dynamic INT8 weights, FP32 interface)
+- File in APK: depth_models/depth_anything_v2_small.tflite
+- Source: https://huggingface.co/litert-community/depth-anything-v2-small
+- License: Apache-2.0
+- SHA-256: 847901d843cc708e5ba5ab34bab09474e91a14a019af5b16c3ff7685b5cf0a12
+
+MiDaS Small v2.1 (FP16 weights, FP32 interface)
+- File in APK: depth_models/midas_small.tflite
+- Source: https://huggingface.co/litert-community/MiDaS-small
+- Weights license: MIT; EfficientNet-Lite3 backbone license: Apache-2.0
+- SHA-256: bec9bce704789e504ec306196fcb0aabe90fd25c2b9d7db382339741950890ca
+
+Both networks estimate relative monocular depth, not calibrated distance in metres.
+The two TFLite files are downloaded during the APK build, checksum-verified, and
+packaged as uncompressed APK assets. They are not downloaded or copied on the device.
