@@ -3681,6 +3681,7 @@ fun CameraScreen(
                 glassTransparency = cameraMenuTransparency,
                 glassBlurStrength = cameraMenuBlurRadius,
                 onGlassBoundsChanged = { videoSettingsGlassBounds = it },
+                isCinematicMode = isCinematicMode,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
