@@ -31,6 +31,7 @@ object SpatialVideoStore {
     private const val TELEPHOTO_SUFFIX = "_4x.mp4"
     private const val MAIN_PLAYBACK_SUFFIX = "_main_1x.mp4"
     private const val FALLBACK_BUFFER_SIZE = 4 * 1024 * 1024
+    private const val MEDIASTORE_REPLACE_BUFFER_SIZE = 1024 * 1024
     private const val MIN_PLAYABLE_VIDEO_DURATION_US = 100_000L
     private const val LENS_MAP_MIME = "application/x-photon-lens-map"
     private const val LENS_MAP_MAGIC = "PHOTON_SPECIAL_VIDEO_V1"
@@ -349,13 +350,17 @@ object SpatialVideoStore {
             if (descriptor != null) {
                 descriptor.use { pfd ->
                     val output = FileOutputStream(pfd.fileDescriptor)
-                    temporaryOutput.inputStream().use { input -> input.copyTo(output) }
+                    temporaryOutput.inputStream().use { input ->
+                        input.copyTo(output, bufferSize = MEDIASTORE_REPLACE_BUFFER_SIZE)
+                    }
                     output.flush()
                     runCatching { output.fd.sync() }
                 }
             } else {
                 context.contentResolver.openOutputStream(primaryVideoUri, "wt")?.use { output ->
-                    temporaryOutput.inputStream().use { input -> input.copyTo(output) }
+                    temporaryOutput.inputStream().use { input ->
+                        input.copyTo(output, bufferSize = MEDIASTORE_REPLACE_BUFFER_SIZE)
+                    }
                     output.flush()
                 } ?: throw IllegalStateException("Unable to replace primary Special Video MP4")
             }
