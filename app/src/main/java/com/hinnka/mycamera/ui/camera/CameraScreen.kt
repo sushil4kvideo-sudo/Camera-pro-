@@ -521,6 +521,15 @@ fun CameraScreen(
 
         // Do not display the previous model's depth map while switching engines.
         viewModel.setHumanVisionDepthMap(null)
+        // Initialize the selected interpreter off the UI/GL threads before the first guide frame.
+        val modelPrewarmed = runCatching {
+            SharedDepthEstimator.prewarm(context, inferenceEngine)
+        }.isSuccess
+        if (!modelPrewarmed || !isActive) {
+            viewModel.setHumanVisionDepthMap(null)
+            return@LaunchedEffect
+        }
+
         val temporalFilter = TemporalRelativeDepthFilter()
         val guideSize = when {
             cinematicActive && cinematicMode == CinematicMode.LITE -> 256
