@@ -1613,7 +1613,9 @@ fun CameraScreen(
         ) {
             viewModel.isTopOffZoomAvailable()
         }
+        // AI subject centering belongs to the standard Video mode only.
         val topOffZoomJoystickSupported = isVideoMode &&
+            selectedShootingMode == CameraShootingMode.VIDEO &&
             topOffZoomEnabled &&
             topOffZoomAvailable &&
             !spatialVideoEnabled &&
@@ -1626,7 +1628,9 @@ fun CameraScreen(
         val canShowZoomJoystick = activePanel == ActivePanel.NONE &&
             (zoomJoystickSupported || topOffZoomJoystickSupported)
         val aiSubjectTrackingActive = aiSubjectTrackingEnabled &&
-            isVideoMode && state.isPreviewActive && !state.isCapturing
+            isVideoMode &&
+            selectedShootingMode == CameraShootingMode.VIDEO &&
+            state.isPreviewActive && !state.isCapturing
         val aiSubjectFreeformPanSupported = !state.useRaw &&
             isVideoMode &&
             state.zoomRatio > 1.001f &&
@@ -3443,12 +3447,15 @@ fun CameraScreen(
                 onGalleryClick = {
                     onGalleryClick()
                 },
-                showTrackingPad = topOffZoomEnabled && isVideoMode && topOffZoomAvailable &&
-                    !spatialVideoEnabled && !dualCaptureEnabled,
-                showTopOffPanPresetControls = topOffZoomEnabled && isVideoMode && topOffZoomAvailable &&
-                    !spatialVideoEnabled && !dualCaptureEnabled,
-                showTopOffZoomRunButton = topOffZoomEnabled && isVideoMode && topOffZoomAvailable &&
-                    !spatialVideoEnabled && !dualCaptureEnabled,
+                showTrackingPad = topOffZoomEnabled && isVideoMode &&
+                    selectedShootingMode == CameraShootingMode.VIDEO &&
+                    topOffZoomAvailable && !spatialVideoEnabled && !dualCaptureEnabled,
+                showTopOffPanPresetControls = topOffZoomEnabled && isVideoMode &&
+                    selectedShootingMode == CameraShootingMode.VIDEO &&
+                    topOffZoomAvailable && !spatialVideoEnabled && !dualCaptureEnabled,
+                showTopOffZoomRunButton = topOffZoomEnabled && isVideoMode &&
+                    selectedShootingMode == CameraShootingMode.VIDEO &&
+                    topOffZoomAvailable && !spatialVideoEnabled && !dualCaptureEnabled,
                 aiSubjectTrackingEnabled = aiSubjectTrackingEnabled,
                 onAiSubjectTrackingToggle = {
                     if (!aiSubjectTrackingEnabled) {
