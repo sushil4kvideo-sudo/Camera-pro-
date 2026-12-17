@@ -15,14 +15,3 @@ MiDaS Small v2.1 (FP16 weights, FP32 interface)
 Both networks estimate relative monocular depth, not calibrated distance in metres.
 The two TFLite files are downloaded during the APK build, checksum-verified, and
 packaged as uncompressed APK assets. They are not downloaded or copied on the device.
-
-EfficientDet-Lite0 INT8 (MediaPipe Object Detector)
-- File in APK: tracking_models/efficientdet_lite0_int8.tflite
-- Source: https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0
-- License: Apache-2.0
-- Input: 320x320 RGB uint8; embedded COCO labels and MediaPipe metadata
-- SHA-256: 0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb
-
-EfficientDet-Lite0 is an object detector, not a temporal tracker. Camera Pro combines
-its detections with the existing visual patch tracker and Top-Off crop controller
-to maintain the user-selected subject in the center of the viewfinder.

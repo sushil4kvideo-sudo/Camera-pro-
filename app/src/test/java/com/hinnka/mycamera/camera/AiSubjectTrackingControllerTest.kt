@@ -51,39 +51,6 @@ class AiSubjectTrackingControllerTest {
     }
 
     @Test
-    fun subjectIsCenteredRelativeToCurrentTopOffCrop() {
-        val controller = AiSubjectTrackingController()
-        // At 3x with panX=0.75, source x=0.75 is exactly the visible crop centre.
-        val update = controller.update(
-            subjectCenterX = 0.75f,
-            subjectCenterY = 0.5f,
-            currentPanX = 0.75f,
-            currentPanY = 0f,
-            cropZoomRatio = 3f,
-        )
-
-        assertEquals(0.75f, update.panX, 0.0001f)
-        assertEquals(0f, update.panY, 0.0001f)
-        assertTrue(!update.changed)
-    }
-
-    @Test
-    fun subjectOutsideCurrentCropMovesPreviewTowardIt() {
-        val controller = AiSubjectTrackingController()
-        val update = controller.update(
-            subjectCenterX = 0.85f,
-            subjectCenterY = 0.5f,
-            currentPanX = 0f,
-            currentPanY = 0f,
-            cropZoomRatio = 3f,
-        )
-
-        assertTrue(update.changed)
-        assertTrue(update.panX > 0f)
-        assertEquals(0f, update.panY, 0.0001f)
-    }
-
-    @Test
     fun panRemainsInsideNormalizedCropBounds() {
         val controller = AiSubjectTrackingController()
         val update = controller.update(

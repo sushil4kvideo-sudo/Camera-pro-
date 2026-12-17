@@ -27,14 +27,12 @@ internal class AiSubjectTrackingController(
         subjectCenterY: Float,
         currentPanX: Float,
         currentPanY: Float,
-        cropZoomRatio: Float = 1f,
     ): PanUpdate {
         if (
             !subjectCenterX.isFinite() ||
             !subjectCenterY.isFinite() ||
             !currentPanX.isFinite() ||
-            !currentPanY.isFinite() ||
-            !cropZoomRatio.isFinite()
+            !currentPanY.isFinite()
         ) {
             return PanUpdate(
                 panX = currentPanX.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f,
@@ -43,19 +41,8 @@ internal class AiSubjectTrackingController(
             )
         }
 
-        val zoom = cropZoomRatio.coerceIn(1f, 10f)
-        val panX = currentPanX.coerceIn(-1f, 1f)
-        val panY = currentPanY.coerceIn(-1f, 1f)
-
-        // Tracking coordinates come from the uncropped camera frame, while the user
-        // sees the Top-Off crop. Convert the subject centre into displayed crop space.
-        val displayedCenterX = subjectCenterX.coerceIn(0f, 1f) * zoom -
-            (zoom - 1f) * (0.5f + 0.5f * panX)
-        val displayedCenterY = subjectCenterY.coerceIn(0f, 1f) * zoom -
-            (zoom - 1f) * (0.5f + 0.5f * panY)
-
-        val errorX = deadZoneAdjustedError(displayedCenterX - 0.5f)
-        val errorY = deadZoneAdjustedError(displayedCenterY - 0.5f)
+        val errorX = deadZoneAdjustedError(subjectCenterX - 0.5f)
+        val errorY = deadZoneAdjustedError(subjectCenterY - 0.5f)
         filteredErrorX = filter(errorX, filteredErrorX)
         filteredErrorY = filter(errorY, filteredErrorY)
 
@@ -63,14 +50,14 @@ internal class AiSubjectTrackingController(
             .coerceIn(-maxStepPerDetection, maxStepPerDetection)
         val stepY = (filteredErrorY * proportionalGain)
             .coerceIn(-maxStepPerDetection, maxStepPerDetection)
-        val nextPanX = (panX + stepX).coerceIn(-1f, 1f)
-        val nextPanY = (panY + stepY).coerceIn(-1f, 1f)
+        val nextPanX = (currentPanX + stepX).coerceIn(-1f, 1f)
+        val nextPanY = (currentPanY + stepY).coerceIn(-1f, 1f)
 
         return PanUpdate(
             panX = nextPanX,
             panY = nextPanY,
-            changed = abs(nextPanX - panX) > 0.0005f ||
-                abs(nextPanY - panY) > 0.0005f,
+            changed = abs(nextPanX - currentPanX) > 0.0005f ||
+                abs(nextPanY - currentPanY) > 0.0005f,
         )
     }
 

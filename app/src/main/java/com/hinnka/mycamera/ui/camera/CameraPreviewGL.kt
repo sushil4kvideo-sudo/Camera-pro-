@@ -87,9 +87,6 @@ fun CameraPreviewGL(
     onEyeFocusInputAvailable: ((EyeFocusPreviewFrame) -> Unit)? = null,
     subjectTrackingTarget: PreviewSubjectTrackingProcessor.Target? = null,
     subjectTrackingDetections: List<PreviewSubjectTrackingProcessor.Target> = emptyList(),
-    subjectTrackingCropZoomRatio: Float = 1f,
-    subjectTrackingCropPanX: Float = 0f,
-    subjectTrackingCropPanY: Float = 0f,
     onFirstPreviewFrame: (() -> Unit)? = null,
     livePhotoRecorder: LivePhotoRecorder? = null,
     videoLogProfile: VideoLogProfile = VideoLogProfile.OFF,
@@ -386,9 +383,6 @@ fun CameraPreviewGL(
             SubjectTrackingOverlay(
                 target = subjectTrackingTarget,
                 detections = subjectTrackingDetections,
-                cropZoomRatio = subjectTrackingCropZoomRatio,
-                cropPanX = subjectTrackingCropPanX,
-                cropPanY = subjectTrackingCropPanY,
                 modifier = Modifier.fillMaxSize(),
             )
 
