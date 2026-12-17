@@ -381,7 +381,6 @@ fun CameraScreen(
     val videoHdrEnabled by viewModel.videoHdrEnabled.collectAsState()
     val humanVisionDepthModelFlow = remember(context) { DepthModelManager.observe(context) }
     val humanVisionDepthModelState by humanVisionDepthModelFlow.collectAsState()
-    val humanVisionAiDepthReady = humanVisionDepthModelState is DepthModelDownloadState.Ready
     val installedDepthModelsRevision by DepthModelManager.installationRevisionFlow.collectAsState()
     val depthAnythingV2Ready = DepthModelManager.isInstalled(context, DepthEngine.DEPTH_ANYTHING_V2)
     val miDaSDepthReady = DepthModelManager.isInstalled(context, DepthEngine.MIDAS)
@@ -513,7 +512,7 @@ fun CameraScreen(
         cinematicDepthEngine,
         cameraGLSurfaceView,
         state.captureMode,
-        humanVisionAiDepthReady,
+        installedDepthModelsRevision,
         installedDepthModelsRevision,
     ) {
         val glView = cameraGLSurfaceView
@@ -526,11 +525,7 @@ fun CameraScreen(
         } else {
             DepthEngine.DEPTH_ANYTHING_V2
         }
-        val modelReady = if (cinematicActive) {
-            DepthModelManager.isInstalled(context, inferenceEngine)
-        } else {
-            humanVisionAiDepthReady
-        }
+        val modelReady = DepthModelManager.isInstalled(context, inferenceEngine)
         if (!shouldInfer || !modelReady || glView == null) {
             viewModel.setHumanVisionDepthMap(null)
             return@LaunchedEffect
@@ -3353,7 +3348,13 @@ fun CameraScreen(
                 },
                 onVideoPillBoundsChanged = { bounds -> videoEditPillBounds = bounds },
                 cinematicEnabled = cinematicMode != CinematicMode.OFF,
-                onCinematicClick = { cinematicPanelOpen = !cinematicPanelOpen },
+                onCinematicClick = {
+                    if (state.videoRecordingState.isRecording || state.videoRecordingState.isProcessing) {
+                        Toast.makeText(context, "Stop recording before changing Cinematic settings.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        cinematicPanelOpen = !cinematicPanelOpen
+                    }
+                },
                 onCaptureTap = {
                     val shouldDebounceRawCapture =
                         state.useRaw && state.captureMode == CaptureMode.PHOTO
@@ -3653,6 +3654,7 @@ fun CameraScreen(
             engine = cinematicDepthEngine,
             depthAnythingReady = depthAnythingV2Ready,
             miDaSReady = miDaSDepthReady,
+            modelOperationState = humanVisionDepthModelState,
             aperture = cinematicAperture,
             edgeSoftness = cinematicEdgeSoftness,
             blurStyle = cinematicBlurStyle,
