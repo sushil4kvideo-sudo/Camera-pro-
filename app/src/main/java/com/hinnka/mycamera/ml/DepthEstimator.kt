@@ -84,10 +84,11 @@ class DepthEstimator(
             // known-safe NNAPI/CPU path, and try GPU only for MiDaS.
             if (!isInitialized && engine == DepthEngine.MIDAS) {
                 try {
-                    gpuDelegate = StartupTrace.measure("DepthEstimator.GpuDelegate()") {
+                    val delegate = StartupTrace.measure("DepthEstimator.GpuDelegate()") {
                         GpuDelegate()
                     }
-                    val gpuOptions = Interpreter.Options().addDelegate(gpuDelegate)
+                    gpuDelegate = delegate
+                    val gpuOptions = Interpreter.Options().addDelegate(delegate)
                     interpreter = StartupTrace.measure("DepthEstimator.Interpreter(GPU)") {
                         Interpreter(modelBuffer, gpuOptions)
                     }
