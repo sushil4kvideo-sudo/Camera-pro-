@@ -5896,7 +5896,7 @@ object GalleryManager {
                 val isVideo = mimeType?.startsWith("video/") == true
 
                 if (isVideo) {
-                    val info = readVideoRecordInfo(context, uri) ?: return@withContext null
+                    val info = readVideoRecordInfo(context, uri, thumbnailFile) ?: return@withContext null
                     val videoMetadata = MediaMetadata(
                         mediaType = MediaType.VIDEO,
                         dateTaken = info.dateTaken,
@@ -5914,7 +5914,7 @@ object GalleryManager {
                         captureMode = "video",
                         isImported = true
                     )
-                    val thumbnailSaved = saveVideoThumbnail(context, uri, thumbnailFile)
+                    val thumbnailSaved = thumbnailFile.isFile && thumbnailFile.length() > 0L
                     if (!thumbnailSaved) {
                         PLog.w(TAG, "Video thumbnail not generated for imported video $uri")
                     }
