@@ -185,6 +185,10 @@ fun CameraTopSheet(
         expandedVideoPanel = null
     }
 
+    LaunchedEffect(isCinematicMode) {
+        if (isCinematicMode) expandedVideoPanel = null
+    }
+
     LaunchedEffect(visible) {
         if (!visible) onGlassBoundsChanged(null)
     }
@@ -527,24 +531,26 @@ fun CameraTopSheet(
                             }
                         }
     
-                        AnimatedVisibility(visible = dualVideoAspectRatio != null) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                DualVideoAspectRatio.entries
-                                    .filterNot { it.matchesPrimary(videoAspectRatio) }
-                                    .forEach { ratio ->
-                                        VideoOptionChip(
-                                            title = ratio.displayName,
-                                            selected = dualVideoAspectRatio == ratio,
-                                            onClick = { onDualVideoAspectRatioChange(ratio) }
-                                        )
-                                    }
+                        if (!isCinematicMode) {
+                            AnimatedVisibility(visible = dualVideoAspectRatio != null) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    DualVideoAspectRatio.entries
+                                        .filterNot { it.matchesPrimary(videoAspectRatio) }
+                                        .forEach { ratio ->
+                                            VideoOptionChip(
+                                                title = ratio.displayName,
+                                                selected = dualVideoAspectRatio == ratio,
+                                                onClick = { onDualVideoAspectRatioChange(ratio) }
+                                            )
+                                        }
+                                }
                             }
-                        }
     
+                        }    
                         }
 
                     Spacer(modifier = Modifier.height(7.dp))
