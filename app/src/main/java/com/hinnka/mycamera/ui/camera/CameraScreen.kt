@@ -541,6 +541,7 @@ fun CameraScreen(
         viewModel.setCinematicBokehEnabled(true, cinematicAperture)
         val modelsReady = runCatching {
             SharedDepthEstimator.prewarm(context)
+            SharedSubjectMaskEstimator.prewarm(context)
         }.isSuccess
         if (!modelsReady) {
             viewModel.setCinematicBokehEnabled(false, cinematicAperture)
@@ -559,7 +560,7 @@ fun CameraScreen(
         var latestDepthLatencyMs = 0L
         var latestSegmentationLatencyMs = 0L
         var latestGuideResolution = "—"
-        var latestModelStatus = "Loading"
+        var latestModelStatus = "Models ready"
         while (isActive) {
             val frameStartedAtMs = SystemClock.elapsedRealtime()
             val frame = suspendCancellableCoroutine<Bitmap?> { continuation ->
