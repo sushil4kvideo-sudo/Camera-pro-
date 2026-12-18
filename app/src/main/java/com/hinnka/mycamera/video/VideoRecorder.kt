@@ -21,6 +21,7 @@ import android.util.Size
 import android.view.Surface
 import androidx.core.app.ActivityCompat
 import com.hinnka.mycamera.lut.RealtimeVideoRenderer
+import com.hinnka.mycamera.lut.CinematicPerformanceMonitor
 import com.hinnka.mycamera.video.DualCaptureLayout
 import com.hinnka.mycamera.lut.VideoColorEffectLayer
 import com.hinnka.mycamera.stabilization.DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
@@ -442,6 +443,7 @@ class VideoRecorder(
         statsRenderedFrames = 0
         statsRenderTimeTotalMs = 0L
         statsRenderTimeMaxMs = 0L
+        CinematicPerformanceMonitor.resetRecording()
         // Collect the same low-overhead counters for every recording path/resolution.
         // Normal OES recording previously had no saved report, making it impossible to
         // separate Camera2 cadence from GL rendering, encoder output and muxer pressure.
@@ -2248,7 +2250,12 @@ class VideoRecorder(
                     return false
                 }
                 if (outputBuffer != null && bufferInfo.size > 0) {
-                    if (isVideo) {
+                    if (isVideo &&
+                        bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
+                    ) {
+                        CinematicPerformanceMonitor.recordEncoderOutputFrame(
+                            bufferInfo.presentationTimeUs,
+                        )
                         frameDiagnostics?.recordEncoderOutput(
                             presentationTimeUs = bufferInfo.presentationTimeUs,
                             sizeBytes = bufferInfo.size,
