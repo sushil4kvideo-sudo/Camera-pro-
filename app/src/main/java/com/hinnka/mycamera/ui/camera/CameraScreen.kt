@@ -91,6 +91,7 @@ import com.hinnka.mycamera.preview.EyeFocusPreviewFrame
 import com.hinnka.mycamera.preview.PreviewSubjectTrackingProcessor
 import com.hinnka.mycamera.ui.theme.accentContentColor
 import com.hinnka.mycamera.MyCameraApplication
+import com.hinnka.mycamera.lut.CinematicPerformanceMonitor
 import com.hinnka.mycamera.BuildConfig
 import com.hinnka.mycamera.R
 import com.hinnka.mycamera.camera.AiSubjectTrackingController
@@ -98,6 +99,8 @@ import com.hinnka.mycamera.ml.DepthModelDownloadState
 import com.hinnka.mycamera.ml.DepthModelManager
 import com.hinnka.mycamera.ml.SharedDepthEstimator
 import com.hinnka.mycamera.ml.SharedSubjectMaskEstimator
+import com.hinnka.mycamera.ml.SharedHairSegmenter
+import com.hinnka.mycamera.ml.mergeCinematicSubjectMasks
 import com.hinnka.mycamera.ml.TemporalSubjectMaskFilter
 import com.hinnka.mycamera.ml.resolveCinematicFocusDepth
 import com.hinnka.mycamera.ml.TemporalRelativeDepthFilter
@@ -171,9 +174,16 @@ private const val DefaultIso = 100f
 private data class CinematicPerformanceSnapshot(
     val depthFps: Float = 0f,
     val segmentationFps: Float = 0f,
+    val hairFps: Float = 0f,
     val combinedAiFps: Float = 0f,
     val depthLatencyMs: Long = 0L,
     val segmentationLatencyMs: Long = 0L,
+    val hairLatencyMs: Long = 0L,
+    val gpuRenderAverageMs: Float? = null,
+    val gpuRenderP95Ms: Float? = null,
+    val eglSwapAverageMs: Float? = null,
+    val encoderOutputFps: Float = 0f,
+    val gpuTimerAvailable: Boolean = false,
     val guideResolution: String = "—",
     val modelStatus: String = "Waiting",
     val scheduleOverruns: Int = 0,
@@ -543,6 +553,11 @@ fun CameraScreen(
             SharedDepthEstimator.prewarm(context)
             SharedSubjectMaskEstimator.prewarm(context)
         }.isSuccess
+        // Hair refinement is independent: keep the main portrait blur usable if this
+        // optional specialist model cannot initialize on a particular device.
+        val hairModelReady = runCatching {
+            SharedHairSegmenter.prewarm(context)
+        }.isSuccess
         if (!modelsReady) {
             viewModel.setCinematicBokehEnabled(false, cinematicAperture)
             viewModel.setCinematicSubjectMask(null)
@@ -558,16 +573,18 @@ fun CameraScreen(
         var metricWindowStartedAt = SystemClock.elapsedRealtime()
         var depthRunCount = 0
         var segmentationRunCount = 0
+        var hairRunCount = 0
         var combinedUpdateCount = 0
         var scheduleOverruns = 0
         var latestDepthLatencyMs = 0L
         var latestSegmentationLatencyMs = 0L
+        var latestHairLatencyMs = 0L
         var latestGuideResolution = "—"
         var latestModelStatus = "Models ready"
         while (isActive) {
             val frameStartedAtMs = SystemClock.elapsedRealtime()
             val frame = suspendCancellableCoroutine<Bitmap?> { continuation ->
-                glView.captureOriginalPreviewFrame(1280) { bitmap ->
+                glView.captureOriginalPreviewFrame(720) { bitmap ->
                     if (continuation.isActive) {
                         continuation.resume(bitmap)
                     } else if (bitmap != null && !bitmap.isRecycled) {
@@ -587,11 +604,34 @@ fun CameraScreen(
                         val subjectMask = SharedSubjectMaskEstimator.estimateMask(context, frame, depthMap)
                         latestSegmentationLatencyMs = SystemClock.elapsedRealtime() - segmentationStartedAt
                         segmentationRunCount += 1
+                        val hairStartedAt = SystemClock.elapsedRealtime()
+                        val hairMask = if (hairModelReady) {
+                            SharedHairSegmenter.estimateHairMask(
+                                context = context,
+                                inputBitmap = frame,
+                                cameraTimestampMs = SystemClock.elapsedRealtime(),
+                            )
+                        } else {
+                            null
+                        }
+                        latestHairLatencyMs = SystemClock.elapsedRealtime() - hairStartedAt
+                        if (hairMask != null) hairRunCount += 1
                         if (subjectMask != null && isActive) {
-                            latestModelStatus = "Depth + segmentation ready"
+                            latestModelStatus = if (hairMask != null) {
+                                "Depth + U²-NetP + hair ready"
+                            } else {
+                                "Depth + U²-NetP ready; hair fallback"
+                            }
                             combinedUpdateCount += 1
                             val stableDepth = depthFilter.update(depthMap)
-                            val stableMask = maskFilter.update(subjectMask)
+                            val combinedMask = mergeCinematicSubjectMasks(subjectMask, hairMask)
+                            val motionGuide = TemporalSubjectMaskFilter.createMotionGuide(frame)
+                            val stableMask = maskFilter.update(
+                                current = combinedMask,
+                                currentLuma = motionGuide.luminance,
+                                lumaWidth = motionGuide.width,
+                                lumaHeight = motionGuide.height,
+                            )
                             viewModel.setHumanVisionDepthMap(stableDepth)
                             viewModel.setCinematicSubjectMask(stableMask)
                             viewModel.setCinematicFocusDepth(
@@ -619,12 +659,20 @@ fun CameraScreen(
             val metricWindowMs = now - metricWindowStartedAt
             if (metricWindowMs >= 1_000L) {
                 val rateScale = 1_000f / metricWindowMs.toFloat()
+                val renderMetrics = CinematicPerformanceMonitor.snapshot()
                 cinematicPerformance = CinematicPerformanceSnapshot(
                     depthFps = depthRunCount * rateScale,
                     segmentationFps = segmentationRunCount * rateScale,
+                    hairFps = hairRunCount * rateScale,
                     combinedAiFps = combinedUpdateCount * rateScale,
                     depthLatencyMs = latestDepthLatencyMs,
                     segmentationLatencyMs = latestSegmentationLatencyMs,
+                    hairLatencyMs = latestHairLatencyMs,
+                    gpuRenderAverageMs = renderMetrics.gpuRenderAverageMs,
+                    gpuRenderP95Ms = renderMetrics.gpuRenderP95Ms,
+                    eglSwapAverageMs = renderMetrics.eglSwapAverageMs,
+                    encoderOutputFps = renderMetrics.encoderOutputFps,
+                    gpuTimerAvailable = renderMetrics.gpuTimerAvailable,
                     guideResolution = latestGuideResolution,
                     modelStatus = latestModelStatus,
                     scheduleOverruns = scheduleOverruns,
@@ -632,6 +680,7 @@ fun CameraScreen(
                 metricWindowStartedAt = now
                 depthRunCount = 0
                 segmentationRunCount = 0
+                hairRunCount = 0
                 combinedUpdateCount = 0
                 scheduleOverruns = 0
             }
@@ -3696,15 +3745,32 @@ fun CameraScreen(
                         color = Color.White, fontSize = 10.sp
                     )
                     Text(
-                        "Depth ${cinematicPerformance.depthLatencyMs} ms · Seg ${cinematicPerformance.segmentationLatencyMs} ms",
+                        "Depth ${cinematicPerformance.depthLatencyMs} ms · U²-NetP ${cinematicPerformance.segmentationLatencyMs} ms · Hair ${cinematicPerformance.hairLatencyMs} ms",
                         color = Color.White, fontSize = 10.sp
                     )
                     Text(
-                        "Out $recordingResolution · Heap ${usedHeapMb} MB · Overruns ${cinematicPerformance.scheduleOverruns}",
+                        "Hair ${String.format(java.util.Locale.US, "%.1f", cinematicPerformance.hairFps)} fps · Out $recordingResolution · Heap ${usedHeapMb} MB",
+                        color = Color.White, fontSize = 10.sp
+                    )
+                    Text(
+                        "GPU ${cinematicPerformance.gpuRenderAverageMs?.let { String.format(java.util.Locale.US, "%.2f", it) + " ms" } ?: "N/A"}" +
+                            " · P95 ${cinematicPerformance.gpuRenderP95Ms?.let { String.format(java.util.Locale.US, "%.2f", it) + " ms" } ?: "N/A"}" +
+                            " · EGL swap ${cinematicPerformance.eglSwapAverageMs?.let { String.format(java.util.Locale.US, "%.2f", it) + " ms" } ?: "N/A"}",
+                        color = Color.White, fontSize = 10.sp
+                    )
+                    Text(
+                        "Encoder PTS ${String.format(java.util.Locale.US, "%.1f", cinematicPerformance.encoderOutputFps)} fps · Overruns ${cinematicPerformance.scheduleOverruns}",
                         color = Color.White, fontSize = 10.sp
                     )
                     Text(cinematicPerformance.modelStatus, color = AccentColor, fontSize = 10.sp)
-                    Text("GPU FPS / encoder FPS: not instrumented", color = Color.White.copy(alpha = 0.72f), fontSize = 9.sp)
+                    Text(
+                        when {
+                            !state.videoRecordingState.isRecording -> "GPU and encoder timing appears while recording"
+                            cinematicPerformance.gpuTimerAvailable -> "GPU timer query active"
+                            else -> "GPU timer query unavailable on this EGL driver"
+                        },
+                        color = Color.White.copy(alpha = 0.72f), fontSize = 9.sp
+                    )
                 }
             }
         }
