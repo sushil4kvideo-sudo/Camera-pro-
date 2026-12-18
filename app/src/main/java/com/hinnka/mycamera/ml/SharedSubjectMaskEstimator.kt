@@ -154,13 +154,6 @@ object SharedSubjectMaskEstimator {
             )
             val pixels = IntArray(MODEL_SIZE * MODEL_SIZE)
             resized.getPixels(pixels, 0, MODEL_SIZE, 0, 0, MODEL_SIZE, MODEL_SIZE)
-            var maximumChannel = 0
-            for (pixel in pixels) {
-                val pixelMaximum = maxOf((pixel ushr 16) and 0xff,
-                    (pixel ushr 8) and 0xff, pixel and 0xff)
-                maximumChannel = maxOf(maximumChannel, pixelMaximum)
-            }
-            val inputScale = maximumChannel.coerceAtLeast(1).toFloat()
             val pixelCount = MODEL_SIZE * MODEL_SIZE
             val inputBuffer = LargeDirectBuffer.allocate(
                 pixelCount.toLong() * CHANNEL_COUNT * Float.SIZE_BYTES, "U2NetP input",
@@ -173,9 +166,9 @@ object SharedSubjectMaskEstimator {
             val input = inputBuffer.asFloatBuffer()
             val output = outputBuffer.asFloatBuffer()
             for (pixel in pixels) {
-                input.put((((pixel ushr 16) and 0xff) / inputScale - INPUT_MEAN[0]) / INPUT_STD[0])
-                input.put((((pixel ushr 8) and 0xff) / inputScale - INPUT_MEAN[1]) / INPUT_STD[1])
-                input.put(((pixel and 0xff) / inputScale - INPUT_MEAN[2]) / INPUT_STD[2])
+                input.put((((pixel ushr 16) and 0xff) / 255f - INPUT_MEAN[0]) / INPUT_STD[0])
+                input.put((((pixel ushr 8) and 0xff) / 255f - INPUT_MEAN[1]) / INPUT_STD[1])
+                input.put(((pixel and 0xff) / 255f - INPUT_MEAN[2]) / INPUT_STD[2])
             }
             input.rewind()
             output.rewind()
