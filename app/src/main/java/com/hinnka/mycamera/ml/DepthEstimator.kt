@@ -34,8 +34,8 @@ class DepthEstimator(context: Context) {
         get() = isInitialized
 
     init {
-        val modelFile = DepthModelManager.requireInstalledModelFile(context)
         try {
+            val modelFile = DepthModelManager.requireInstalledModelFile(context)
             val modelBuffer = StartupTrace.measure("DepthEstimator.mapModelFile") {
                 FileInputStream(modelFile).channel.use { channel ->
                     channel.map(
@@ -54,12 +54,14 @@ class DepthEstimator(context: Context) {
                 modelFingerprint = DepthModelManager.installedModelFingerprint(context)
             )
 
-            // The GPU delegate is deliberately not used: this model can compile but
-            // produce a constant map on affected Qualcomm GLES drivers.
+            // NNAPI is an optimization, not a requirement. Validate the complete tensor
+            // contract before accepting the delegate; some device drivers create an
+            // interpreter but fail while querying delegated output tensors.
             PLog.d(TAG, "Depth model: trying NNAPI first")
+            var pendingDelegate: NnApiDelegate? = null
             try {
                 val nnApiOptions = Interpreter.Options()
-                nnApiDelegate = StartupTrace.measure("DepthEstimator.NnApiDelegate()") {
+                val delegate = StartupTrace.measure("DepthEstimator.NnApiDelegate()") {
                     val delegateOptions = NnApiDelegate.Options()
                     delegateCache?.let {
                         delegateOptions
@@ -68,37 +70,73 @@ class DepthEstimator(context: Context) {
                     }
                     NnApiDelegate(delegateOptions)
                 }
+                pendingDelegate = delegate
                 StartupTrace.measure("DepthEstimator.nnApiOptions.addDelegate") {
-                    nnApiOptions.addDelegate(nnApiDelegate)
+                    nnApiOptions.addDelegate(delegate)
                 }
-                interpreter = StartupTrace.measure("DepthEstimator.Interpreter(NNAPI)") {
+                modelBuffer.position(0)
+                val candidate = StartupTrace.measure("DepthEstimator.Interpreter(NNAPI)") {
                     Interpreter(modelBuffer, nnApiOptions)
                 }
+                try {
+                    applyModelContract(candidate, inspectDepthModelContract(candidate))
+                } catch (error: Exception) {
+                    runCatching { candidate.close() }
+                    throw error
+                } catch (error: LinkageError) {
+                    runCatching { candidate.close() }
+                    throw error
+                }
+                interpreter = candidate
+                nnApiDelegate = delegate
+                pendingDelegate = null
                 isInitialized = true
                 PLog.d(TAG, "Using NNAPI (NPU) for depth model")
-            } catch (e: Exception) {
-                PLog.w(TAG, "Failed to initialize NNAPI delegate, falling back to CPU", e)
-                nnApiDelegate?.close()
-                nnApiDelegate = null
+            } catch (error: Exception) {
+                runCatching { pendingDelegate?.close() }
+                PLog.w(TAG, "NNAPI depth initialization failed; falling back to CPU", error)
+            } catch (error: LinkageError) {
+                runCatching { pendingDelegate?.close() }
+                PLog.w(TAG, "NNAPI native delegate unavailable; falling back to CPU", error)
             }
 
-            // Fallback to CPU
+            // Keep a complete CPU/XNNPACK path for devices with incomplete NNAPI drivers.
             if (!isInitialized) {
-                val cpuOptions = Interpreter.Options()
-                cpuOptions.setNumThreads(4)
-                interpreter = StartupTrace.measure("DepthEstimator.Interpreter(CPU)") {
+                modelBuffer.position(0)
+                val cpuOptions = Interpreter.Options().apply {
+                    setNumThreads(4)
+                    setUseXNNPACK(true)
+                }
+                val candidate = StartupTrace.measure("DepthEstimator.Interpreter(CPU/XNNPACK)") {
                     Interpreter(modelBuffer, cpuOptions)
                 }
+                try {
+                    applyModelContract(candidate, inspectDepthModelContract(candidate))
+                } catch (error: Exception) {
+                    runCatching { candidate.close() }
+                    throw error
+                } catch (error: LinkageError) {
+                    runCatching { candidate.close() }
+                    throw error
+                }
+                interpreter = candidate
                 isInitialized = true
-                PLog.d(TAG, "Using CPU for depth model")
+                PLog.d(TAG, "Using CPU/XNNPACK for depth model")
             }
-
-            interpreter?.let {
-                applyModelContract(it, inspectDepthModelContract(it))
-            }
-        } catch (e: Exception) {
-            close()
-            PLog.e(TAG, "Error initializing depth model", e)
+        } catch (error: Exception) {
+            runCatching { close() }
+            PLog.e(TAG, "Error initializing depth model", error)
+            throw IllegalStateException(
+                "Depth model initialization failed: ${error.javaClass.simpleName}: ${error.message}",
+                error
+            )
+        } catch (error: LinkageError) {
+            runCatching { close() }
+            PLog.e(TAG, "Depth model native runtime initialization failed", error)
+            throw IllegalStateException(
+                "Depth model native runtime unavailable: ${error.message}",
+                error
+            )
         }
     }
 

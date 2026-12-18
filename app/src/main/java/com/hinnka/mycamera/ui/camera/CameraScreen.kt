@@ -549,20 +549,44 @@ fun CameraScreen(
         }
 
         viewModel.setCinematicBokehEnabled(true, cinematicAperture)
-        val modelsReady = runCatching {
+        val depthInitializationFailure = runCatching {
             SharedDepthEstimator.prewarm(context)
-            SharedSubjectMaskEstimator.prewarm(context)
-        }.isSuccess
+        }.exceptionOrNull()
+        val segmentationInitializationFailure = if (depthInitializationFailure == null) {
+            runCatching { SharedSubjectMaskEstimator.prewarm(context) }.exceptionOrNull()
+        } else {
+            null
+        }
+        val modelsReady = depthInitializationFailure == null &&
+            segmentationInitializationFailure == null
+
         // Hair refinement is independent: keep the main portrait blur usable if this
         // optional specialist model cannot initialize on a particular device.
-        val hairModelReady = runCatching {
+        val hairInitializationFailure = runCatching {
             SharedHairSegmenter.prewarm(context)
-        }.isSuccess
+        }.exceptionOrNull()
+        val hairModelReady = hairInitializationFailure == null
+        if (hairInitializationFailure != null) {
+            android.util.Log.w(
+                "CinematicAI",
+                "Optional hair refinement is unavailable; continuing without hair detail",
+                hairInitializationFailure,
+            )
+        }
         if (!modelsReady) {
             viewModel.setCinematicBokehEnabled(false, cinematicAperture)
             viewModel.setCinematicSubjectMask(null)
+            val failedModel = if (depthInitializationFailure != null) "Depth" else "U²-NetP"
+            val initializationFailure = requireNotNull(
+                depthInitializationFailure ?: segmentationInitializationFailure
+            )
+            android.util.Log.e(
+                "CinematicAI",
+                "$failedModel model initialization failed",
+                initializationFailure,
+            )
             cinematicPerformance = CinematicPerformanceSnapshot(
-                modelStatus = "Bundled AI model initialization failed",
+                modelStatus = "$failedModel init failed: ${initializationFailure.javaClass.simpleName}",
             )
             return@LaunchedEffect
         }
