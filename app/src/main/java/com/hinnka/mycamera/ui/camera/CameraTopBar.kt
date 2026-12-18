@@ -42,12 +42,16 @@ import com.hinnka.mycamera.video.VideoConfig
 import com.hinnka.mycamera.video.VideoLogProfile
 import com.hinnka.mycamera.video.VideoResolutionPreset
 import com.hinnka.mycamera.ui.icons.AppIcons
+import com.hinnka.mycamera.ui.components.OppoCameraGlassSurface
 
 @Composable
 fun CameraTopBar(
     captureMode: CaptureMode,
     isRecording: Boolean,
     recordingElapsedMs: Long,
+    isCinematicMode: Boolean = false,
+    cinematicAperture: Float = 2.8f,
+    onCinematicApertureChange: (Float) -> Unit = {},
     flashMode: Int,
     onFlashToggle: () -> Unit,
     useLivePhoto: Boolean,
@@ -70,6 +74,9 @@ fun CameraTopBar(
         VideoTopBar(
             isRecording = isRecording,
             recordingElapsedMs = recordingElapsedMs,
+            isCinematicMode = isCinematicMode,
+            cinematicAperture = cinematicAperture,
+            onCinematicApertureChange = onCinematicApertureChange,
             videoConfig = videoConfig,
             videoCapabilities = videoCapabilities,
             onVideoTorchToggle = onVideoTorchToggle,
@@ -257,6 +264,9 @@ private fun SixDotMenuIcon() {
 private fun VideoTopBar(
     isRecording: Boolean,
     recordingElapsedMs: Long,
+    isCinematicMode: Boolean,
+    cinematicAperture: Float,
+    onCinematicApertureChange: (Float) -> Unit,
     videoConfig: VideoConfig,
     videoCapabilities: VideoCapabilities,
     onVideoTorchToggle: () -> Unit,
@@ -268,6 +278,7 @@ private fun VideoTopBar(
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var aperturePanelOpen by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -304,6 +315,20 @@ private fun VideoTopBar(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (isCinematicMode) {
+                        TopBarActionButton(
+                            onClick = { aperturePanelOpen = !aperturePanelOpen },
+                            contentDescription = "Cinematic F-stop aperture control"
+                        ) {
+                            Text(
+                                text = "F",
+                                color = AccentColor,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
                     TopBarActionButton(
                         onClick = onVideoTorchToggle,
                         contentDescription = stringResource(R.string.video_torch_chip)
@@ -346,6 +371,78 @@ private fun VideoTopBar(
                             SixDotMenuIcon()
                         }
                     }
+                }
+            }
+        }
+
+        if (isCinematicMode && aperturePanelOpen) {
+            OppoCameraGlassSurface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(y = 48.dp)
+                    .padding(end = 8.dp)
+                    .width(276.dp),
+                transparency = 0.16f,
+                blurStrength = 0.72f,
+                onBoundsChanged = {},
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Aperture",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = String.format(java.util.Locale.US, "f/%.1f", cinematicAperture),
+                                color = AccentColor,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "  ×",
+                                color = Color.White.copy(alpha = 0.74f),
+                                fontSize = 18.sp,
+                                modifier = Modifier
+                                    .clickable { aperturePanelOpen = false }
+                                    .padding(start = 5.dp),
+                            )
+                        }
+                    }
+                    Slider(
+                        value = cinematicAperture.coerceIn(1.4f, 11f),
+                        onValueChange = onCinematicApertureChange,
+                        valueRange = 1.4f..11f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = AccentColor,
+                            activeTrackColor = AccentColor,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.23f),
+                        ),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("f/1.4", color = Color.White.copy(alpha = 0.64f), fontSize = 10.sp)
+                        Text("f/5.6", color = Color.White.copy(alpha = 0.64f), fontSize = 10.sp)
+                        Text("f/11", color = Color.White.copy(alpha = 0.64f), fontSize = 10.sp)
+                    }
+                    Text(
+                        text = "Simulated depth-of-field control",
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 10.sp,
+                    )
                 }
             }
         }
