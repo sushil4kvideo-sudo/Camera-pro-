@@ -3407,6 +3407,7 @@ fun CameraScreen(
                 },
                 onSwitchCameraClick = ::switchCameraWithPreviewTransition,
                 onCaptureModeSelected = ::setShootingModeImmediately,
+                isCinematicMode = cinematicModeActive,
                 modeSwitchEnabled = !previewTransitionActive,
                 modeSwitcherBackdrop = modeSwitcherBackdrop,
                 onVideoEditSwipeUp = {
@@ -4270,6 +4271,7 @@ private fun Controls(
     onCaptureButtonBoundsChanged: (Rect) -> Unit,
     onSwitchCameraClick: () -> Unit,
     onCaptureModeSelected: (CameraShootingMode) -> Unit,
+    isCinematicMode: Boolean,
     modeSwitchEnabled: Boolean,
     modeSwitcherBackdrop: PrismalBackdrop,
     onVideoEditSwipeUp: () -> Unit,
@@ -4840,7 +4842,7 @@ private fun Controls(
                     modeSwitcherBackdrop = modeSwitcherBackdrop,
                     // Pro/RAW remains an internal capture option, not a visible mode.
                     shootingMode = when {
-                        cinematicModeActive && state.captureMode == CaptureMode.VIDEO -> CameraShootingMode.CINEMATIC
+                        isCinematicMode && state.captureMode == CaptureMode.VIDEO -> CameraShootingMode.CINEMATIC
                         state.captureMode == CaptureMode.VIDEO -> CameraShootingMode.VIDEO
                         else -> CameraShootingMode.PHOTO
                     },
