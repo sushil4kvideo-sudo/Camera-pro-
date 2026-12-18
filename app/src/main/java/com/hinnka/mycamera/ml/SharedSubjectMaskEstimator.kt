@@ -194,9 +194,9 @@ object SharedSubjectMaskEstimator {
                 "rawMin=$minimum rawMax=$maximum inputScale=255 " +
                 "source=${inputBitmap.width}x${inputBitmap.height} crop=$crop config=${inputBitmap.config}")
             check(range > MIN_OUTPUT_RANGE) { "U2NetP output has no usable dynamic range: $range" }
-            for (index in values.indices) {
-                values[index] = (values[index] - minimum) / range
-            }
+            // U2-NetP already returns sigmoid confidence in [0, 1]. Keep its calibrated
+            // values; per-frame min/max stretching amplifies background noise and causes
+            // mask boundaries to jump as scene exposure or subject size changes.
             return SubjectMask(MODEL_SIZE, MODEL_SIZE, values, SubjectMaskRegion(
                 crop.left.toFloat() / inputBitmap.width, crop.top.toFloat() / inputBitmap.height,
                 crop.right.toFloat() / inputBitmap.width, crop.bottom.toFloat() / inputBitmap.height,
