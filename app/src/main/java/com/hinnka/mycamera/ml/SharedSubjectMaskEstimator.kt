@@ -39,6 +39,18 @@ object SharedSubjectMaskEstimator {
     // Access, including initialization and destruction, is confined to the dispatcher.
     private var interpreter: Interpreter? = null
 
+    /** Loads and validates the packaged segmentation model before the first camera frame. */
+    suspend fun prewarm(context: Context) {
+        withContext(estimatorDispatcher) {
+            mutex.withLock {
+                ensureActive()
+                if (interpreter == null) {
+                    interpreter = createInterpreter(context.applicationContext)
+                }
+            }
+        }
+    }
+
     suspend fun estimateMask(context: Context, inputBitmap: Bitmap, depthMap: RelativeDepthMap): SubjectMask? {
         return try {
             withContext(estimatorDispatcher) {
