@@ -665,6 +665,23 @@ class CameraGLSurfaceView @JvmOverloads constructor(
         requestRender()
     }
 
+    /** Enables the same subject-aware bokeh uniforms for preview and the encoder path. */
+    fun setCinematicBokehEnabled(enabled: Boolean, aperture: Float) {
+        renderer.cinematicBokehEnabled = enabled
+        renderer.cinematicAperture = aperture.coerceIn(1.4f, 11f)
+        requestRender()
+    }
+
+    fun setCinematicFocusDepth(depth: Float) {
+        renderer.cinematicFocusDepth = depth.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f
+        requestRender()
+    }
+
+    fun setCinematicSubjectMask(mask: com.hinnka.mycamera.ml.SubjectMask?) {
+        renderer.setCinematicSubjectMask(mask)
+        requestRender()
+    }
+
     fun setCaptureMode(mode: CaptureMode) {
         if (currentCaptureMode == mode) return
         currentCaptureMode = mode

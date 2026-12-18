@@ -213,6 +213,10 @@ class RealtimeVideoRenderer(
     @Volatile private var lumoEnabled = false
     @Volatile private var humanVisionDepthIntensity = 1f
     private val humanVisionDepthTexture = HumanVisionDepthTexture()
+    @Volatile private var cinematicBokehEnabled = false
+    @Volatile private var cinematicAperture = 2.8f
+    @Volatile private var cinematicFocusDepth = 0.5f
+    private val cinematicSubjectMaskTexture = CinematicSubjectMaskTexture()
     private val mgcStabilizationEnabled: Boolean
         get() = enhancedStabilizationEnabled || positionLockEnabled
     private val cameraFramePending = AtomicBoolean(false)
@@ -386,6 +390,19 @@ class RealtimeVideoRenderer(
 
     fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
         humanVisionDepthTexture.setDepthMap(depthMap)
+    }
+
+    fun setCinematicBokehEnabled(enabled: Boolean, aperture: Float) {
+        cinematicBokehEnabled = enabled
+        cinematicAperture = aperture.coerceIn(1.4f, 11f)
+    }
+
+    fun setCinematicFocusDepth(depth: Float) {
+        cinematicFocusDepth = depth.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f
+    }
+
+    fun setCinematicSubjectMask(mask: com.hinnka.mycamera.ml.SubjectMask?) {
+        cinematicSubjectMaskTexture.setSubjectMask(mask)
     }
 
     fun setCameraInputHlg10Source(enabled: Boolean) {
@@ -1349,7 +1366,31 @@ class RealtimeVideoRenderer(
         GLES30.glUniform1i(locations.uHumanVisionDepthTextureLocation, 5)
         GLES30.glUniform1i(
             locations.uHumanVisionDepthMapAvailableLocation,
-            if (applyHumanVisionDepth && hasDepthMap) 1 else 0,
+            if ((applyHumanVisionDepth && hasDepthMap) || (cinematicBokehEnabled && hasDepthMap)) 1 else 0,
+        )
+        val subjectMaskBinding = cinematicSubjectMaskTexture.bindAndUpload(textureUnit = 6)
+        GLES30.glUniform1i(locations.uCinematicMaskTextureLocation, 6)
+        GLES30.glUniform1i(
+            locations.uCinematicMaskAvailableLocation,
+            if (cinematicBokehEnabled && applyHumanVisionDepth &&
+                hasDepthMap && subjectMaskBinding.available
+            ) 1 else 0,
+        )
+        GLES30.glUniform1i(
+            locations.uCinematicBokehEnabledLocation,
+            if (cinematicBokehEnabled && applyHumanVisionDepth &&
+                hasDepthMap && subjectMaskBinding.available &&
+                !videoLogProfile.isEnabled && !cameraInputAlreadyHlg10
+            ) 1 else 0,
+        )
+        GLES30.glUniform1f(locations.uCinematicApertureLocation, cinematicAperture.coerceIn(1.4f, 11f))
+        GLES30.glUniform1f(locations.uCinematicFocusDepthLocation, cinematicFocusDepth.coerceIn(0f, 1f))
+        GLES30.glUniform4f(
+            locations.uCinematicMaskRegionLocation,
+            subjectMaskBinding.region.left,
+            subjectMaskBinding.region.top,
+            subjectMaskBinding.region.right,
+            subjectMaskBinding.region.bottom,
         )
 
         GLES30.glUniformMatrix4fv(locations.uMVPMatrixLocation, 1, false, mvpMatrix, 0)
@@ -2040,6 +2081,7 @@ class RealtimeVideoRenderer(
         mgcEisHardwareBufferRenderer.release()
         mgcEisYuvRenderer.release()
         humanVisionDepthTexture.release()
+        cinematicSubjectMaskTexture.release()
         colorProgramCache.release()
         basicToneTextures.release()
 

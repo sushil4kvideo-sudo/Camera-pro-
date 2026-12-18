@@ -91,11 +91,15 @@ import com.hinnka.mycamera.preview.EyeFocusPreviewFrame
 import com.hinnka.mycamera.preview.PreviewSubjectTrackingProcessor
 import com.hinnka.mycamera.ui.theme.accentContentColor
 import com.hinnka.mycamera.MyCameraApplication
+import com.hinnka.mycamera.BuildConfig
 import com.hinnka.mycamera.R
 import com.hinnka.mycamera.camera.AiSubjectTrackingController
 import com.hinnka.mycamera.ml.DepthModelDownloadState
 import com.hinnka.mycamera.ml.DepthModelManager
 import com.hinnka.mycamera.ml.SharedDepthEstimator
+import com.hinnka.mycamera.ml.SharedSubjectMaskEstimator
+import com.hinnka.mycamera.ml.TemporalSubjectMaskFilter
+import com.hinnka.mycamera.ml.resolveCinematicFocusDepth
 import com.hinnka.mycamera.ml.TemporalRelativeDepthFilter
 import com.hinnka.mycamera.camera.AspectRatio
 import com.hinnka.mycamera.camera.ZoomCropGeometry
@@ -154,14 +158,26 @@ enum class ActivePanel {
 
 private enum class CameraShootingMode {
     PROFESSIONAL,
-    PHOTO,
-    VIDEO
+    CINEMATIC,
+    VIDEO,
+    PHOTO
 }
 
 private const val PreviewTransitionRevealDurationMillis = 800
 private const val RawCaptureTapDebounceMillis = 1000L
 private const val DefaultShutterSpeedNs = 1_000_000_000f / 60f
 private const val DefaultIso = 100f
+
+private data class CinematicPerformanceSnapshot(
+    val depthFps: Float = 0f,
+    val segmentationFps: Float = 0f,
+    val combinedAiFps: Float = 0f,
+    val depthLatencyMs: Long = 0L,
+    val segmentationLatencyMs: Long = 0L,
+    val guideResolution: String = "—",
+    val modelStatus: String = "Waiting",
+    val scheduleOverruns: Int = 0,
+)
 private const val DefaultAwbTemperature = 5000f
 private const val DefaultFocusDistance = 0f
 private val CameraTopBarBaseTopPadding = 32.dp
@@ -445,12 +461,22 @@ fun CameraScreen(
     var videoEditPillBounds by remember { mutableStateOf<Rect?>(null) }
     var cameraGLSurfaceView by remember { mutableStateOf<CameraGLSurfaceView?>(null) }
     var humanVisionDepthEnabled by rememberSaveable { mutableStateOf(false) }
+    var cinematicModeActive by rememberSaveable { mutableStateOf(false) }
+    var cinematicAperture by rememberSaveable { mutableFloatStateOf(2.8f) }
+    var cinematicPerformance by remember { mutableStateOf(CinematicPerformanceSnapshot()) }
 
-    LaunchedEffect(humanVisionDepthEnabled, cameraGLSurfaceView, state.captureMode) {
-        val enabled = humanVisionDepthEnabled && state.captureMode == CaptureMode.VIDEO
-        // HVDE runs at fixed full strength; no intensity control is exposed.
+    LaunchedEffect(
+        humanVisionDepthEnabled,
+        cameraGLSurfaceView,
+        state.captureMode,
+        cinematicModeActive,
+    ) {
+        val enabled = humanVisionDepthEnabled &&
+            state.captureMode == CaptureMode.VIDEO &&
+            !cinematicModeActive
+        // HVDE remains independent; Cinematic uses the same depth input for bokeh.
         viewModel.setHumanVisionDepthEnabled(enabled, 1f)
-        if (!enabled) viewModel.setHumanVisionDepthMap(null)
+        if (!enabled && !cinematicModeActive) viewModel.setHumanVisionDepthMap(null)
     }
 
     // Depth Anything V2 inference runs on its own single-threaded estimator dispatcher.
@@ -458,17 +484,19 @@ fun CameraScreen(
     // The temporally filtered map is shared by preview and encoder rendering.
     LaunchedEffect(
         humanVisionDepthEnabled,
+        cinematicModeActive,
         cameraGLSurfaceView,
         state.captureMode,
         humanVisionAiDepthReady,
     ) {
         val glView = cameraGLSurfaceView
         if (!humanVisionDepthEnabled ||
+            cinematicModeActive ||
             state.captureMode != CaptureMode.VIDEO ||
             !humanVisionAiDepthReady ||
             glView == null
         ) {
-            viewModel.setHumanVisionDepthMap(null)
+            if (!cinematicModeActive) viewModel.setHumanVisionDepthMap(null)
             return@LaunchedEffect
         }
 
@@ -495,6 +523,127 @@ fun CameraScreen(
             }
             delay(850L)
         }
+    }
+
+
+    // Cinematic uses the existing Camera2/GL preview and the existing MediaCodec
+    // renderer. Only one frame is captured and inferred at a time; slow inference
+    // therefore drops intermediate preview frames instead of building a stale queue.
+    LaunchedEffect(cinematicModeActive, cameraGLSurfaceView, state.captureMode) {
+        val glView = cameraGLSurfaceView
+        if (!cinematicModeActive || state.captureMode != CaptureMode.VIDEO || glView == null) {
+            viewModel.setCinematicBokehEnabled(false, cinematicAperture)
+            viewModel.setCinematicSubjectMask(null)
+            if (!humanVisionDepthEnabled) viewModel.setHumanVisionDepthMap(null)
+            return@LaunchedEffect
+        }
+
+        viewModel.setCinematicBokehEnabled(true, cinematicAperture)
+        val modelsReady = runCatching {
+            SharedDepthEstimator.prewarm(context)
+            SharedSubjectMaskEstimator.prewarm(context)
+        }.isSuccess
+        if (!modelsReady) {
+            viewModel.setCinematicBokehEnabled(false, cinematicAperture)
+            viewModel.setCinematicSubjectMask(null)
+            cinematicPerformance = CinematicPerformanceSnapshot(
+                modelStatus = "Bundled AI model initialization failed",
+            )
+            return@LaunchedEffect
+        }
+
+        cinematicPerformance = CinematicPerformanceSnapshot(modelStatus = "Depth ready; segmentation starting")
+        val depthFilter = TemporalRelativeDepthFilter()
+        val maskFilter = TemporalSubjectMaskFilter()
+        var metricWindowStartedAt = SystemClock.elapsedRealtime()
+        var depthRunCount = 0
+        var segmentationRunCount = 0
+        var combinedUpdateCount = 0
+        var scheduleOverruns = 0
+        var latestDepthLatencyMs = 0L
+        var latestSegmentationLatencyMs = 0L
+        var latestGuideResolution = "—"
+        var latestModelStatus = "Models ready"
+        while (isActive) {
+            val frameStartedAtMs = SystemClock.elapsedRealtime()
+            val frame = suspendCancellableCoroutine<Bitmap?> { continuation ->
+                glView.captureOriginalPreviewFrame(1280) { bitmap ->
+                    if (continuation.isActive) {
+                        continuation.resume(bitmap)
+                    } else if (bitmap != null && !bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
+                }
+            }
+            if (frame != null) {
+                try {
+                    latestGuideResolution = "${frame.width}×${frame.height}"
+                    val depthStartedAt = SystemClock.elapsedRealtime()
+                    val depthMap = SharedDepthEstimator.estimateDepth(context, frame)
+                    latestDepthLatencyMs = SystemClock.elapsedRealtime() - depthStartedAt
+                    depthRunCount += 1
+                    if (depthMap != null && isActive) {
+                        val segmentationStartedAt = SystemClock.elapsedRealtime()
+                        val subjectMask = SharedSubjectMaskEstimator.estimateMask(context, frame, depthMap)
+                        latestSegmentationLatencyMs = SystemClock.elapsedRealtime() - segmentationStartedAt
+                        segmentationRunCount += 1
+                        if (subjectMask != null && isActive) {
+                            latestModelStatus = "Depth + segmentation ready"
+                            combinedUpdateCount += 1
+                            val stableDepth = depthFilter.update(depthMap)
+                            val stableMask = maskFilter.update(subjectMask)
+                            viewModel.setHumanVisionDepthMap(stableDepth)
+                            viewModel.setCinematicSubjectMask(stableMask)
+                            viewModel.setCinematicFocusDepth(
+                                resolveCinematicFocusDepth(stableDepth, stableMask)
+                            )
+                        } else {
+                            // A missing mask must never turn into a full-frame blur.
+                            latestModelStatus = "Segmentation output unavailable"
+                            viewModel.setCinematicSubjectMask(null)
+                        }
+                    } else {
+                        latestModelStatus = "Depth output unavailable"
+                        viewModel.setCinematicSubjectMask(null)
+                    }
+                } catch (error: Exception) {
+                    latestModelStatus = "AI inference error"
+                    viewModel.setCinematicSubjectMask(null)
+                } finally {
+                    if (!frame.isRecycled) frame.recycle()
+                }
+            }
+            val elapsedMs = SystemClock.elapsedRealtime() - frameStartedAtMs
+            if (elapsedMs > 50L) scheduleOverruns += 1
+            val now = SystemClock.elapsedRealtime()
+            val metricWindowMs = now - metricWindowStartedAt
+            if (metricWindowMs >= 1_000L) {
+                val rateScale = 1_000f / metricWindowMs.toFloat()
+                cinematicPerformance = CinematicPerformanceSnapshot(
+                    depthFps = depthRunCount * rateScale,
+                    segmentationFps = segmentationRunCount * rateScale,
+                    combinedAiFps = combinedUpdateCount * rateScale,
+                    depthLatencyMs = latestDepthLatencyMs,
+                    segmentationLatencyMs = latestSegmentationLatencyMs,
+                    guideResolution = latestGuideResolution,
+                    modelStatus = latestModelStatus,
+                    scheduleOverruns = scheduleOverruns,
+                )
+                metricWindowStartedAt = now
+                depthRunCount = 0
+                segmentationRunCount = 0
+                combinedUpdateCount = 0
+                scheduleOverruns = 0
+            }
+            delay((50L - elapsedMs).coerceAtLeast(0L))
+        }
+    }
+
+    LaunchedEffect(cinematicModeActive, cinematicAperture, state.captureMode) {
+        viewModel.setCinematicBokehEnabled(
+            enabled = cinematicModeActive && state.captureMode == CaptureMode.VIDEO,
+            aperture = cinematicAperture,
+        )
     }
 
     var joystickTopOffPanX by remember { mutableFloatStateOf(topOffZoomPanX) }
@@ -1269,15 +1418,18 @@ fun CameraScreen(
 
     fun setShootingModeImmediately(mode: CameraShootingMode) {
         if (mode == CameraShootingMode.PROFESSIONAL && !state.isRawSupported) return
+        cinematicModeActive = mode == CameraShootingMode.CINEMATIC
 
         val targetCaptureMode = when (mode) {
             CameraShootingMode.PROFESSIONAL,
             CameraShootingMode.PHOTO -> CaptureMode.PHOTO
+            CameraShootingMode.CINEMATIC,
             CameraShootingMode.VIDEO -> CaptureMode.VIDEO
         }
         val targetUseRaw = when (mode) {
             CameraShootingMode.PROFESSIONAL -> true
             CameraShootingMode.PHOTO -> false
+            CameraShootingMode.CINEMATIC,
             CameraShootingMode.VIDEO -> null
         }
         if (
@@ -1717,6 +1869,9 @@ fun CameraScreen(
                 captureMode = state.captureMode,
                 isRecording = state.videoRecordingState.isRecording,
                 recordingElapsedMs = state.videoRecordingState.elapsedMs,
+                isCinematicMode = cinematicModeActive,
+                cinematicAperture = cinematicAperture,
+                onCinematicApertureChange = { cinematicAperture = it },
                 flashMode = state.flashMode,
                 onFlashToggle = {
                     viewModel.toggleFlash()
@@ -3255,6 +3410,7 @@ fun CameraScreen(
                 },
                 onSwitchCameraClick = ::switchCameraWithPreviewTransition,
                 onCaptureModeSelected = ::setShootingModeImmediately,
+                isCinematicMode = cinematicModeActive,
                 modeSwitchEnabled = !previewTransitionActive,
                 modeSwitcherBackdrop = modeSwitcherBackdrop,
                 onVideoEditSwipeUp = {
@@ -3511,6 +3667,44 @@ fun CameraScreen(
                     contentAlignment = Alignment.TopCenter
                 ) {
                     topBar()
+                }
+            }
+        }
+
+        if (BuildConfig.DEBUG && cinematicModeActive) {
+            val runtime = Runtime.getRuntime()
+            val usedHeapMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L)
+            val recordingResolution = state.videoConfig.resolution.name
+                .replace("UHD_2160P", "4K")
+                .replace("FHD_1080P", "1080p")
+                .replace("HD_720P", "720p")
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 8.dp, top = 154.dp)
+                    .background(Color(0xD9000000), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("CINEMATIC AI DEBUG", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Depth ${String.format(java.util.Locale.US, "%.1f", cinematicPerformance.depthFps)} fps · Seg ${String.format(java.util.Locale.US, "%.1f", cinematicPerformance.segmentationFps)} fps",
+                        color = Color.White, fontSize = 10.sp
+                    )
+                    Text(
+                        "AI ${String.format(java.util.Locale.US, "%.1f", cinematicPerformance.combinedAiFps)} fps · ${cinematicPerformance.guideResolution}",
+                        color = Color.White, fontSize = 10.sp
+                    )
+                    Text(
+                        "Depth ${cinematicPerformance.depthLatencyMs} ms · Seg ${cinematicPerformance.segmentationLatencyMs} ms",
+                        color = Color.White, fontSize = 10.sp
+                    )
+                    Text(
+                        "Out $recordingResolution · Heap ${usedHeapMb} MB · Overruns ${cinematicPerformance.scheduleOverruns}",
+                        color = Color.White, fontSize = 10.sp
+                    )
+                    Text(cinematicPerformance.modelStatus, color = AccentColor, fontSize = 10.sp)
+                    Text("GPU FPS / encoder FPS: not instrumented", color = Color.White.copy(alpha = 0.72f), fontSize = 9.sp)
                 }
             }
         }
@@ -4080,6 +4274,7 @@ private fun Controls(
     onCaptureButtonBoundsChanged: (Rect) -> Unit,
     onSwitchCameraClick: () -> Unit,
     onCaptureModeSelected: (CameraShootingMode) -> Unit,
+    isCinematicMode: Boolean,
     modeSwitchEnabled: Boolean,
     modeSwitcherBackdrop: PrismalBackdrop,
     onVideoEditSwipeUp: () -> Unit,
@@ -4649,10 +4844,10 @@ private fun Controls(
                     oppoStyle = uiStyle == "OPPO",
                     modeSwitcherBackdrop = modeSwitcherBackdrop,
                     // Pro/RAW remains an internal capture option, not a visible mode.
-                    shootingMode = if (state.captureMode == CaptureMode.VIDEO) {
-                        CameraShootingMode.VIDEO
-                    } else {
-                        CameraShootingMode.PHOTO
+                    shootingMode = when {
+                        isCinematicMode && state.captureMode == CaptureMode.VIDEO -> CameraShootingMode.CINEMATIC
+                        state.captureMode == CaptureMode.VIDEO -> CameraShootingMode.VIDEO
+                        else -> CameraShootingMode.PHOTO
                     },
                     enabled = modeSwitchEnabled &&
                         !state.videoRecordingState.isRecording &&
@@ -5138,125 +5333,115 @@ private fun CaptureModeSwitcher(
     onVideoEditSwipeUp: () -> Unit,
     onVideoPillBoundsChanged: (Rect) -> Unit
 ) {
-    val selectedIndex = if (shootingMode == CameraShootingMode.VIDEO) 0 else 1
+    val selectedIndex = when (shootingMode) {
+        CameraShootingMode.CINEMATIC -> 0
+        CameraShootingMode.VIDEO -> 1
+        CameraShootingMode.PROFESSIONAL,
+        CameraShootingMode.PHOTO -> 2
+    }
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val pillWidth = 85.5.dp
+    val selectedOffset by animateDpAsState(
+        targetValue = pillWidth * selectedIndex,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+        label = "camera-mode-pill-offset",
+    )
 
-    if (oppoStyle) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .width(171.dp)
-                .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
-                .onGloballyPositioned { coordinates ->
-                    val bounds = coordinates.boundsInRoot()
-                    onVideoPillBoundsChanged(Rect(bounds.left, bounds.top, bounds.left + bounds.width / 2f, bounds.bottom))
-                }
-                .videoPillSwipeUpGesture(
-                    videoSelected = shootingMode == CameraShootingMode.VIDEO,
-                    enabled = enabled,
-                    onSwipeUp = onVideoEditSwipeUp
-                )
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF202020))
-                .padding(3.dp)
-        ) {
-            // Preserve the existing OPPO-style switcher; only the standard liquid-glass
-            // switcher is replaced by the Prismal segmented-control component.
-            val knobWidth = maxWidth / 2
-            val knobOffset = knobWidth * selectedIndex
+    LaunchedEffect(selectedIndex, scrollState.maxValue) {
+        val targetScroll = with(density) { (pillWidth * selectedIndex).roundToPx() }
+        scrollState.animateScrollTo(targetScroll.coerceAtMost(scrollState.maxValue))
+    }
 
-            Box(
-                modifier = Modifier
-                    .offset(x = knobOffset)
-                    .width(knobWidth)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(Color(0xFF303030))
+    Box(
+        modifier = Modifier
+            .width(171.dp)
+            .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
+            .clip(if (oppoStyle) RoundedCornerShape(18.dp) else CircleShape)
+            .background(
+                if (oppoStyle) Color(0xFF202020)
+                else Color(0xFF787880).copy(alpha = 0.36f)
             )
-
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ModeSwitcherItem(
-                    label = stringResource(R.string.capture_mode_video).uppercase() +
-                        if (shootingMode == CameraShootingMode.VIDEO) " ▴" else "",
-                    selected = shootingMode == CameraShootingMode.VIDEO,
-                    enabled = enabled,
-                    onClick = { onModeSelected(CameraShootingMode.VIDEO) },
-                    modifier = Modifier.weight(1f),
-                    selectedContentColor = Color(0xFFFF9A32)
-                )
-                ModeSwitcherItem(
-                    label = stringResource(R.string.capture_mode_photo).uppercase() +
-                        if (shootingMode != CameraShootingMode.VIDEO) " ▴" else "",
-                    selected = shootingMode != CameraShootingMode.VIDEO,
-                    enabled = enabled,
-                    onClick = { onModeSelected(CameraShootingMode.PHOTO) },
-                    modifier = Modifier.weight(1f),
-                    selectedContentColor = Color(0xFFFF9A32)
-                )
-            }
-        }
-    } else {
-        // Use the actual Prismal segmented control (the top component in the reference),
-        // not the bottom-tabs or horizontal-selector component. It provides the springy
-        // selected pill, refractive highlight, tap selection and draggable thumb.
-        Box(
-            modifier = Modifier
-                .width(171.dp)
-                .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
-                // Match the outer track height to Prismal's full-height selected pill.
-                // The library's built-in track is intentionally inset by 6.dp vertically.
-                .clip(CircleShape)
-                .background(Color(0xFF787880).copy(alpha = 0.36f))
-                .onGloballyPositioned { coordinates ->
-                    val bounds = coordinates.boundsInRoot()
-                    onVideoPillBoundsChanged(Rect(bounds.left, bounds.top, bounds.left + bounds.width / 2f, bounds.bottom))
-                }
-                .videoPillSwipeUpGesture(
-                    videoSelected = shootingMode == CameraShootingMode.VIDEO,
-                    enabled = enabled,
-                    onSwipeUp = onVideoEditSwipeUp
-                )
-                .pointerInput(enabled) {
-                    if (!enabled) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent(PointerEventPass.Initial)
-                                    .changes
-                                    .forEach { it.consume() }
-                            }
+            .pointerInput(enabled) {
+                if (!enabled) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                                .changes
+                                .forEach { it.consume() }
                         }
                     }
-                },
-            contentAlignment = Alignment.Center
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .horizontalScroll(scrollState),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            PrismalSegmentedControl(
-                labels = listOf(
-                    stringResource(R.string.capture_mode_video).uppercase(),
-                    stringResource(R.string.capture_mode_photo).uppercase()
-                ),
-                selectedIndex = selectedIndex,
-                onSelected = { index ->
-                    if (enabled) {
-                        onModeSelected(
-                            if (index == 0) CameraShootingMode.VIDEO else CameraShootingMode.PHOTO
+            Box(
+                modifier = Modifier
+                    .width(pillWidth * 3)
+                    .height(CameraControlsLayoutDefaults.ModeSwitcherHeight),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = selectedOffset)
+                        .width(pillWidth)
+                        .fillMaxHeight()
+                        .padding(if (oppoStyle) 3.dp else 0.dp)
+                        .clip(if (oppoStyle) RoundedCornerShape(15.dp) else CircleShape)
+                        .background(
+                            if (oppoStyle) Color(0xFF303030)
+                            else Color.White.copy(alpha = 0.28f)
                         )
-                    }
-                },
-                backdrop = modeSwitcherBackdrop,
-                modifier = Modifier.fillMaxSize(),
-                textStyle = TextStyle(
-                    fontSize = 14.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.sp
-                ),
-                textColor = Color.White,
-                trackColor = Color.Transparent,
-                thumbColor = Color.White.copy(alpha = 0.28f),
-                height = CameraControlsLayoutDefaults.ModeSwitcherHeight,
-                hapticFeedback = enabled
-            )
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModeSwitcherItem(
+                        label = "CINEMATIC",
+                        selected = shootingMode == CameraShootingMode.CINEMATIC,
+                        enabled = enabled,
+                        onClick = { onModeSelected(CameraShootingMode.CINEMATIC) },
+                        modifier = Modifier.width(pillWidth),
+                        selectedContentColor = if (oppoStyle) Color(0xFFFF9A32) else Color.White,
+                    )
+                    ModeSwitcherItem(
+                        label = "VIDEO",
+                        selected = shootingMode == CameraShootingMode.VIDEO,
+                        enabled = enabled,
+                        onClick = { onModeSelected(CameraShootingMode.VIDEO) },
+                        modifier = Modifier
+                            .width(pillWidth)
+                            .onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInRoot()
+                                onVideoPillBoundsChanged(
+                                    Rect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                                )
+                            }
+                            .videoPillSwipeUpGesture(
+                                videoSelected = shootingMode == CameraShootingMode.VIDEO,
+                                enabled = enabled,
+                                onSwipeUp = onVideoEditSwipeUp,
+                            ),
+                        selectedContentColor = if (oppoStyle) Color(0xFFFF9A32) else Color.White,
+                    )
+                    ModeSwitcherItem(
+                        label = stringResource(R.string.capture_mode_photo).uppercase(),
+                        selected = shootingMode == CameraShootingMode.PHOTO ||
+                            shootingMode == CameraShootingMode.PROFESSIONAL,
+                        enabled = enabled,
+                        onClick = { onModeSelected(CameraShootingMode.PHOTO) },
+                        modifier = Modifier.width(pillWidth),
+                        selectedContentColor = if (oppoStyle) Color(0xFFFF9A32) else Color.White,
+                    )
+                }
+            }
         }
     }
 }
@@ -5284,11 +5469,8 @@ private fun Modifier.videoPillSwipeUpGesture(
                 pass = PointerEventPass.Initial
             )
 
-            // The Video segment is the left half. Photo taps/drags remain untouched.
-            if (down.position.x >= size.width / 2f) {
-                return@awaitEachGesture
-            }
-
+            // This gesture is attached only to the Video pill, so the complete
+            // pill width is eligible; Cinematic and Photo remain unaffected.
             var triggered = false
             while (true) {
                 // Observe after child handlers so the segmented control cannot hide

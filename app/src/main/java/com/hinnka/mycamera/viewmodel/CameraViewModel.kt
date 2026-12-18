@@ -948,6 +948,22 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.setHumanVisionDepthMap(depthMap)
     }
 
+    fun setCinematicBokehEnabled(enabled: Boolean, aperture: Float) {
+        val normalizedAperture = aperture.coerceIn(1.4f, 11f)
+        glSurfaceView?.setCinematicBokehEnabled(enabled, normalizedAperture)
+        cameraController.setCinematicBokehEnabled(enabled, normalizedAperture)
+    }
+
+    fun setCinematicFocusDepth(depth: Float) {
+        glSurfaceView?.setCinematicFocusDepth(depth)
+        cameraController.setCinematicFocusDepth(depth)
+    }
+
+    fun setCinematicSubjectMask(mask: com.hinnka.mycamera.ml.SubjectMask?) {
+        glSurfaceView?.setCinematicSubjectMask(mask)
+        cameraController.setCinematicSubjectMask(mask)
+    }
+
     fun getMergedRecipeParams(
         recipe: ColorRecipeParams? = null,
         forVideo: Boolean = state.value.captureMode == CaptureMode.VIDEO,

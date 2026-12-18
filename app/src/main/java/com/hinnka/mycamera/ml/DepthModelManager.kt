@@ -56,6 +56,7 @@ object DepthModelManager {
     private const val MODEL_ARCHIVE_PART_FILE_NAME = "depth_anything_v2.zip.part"
     private const val MODEL_IMPORT_PART_FILE_NAME = "depth_anything_v2.import.part"
     private const val MODEL_PART_FILE_NAME = "depth_anything_v2.tflite.part"
+    private const val BUNDLED_MODEL_ASSET = "depth_anything_v2/depth_anything_v2.tflite"
     private const val EXPECTED_MODEL_SIZE_BYTES = 98_920_480L
     private const val MAX_IMPORT_SIZE_BYTES = 256L * 1024L * 1024L
     private const val OFFICIAL_MODEL_SHA256 =
@@ -65,6 +66,7 @@ object DepthModelManager {
         "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/depth_anything_v2/releases/v0.59.0/depth_anything_v2-tflite-float.zip"
 
     private val lock = Any()
+    private val bundledInstallLock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -93,6 +95,52 @@ object DepthModelManager {
     fun installedModelFileOrNull(context: Context): File? {
         val modelFile = modelFile(context.applicationContext)
         return modelFile.takeIf(::hasValidInstalledModelFile)
+    }
+
+    /**
+     * Installs the build-bundled Depth Anything V2 model into app-private storage.
+     * Call from an IO/inference worker: validating and copying this model touches ~99 MB.
+     * No network access is performed by this method.
+     */
+    fun ensureBundledModelInstalled(context: Context): Boolean {
+        val appContext = context.applicationContext
+        synchronized(bundledInstallLock) {
+            val destination = modelFile(appContext)
+            if (hasValidInstalledModelFile(destination)) {
+                initialize(appContext)
+                _state.value = DepthModelDownloadState.Ready
+                return true
+            }
+
+            val directory = modelDirectory(appContext)
+            if (!directory.isDirectory && !directory.mkdirs()) {
+                PLog.e(TAG, "Cannot create bundled depth model directory")
+                return false
+            }
+            val temporary = File(directory, "depth_anything_v2.bundle.part")
+            return try {
+                appContext.assets.open(BUNDLED_MODEL_ASSET).use { input ->
+                    FileOutputStream(temporary).use { output ->
+                        input.copyTo(output, DEFAULT_BUFFER_SIZE)
+                        output.fd.sync()
+                    }
+                }
+                validateOfficialModel(temporary)
+                installAtomically(temporary, destination)
+                publishInstallation()
+                synchronized(lock) {
+                    initialized = true
+                    _state.value = DepthModelDownloadState.Ready
+                }
+                PLog.i(TAG, "Bundled Depth Anything V2 model installed and verified offline")
+                true
+            } catch (error: Exception) {
+                PLog.e(TAG, "Bundled Depth Anything V2 model is missing or invalid", error)
+                false
+            } finally {
+                temporary.deleteIfExistsOrLog()
+            }
+        }
     }
 
     fun requireInstalledModelFile(context: Context): File {

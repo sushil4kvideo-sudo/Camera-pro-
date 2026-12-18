@@ -598,9 +598,18 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     @Volatile
     var humanVisionDepthIntensity: Float = 1f
     private val humanVisionDepthTexture = HumanVisionDepthTexture()
+    @Volatile var cinematicBokehEnabled: Boolean = false
+    @Volatile var cinematicAperture: Float = 2.8f
+    @Volatile var cinematicFocusDepth: Float = 0.5f
+    private val cinematicSubjectMaskTexture = CinematicSubjectMaskTexture()
 
     fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
         humanVisionDepthTexture.setDepthMap(depthMap)
+        onRequestRender?.invoke()
+    }
+
+    fun setCinematicSubjectMask(mask: com.hinnka.mycamera.ml.SubjectMask?) {
+        cinematicSubjectMaskTexture.setSubjectMask(mask)
         onRequestRender?.invoke()
     }
 
@@ -834,6 +843,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         clarityOutputHeight = 0
         filmGrainGl.resetAfterContextLoss()
         humanVisionDepthTexture.resetAfterContextLoss()
+        cinematicSubjectMaskTexture.resetAfterContextLoss()
         highlightDiffusionGl.resetAfterContextLoss()
         filmGrainSourceTextureId = 0
         filmGrainSourceFboId = 0
@@ -1032,7 +1042,28 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         GLES30.glUniform1i(locations.uHumanVisionDepthTextureLocation, 5)
         GLES30.glUniform1i(
             locations.uHumanVisionDepthMapAvailableLocation,
-            if (applyHumanVisionDepth && hasDepthMap) 1 else 0,
+            if ((applyHumanVisionDepth && hasDepthMap) || (cinematicBokehEnabled && hasDepthMap)) 1 else 0,
+        )
+        val subjectMaskBinding = cinematicSubjectMaskTexture.bindAndUpload(textureUnit = 6)
+        GLES30.glUniform1i(locations.uCinematicMaskTextureLocation, 6)
+        GLES30.glUniform1i(
+            locations.uCinematicMaskAvailableLocation,
+            if (cinematicBokehEnabled && hasDepthMap && subjectMaskBinding.available) 1 else 0,
+        )
+        GLES30.glUniform1i(
+            locations.uCinematicBokehEnabledLocation,
+            if (cinematicBokehEnabled && hasDepthMap && subjectMaskBinding.available &&
+                !videoLogProfile.isEnabled
+            ) 1 else 0,
+        )
+        GLES30.glUniform1f(locations.uCinematicApertureLocation, cinematicAperture.coerceIn(1.4f, 11f))
+        GLES30.glUniform1f(locations.uCinematicFocusDepthLocation, cinematicFocusDepth.coerceIn(0f, 1f))
+        GLES30.glUniform4f(
+            locations.uCinematicMaskRegionLocation,
+            subjectMaskBinding.region.left,
+            subjectMaskBinding.region.top,
+            subjectMaskBinding.region.right,
+            subjectMaskBinding.region.bottom,
         )
 
         GLES30.glUniformMatrix4fv(locations.uMVPMatrixLocation, 1, false, targetMvpMatrix, 0)
@@ -4480,6 +4511,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         mgcEisHardwareBufferRenderer.release()
         mgcEisYuvRenderer.release()
         humanVisionDepthTexture.release()
+        cinematicSubjectMaskTexture.release()
         // 删除程序
         colorProgramCache.release()
         enginePreview.release()

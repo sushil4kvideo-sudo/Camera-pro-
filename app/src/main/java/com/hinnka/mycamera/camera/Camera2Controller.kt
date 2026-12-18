@@ -10616,6 +10616,24 @@ class Camera2Controller(private val context: Context) {
         spatialVideoTelephotoRecorder.setHumanVisionDepthMap(depthMap)
     }
 
+    fun setCinematicBokehEnabled(enabled: Boolean, aperture: Float) {
+        videoRecorder.setCinematicBokehEnabled(enabled, aperture)
+        spatialVideoRecorder.setCinematicBokehEnabled(enabled, aperture)
+        spatialVideoTelephotoRecorder.setCinematicBokehEnabled(enabled, aperture)
+    }
+
+    fun setCinematicFocusDepth(depth: Float) {
+        videoRecorder.setCinematicFocusDepth(depth)
+        spatialVideoRecorder.setCinematicFocusDepth(depth)
+        spatialVideoTelephotoRecorder.setCinematicFocusDepth(depth)
+    }
+
+    fun setCinematicSubjectMask(mask: com.hinnka.mycamera.ml.SubjectMask?) {
+        videoRecorder.setCinematicSubjectMask(mask)
+        spatialVideoRecorder.setCinematicSubjectMask(mask)
+        spatialVideoTelephotoRecorder.setCinematicSubjectMask(mask)
+    }
+
     fun setVideoLogProfile(logProfile: VideoLogProfile) {
         val previousProfile = _state.value.videoConfig.logProfile
         if (previousProfile != logProfile) {

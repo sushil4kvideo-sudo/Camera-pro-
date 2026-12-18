@@ -44,6 +44,12 @@ internal object PreviewColorShader {
             uniform float uHumanVisionDepthIntensity;
             uniform sampler2D uHumanVisionDepthTexture;
             uniform bool uHumanVisionDepthMapAvailable;
+            uniform bool uCinematicBokehEnabled;
+            uniform float uCinematicAperture;
+            uniform float uCinematicFocusDepth;
+            uniform sampler2D uCinematicMaskTexture;
+            uniform bool uCinematicMaskAvailable;
+            uniform vec4 uCinematicMaskRegion;
             uniform int uVideoLogCurve;
             uniform int uVideoColorSpace;
 
@@ -296,6 +302,66 @@ internal object PreviewColorShader {
                 return vec3(baseY) + enhancedChroma * min(1.0, gamutScale);
             }
 
+
+            float sampleCinematicSubjectMask(vec2 uv) {
+                vec2 imageUv = vec2(uv.x, 1.0 - uv.y);
+                vec2 regionSize = max(uCinematicMaskRegion.zw - uCinematicMaskRegion.xy, vec2(0.0001));
+                vec2 maskUv = (imageUv - uCinematicMaskRegion.xy) / regionSize;
+                float inRegion = step(0.0, maskUv.x) * step(0.0, maskUv.y) *
+                    step(maskUv.x, 1.0) * step(maskUv.y, 1.0);
+                return texture(uCinematicMaskTexture, clamp(maskUv, 0.0, 1.0)).r * inRegion;
+            }
+
+            // Depth-aware, subject-protected bokeh approximation. The camera source is
+            // sampled before the colour recipe so LUTs and grading are applied consistently
+            // to the composited result. Relative depth is used only as a focus-distance cue.
+            vec3 applyCinematicBokeh(vec3 centerColor, vec2 uv) {
+                if (!uCinematicBokehEnabled || !uHumanVisionDepthMapAvailable ||
+                    !uCinematicMaskAvailable) {
+                    return centerColor;
+                }
+
+                vec2 depthUv = vec2(uv.x, 1.0 - uv.y);
+                float depth = texture(uHumanVisionDepthTexture, depthUv).r;
+                float subjectCoverage = sampleCinematicSubjectMask(uv);
+                float backgroundCoverage = 1.0 - smoothstep(0.28, 0.78, subjectCoverage);
+                float depthDistance = abs(depth - uCinematicFocusDepth);
+                float depthOfField = smoothstep(0.025, 0.28, depthDistance);
+
+                float apertureStrength = clamp(
+                    (11.0 / max(uCinematicAperture, 1.4) - 1.0) / (11.0 / 1.4 - 1.0),
+                    0.0,
+                    1.0
+                );
+                float blurAmount = apertureStrength * depthOfField * backgroundCoverage;
+                float radiusPixels = blurAmount * 24.0;
+                if (radiusPixels < 0.65) return centerColor;
+
+                vec2 radius = max(uTexelSize, vec2(1.0 / 8192.0)) * radiusPixels;
+                vec3 accumulated = centerColor * 0.24;
+                float totalWeight = 0.24;
+
+                const vec2 directions[8] = vec2[8](
+                    vec2(1.0, 0.0), vec2(-1.0, 0.0),
+                    vec2(0.0, 1.0), vec2(0.0, -1.0),
+                    vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071),
+                    vec2(0.7071, -0.7071), vec2(-0.7071, -0.7071)
+                );
+                for (int i = 0; i < 8; ++i) {
+                    vec2 sampleUv = clamp(uv + directions[i] * radius, 0.0, 1.0);
+                    float sampleSubject = sampleCinematicSubjectMask(sampleUv);
+                    // Do not pull sharp foreground/subject pixels into the background blur.
+                    float protection = 1.0 - smoothstep(0.22, 0.68, sampleSubject);
+                    float tapWeight = protection * 0.095;
+                    accumulated += samplePreviewSource(sampleUv).rgb * tapWeight;
+                    totalWeight += tapWeight;
+                }
+
+                vec3 bokehColor = accumulated / max(totalWeight, 0.0001);
+                float edgeProtection = 1.0 - smoothstep(0.16, 0.70, subjectCoverage);
+                return mix(centerColor, bokehColor, clamp(blurAmount * edgeProtection, 0.0, 1.0));
+            }
+
             // LUMO: restrained SDR highlight shoulder, shadow-detail lift and hue-preserving chroma management.
             // It cannot reconstruct sensor-clipped data that was never captured.
             vec3 applyLumoNatural(vec3 srgbColor) {
@@ -346,6 +412,9 @@ internal object PreviewColorShader {
                     color = vec4(r, g, b, a);
                 }
                 """ else "vec4 color = samplePreviewSource(uvCoord);"}
+                if (uCinematicBokehEnabled) {
+                    color.rgb = applyCinematicBokeh(color.rgb, uvCoord);
+                }
 
                 ${if (variant.includeJpegInputToneCurve) """
                 color.rgb = applyJpegInputToneCurve(color.rgb);

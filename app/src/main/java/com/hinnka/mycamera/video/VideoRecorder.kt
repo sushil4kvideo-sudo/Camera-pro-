@@ -159,6 +159,10 @@ class VideoRecorder(
     @Volatile private var requestedHumanVisionDepthEnabled: Boolean = false
     @Volatile private var requestedHumanVisionDepthIntensity: Float = 1f
     @Volatile private var requestedHumanVisionDepthMap: com.hinnka.mycamera.ml.RelativeDepthMap? = null
+    @Volatile private var requestedCinematicBokehEnabled: Boolean = false
+    @Volatile private var requestedCinematicAperture: Float = 2.8f
+    @Volatile private var requestedCinematicFocusDepth: Float = 0.5f
+    @Volatile private var requestedCinematicSubjectMask: com.hinnka.mycamera.ml.SubjectMask? = null
     @Volatile private var requestedCameraInputIsHlg10: Boolean = false
     private var preparedEncoderColorConfig: VideoEncoderColorConfig? = null
     private var requestedOutputSize = Size(1080, 1920)
@@ -1165,6 +1169,22 @@ class VideoRecorder(
         renderer?.setHumanVisionDepthMap(depthMap)
     }
 
+    fun setCinematicBokehEnabled(enabled: Boolean, aperture: Float) {
+        requestedCinematicBokehEnabled = enabled
+        requestedCinematicAperture = aperture.coerceIn(1.4f, 11f)
+        renderer?.setCinematicBokehEnabled(requestedCinematicBokehEnabled, requestedCinematicAperture)
+    }
+
+    fun setCinematicFocusDepth(depth: Float) {
+        requestedCinematicFocusDepth = depth.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f
+        renderer?.setCinematicFocusDepth(requestedCinematicFocusDepth)
+    }
+
+    fun setCinematicSubjectMask(mask: com.hinnka.mycamera.ml.SubjectMask?) {
+        requestedCinematicSubjectMask = mask
+        renderer?.setCinematicSubjectMask(mask)
+    }
+
     private fun initializeRealtimeRenderer() {
         val encoderSurface = inputSurface ?: throw IllegalStateException("Video encoder input surface is not prepared")
         val encoderColorConfig = preparedEncoderColorConfig ?: VideoEncoderColorConfig.sdrDisplay()
@@ -1208,6 +1228,12 @@ class VideoRecorder(
             requestedHumanVisionDepthIntensity,
         )
         realtimeRenderer.setHumanVisionDepthMap(requestedHumanVisionDepthMap)
+        realtimeRenderer.setCinematicBokehEnabled(
+            requestedCinematicBokehEnabled,
+            requestedCinematicAperture,
+        )
+        realtimeRenderer.setCinematicFocusDepth(requestedCinematicFocusDepth)
+        realtimeRenderer.setCinematicSubjectMask(requestedCinematicSubjectMask)
         renderer = realtimeRenderer
         realtimeRenderer.initialize(
             encoderSurface = encoderSurface,
