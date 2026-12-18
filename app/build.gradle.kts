@@ -2,6 +2,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 
 
 plugins {
@@ -116,6 +117,117 @@ val downloadEyeFocusModel by tasks.registering {
         } finally {
             connection.disconnect()
             tempFile.delete()
+        }
+    }
+}
+
+
+/**
+ * Cinematic AI models are generated into the APK assets during the build. The installed
+ * application never downloads models: both files are SHA-256 pinned and packaged uncompressed.
+ */
+val cinematicAiAssetDirectory = layout.buildDirectory.dir("generated/cinematicAiAssets")
+val depthAnythingV2AssetFile = cinematicAiAssetDirectory.map {
+    it.file("depth_anything_v2/depth_anything_v2.tflite")
+}
+val u2NetpAssetFile = cinematicAiAssetDirectory.map { it.file("u2netp/u2netp.tflite") }
+val depthAnythingV2Sha256 =
+    "69302c7b94a2ebe6f31d5caa78cb72d7e15f5ba72804d0423e699787368a255f"
+val depthAnythingV2SizeBytes = 98_920_480L
+val u2NetpSha256 =
+    "558136589a47e97f53944ac3f65ba56f4efb5f6bae8e92b573e7c463d20fdb58"
+val u2NetpSizeBytes = 4_575_464L
+
+val downloadCinematicAiModels by tasks.registering {
+    outputs.files(depthAnythingV2AssetFile, u2NetpAssetFile)
+    doLast {
+        fun sha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") {
+                (it.toInt() and 0xff).toString(16).padStart(2, '0')
+            }
+        }
+
+        fun download(url: String, target: File) {
+            target.parentFile.mkdirs()
+            val temporary = File(target.parentFile, "${target.name}.download")
+            val connection = URL(url).openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = true
+                connection.connectTimeout = 30_000
+                connection.readTimeout = 300_000
+                connection.setRequestProperty("User-Agent", "CameraPro-Android-build")
+                connection.inputStream.use { input ->
+                    temporary.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (!temporary.renameTo(target)) {
+                    temporary.copyTo(target, overwrite = true)
+                }
+            } finally {
+                connection.disconnect()
+                temporary.delete()
+            }
+        }
+
+        val depthFile = depthAnythingV2AssetFile.get().asFile
+        if (!depthFile.isFile || depthFile.length() != depthAnythingV2SizeBytes ||
+            sha256(depthFile) != depthAnythingV2Sha256
+        ) {
+            val archive = File(depthFile.parentFile.parentFile, "depth_anything_v2-tflite-float.zip")
+            val extracted = File(depthFile.parentFile, "${depthFile.name}.part")
+            download(
+                "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/depth_anything_v2/releases/v0.59.0/depth_anything_v2-tflite-float.zip",
+                archive,
+            )
+            depthFile.parentFile.mkdirs()
+            var found = false
+            ZipInputStream(archive.inputStream().buffered()).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory && entry.name.substringAfterLast('/') == depthFile.name) {
+                        extracted.outputStream().use { output -> zip.copyTo(output) }
+                        found = true
+                        zip.closeEntry()
+                        break
+                    }
+                    zip.closeEntry()
+                    entry = zip.nextEntry
+                }
+            }
+            archive.delete()
+            if (!found || extracted.length() != depthAnythingV2SizeBytes ||
+                sha256(extracted) != depthAnythingV2Sha256
+            ) {
+                extracted.delete()
+                throw GradleException("Depth Anything V2 Small asset failed size/SHA-256 verification")
+            }
+            depthFile.parentFile.mkdirs()
+            if (!extracted.renameTo(depthFile)) extracted.copyTo(depthFile, overwrite = true)
+            extracted.delete()
+        }
+
+        val segmentationFile = u2NetpAssetFile.get().asFile
+        if (!segmentationFile.isFile || segmentationFile.length() != u2NetpSizeBytes ||
+            sha256(segmentationFile) != u2NetpSha256
+        ) {
+            download(
+                "https://huggingface.co/wasi-master/u2netp-tflite/resolve/main/u2netp.tflite",
+                segmentationFile,
+            )
+            if (segmentationFile.length() != u2NetpSizeBytes ||
+                sha256(segmentationFile) != u2NetpSha256
+            ) {
+                segmentationFile.delete()
+                throw GradleException("U2-NetP segmentation asset failed size/SHA-256 verification")
+            }
         }
     }
 }
@@ -246,10 +358,11 @@ android {
 // Package the generated MediaPipe model as a normal Android asset.
 android.sourceSets.getByName("main").assets.srcDir(eyeFocusAssetDirectory)
 android.sourceSets.getByName("main").assets.srcDir(timeAwareAwbAssetDirectory)
+android.sourceSets.getByName("main").assets.srcDir(cinematicAiAssetDirectory)
 
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("Assets")) {
-        dependsOn(downloadEyeFocusModel, exportTimeAwareAwbModel)
+        dependsOn(downloadEyeFocusModel, exportTimeAwareAwbModel, downloadCinematicAiModels)
     }
 }
 
