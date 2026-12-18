@@ -191,7 +191,7 @@ object SharedSubjectMaskEstimator {
             PLog.d(TAG, "U2NetP inference: backend=CPU/XNNPACK " +
                 "run=${runFinishedAt - runStartedAt}ms " +
                 "total=${SystemClock.elapsedRealtime() - startedAt}ms " +
-                "rawMin=$minimum rawMax=$maximum inputMax=$maximumChannel " +
+                "rawMin=$minimum rawMax=$maximum inputScale=255 " +
                 "source=${inputBitmap.width}x${inputBitmap.height} crop=$crop config=${inputBitmap.config}")
             check(range > MIN_OUTPUT_RANGE) { "U2NetP output has no usable dynamic range: $range" }
             for (index in values.indices) {
