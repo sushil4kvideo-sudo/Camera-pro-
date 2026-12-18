@@ -37,18 +37,21 @@ class TemporalSubjectMaskFilter {
 
 /** Robust per-frame focus reference computed from pixels covered by the primary subject mask. */
 fun resolveCinematicFocusDepth(depth: RelativeDepthMap, mask: SubjectMask): Float {
-    val samples = ArrayList<Float>(depth.values.size / 8)
+    // Keep the hot path unboxed: a boxed ArrayList<Float> here creates hundreds of
+    // thousands of short-lived objects on every AI update.
+    val samples = FloatArray(depth.values.size)
+    var sampleCount = 0
     for (y in 0 until depth.height) {
         val v = (y + 0.5f) / depth.height
         for (x in 0 until depth.width) {
             val index = y * depth.width + x
             val value = depth.values[index]
             if (value.isFinite() && mask.sample((x + 0.5f) / depth.width, v) >= 0.65f) {
-                samples.add(value.coerceIn(0f, 1f))
+                samples[sampleCount++] = value.coerceIn(0f, 1f)
             }
         }
     }
-    if (samples.size < 12) return 0.5f
-    samples.sort()
-    return samples[samples.size / 2]
+    if (sampleCount < 12) return 0.5f
+    samples.sort(0, sampleCount)
+    return samples[sampleCount / 2]
 }
