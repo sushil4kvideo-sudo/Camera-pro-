@@ -126,6 +126,7 @@ import com.hinnka.mycamera.raw.SpectralFilmSelection
 import com.hinnka.mycamera.ui.components.*
 import com.hinnka.mycamera.utils.OrientationObserver
 import com.hinnka.mycamera.utils.PhotoCaptureCrashLogger
+import com.hinnka.mycamera.utils.PLog
 import com.hinnka.mycamera.viewmodel.CameraViewModel
 import com.hinnka.mycamera.viewmodel.GalleryViewModel
 import com.hinnka.mycamera.video.CaptureMode
@@ -293,6 +294,7 @@ fun CameraScreen(
     val scope = rememberCoroutineScope()
     val state by viewModel.state.collectAsState()
     var showPositionLockUltraWideDiagnostics by rememberSaveable { mutableStateOf(false) }
+    var showCinematicAIDiagnostics by rememberSaveable { mutableStateOf(false) }
     var aiSubjectTrackingEnabled by rememberSaveable { mutableStateOf(false) }
     val aiSubjectPanController = remember {
         AiSubjectTrackingController(
@@ -336,6 +338,13 @@ fun CameraScreen(
         LogViewerDialog(
             onDismiss = { showPositionLockUltraWideDiagnostics = false },
             filterTag = POSITION_LOCK_ULTRA_WIDE_DIAGNOSTIC_TAG,
+        )
+    }
+    if (showCinematicAIDiagnostics) {
+        LogViewerDialog(
+            onDismiss = { showCinematicAIDiagnostics = false },
+            filterTag = "CinematicAI",
+            title = "Cinematic AI diagnostics",
         )
     }
     var dualCaptureEnabled by remember { mutableStateOf(false) }
@@ -567,7 +576,7 @@ fun CameraScreen(
         }.exceptionOrNull()
         val hairModelReady = hairInitializationFailure == null
         if (hairInitializationFailure != null) {
-            android.util.Log.w(
+            PLog.w(
                 "CinematicAI",
                 "Optional hair refinement is unavailable; continuing without hair detail",
                 hairInitializationFailure,
@@ -580,14 +589,21 @@ fun CameraScreen(
             val initializationFailure = requireNotNull(
                 depthInitializationFailure ?: segmentationInitializationFailure
             )
-            android.util.Log.e(
+            val failureDetail = initializationFailure.message
+                ?.replace('\n', ' ')
+                ?.take(140)
+                ?: initializationFailure.javaClass.simpleName
+            PLog.e(
                 "CinematicAI",
-                "$failedModel model initialization failed",
+                "$failedModel model initialization failed: $failureDetail",
                 initializationFailure,
             )
             cinematicPerformance = CinematicPerformanceSnapshot(
-                modelStatus = "$failedModel init failed: ${initializationFailure.javaClass.simpleName}",
+                modelStatus = "$failedModel init failed: $failureDetail",
             )
+            // Open the in-app log viewer after the error is stored so Copy log includes
+            // the full exception chain, tensor metadata and stack trace.
+            showCinematicAIDiagnostics = true
             return@LaunchedEffect
         }
 

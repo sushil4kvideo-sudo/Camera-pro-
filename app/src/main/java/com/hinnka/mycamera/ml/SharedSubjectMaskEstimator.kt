@@ -11,6 +11,7 @@ import com.hinnka.mycamera.utils.LargeDirectBuffer
 import com.hinnka.mycamera.utils.PLog
 import java.io.FileInputStream
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
@@ -38,6 +39,9 @@ object SharedSubjectMaskEstimator {
 
     // Access, including initialization and destruction, is confined to the dispatcher.
     private var interpreter: Interpreter? = null
+    private var outputTensorIndex = 0
+    private var outputWidth = MODEL_SIZE
+    private var outputHeight = MODEL_SIZE
 
     /** Loads and validates the packaged segmentation model before the first camera frame. */
     suspend fun prewarm(context: Context) {
@@ -45,7 +49,12 @@ object SharedSubjectMaskEstimator {
             mutex.withLock {
                 ensureActive()
                 if (interpreter == null) {
-                    interpreter = createInterpreter(context.applicationContext)
+                    try {
+                        interpreter = createInterpreter(context.applicationContext)
+                    } catch (error: Throwable) {
+                        PLog.e("CinematicAI", "U²-NetP interpreter initialization failed", error)
+                        throw error
+                    }
                 }
             }
         }
@@ -96,6 +105,14 @@ object SharedSubjectMaskEstimator {
         }
     }
 
+    private data class MaskOutputCandidate(
+        val index: Int,
+        val name: String,
+        val width: Int,
+        val height: Int,
+        val shape: IntArray,
+    )
+
     private fun createInterpreter(context: Context): Interpreter {
         val startedAt = SystemClock.elapsedRealtime()
         val model = context.assets.openFd(MODEL_ASSET).use { descriptor ->
@@ -109,26 +126,82 @@ object SharedSubjectMaskEstimator {
         }
         val created = Interpreter(model, options)
         try {
-            check(created.inputTensorCount == 1 && created.outputTensorCount == 1) {
-                "U2NetP requires exactly one input and one fused output"
+            check(created.inputTensorCount == 1) {
+                "U2NetP expects one RGB input; actual input count=${created.inputTensorCount}"
             }
             val input = created.getInputTensor(0)
-            val output = created.getOutputTensor(0)
+            val inputShape = input.shape()
             check(input.dataType() == DataType.FLOAT32 &&
-                input.shape().contentEquals(intArrayOf(1, MODEL_SIZE, MODEL_SIZE, CHANNEL_COUNT))) {
-                "Unexpected U2NetP input: ${input.dataType()} ${input.shape().contentToString()}"
+                inputShape.contentEquals(intArrayOf(1, MODEL_SIZE, MODEL_SIZE, CHANNEL_COUNT))
+            ) {
+                "Unexpected U2NetP input: type=${input.dataType()} shape=${inputShape.contentToString()}"
             }
-            check(output.dataType() == DataType.FLOAT32 &&
-                output.shape().contentEquals(intArrayOf(1, MODEL_SIZE, MODEL_SIZE, 1))) {
-                "Unexpected U2NetP output: ${output.dataType()} ${output.shape().contentToString()}"
+
+            // The pinned U2-NetP graph exposes the fused saliency mask (tensor 1959)
+            // plus auxiliary side outputs. Requiring outputTensorCount == 1 rejects the
+            // real upstream model. Prefer the named fused output; exported TFLite builds
+            // also preserve it as output zero when tensor names are rewritten.
+            val outputs = (0 until created.outputTensorCount).map { index ->
+                val tensor = created.getOutputTensor(index)
+                val shape = tensor.shape()
+                val dimensions = resolveMaskDimensions(shape)
+                val name = tensor.name()
+                if (tensor.dataType() == DataType.FLOAT32 && dimensions != null) {
+                    MaskOutputCandidate(
+                        index = index,
+                        name = name,
+                        width = dimensions.first,
+                        height = dimensions.second,
+                        shape = shape,
+                    )
+                } else {
+                    null
+                }
+            }.filterNotNull()
+
+            val outputSummary = (0 until created.outputTensorCount).joinToString("; ") { index ->
+                val tensor = created.getOutputTensor(index)
+                "#$index ${tensor.name()} ${tensor.dataType()} ${tensor.shape().contentToString()}"
             }
+            val selected = outputs.firstOrNull {
+                it.name.contains("1959", ignoreCase = true)
+            } ?: outputs.firstOrNull { it.index == 0 }
+                ?: outputs.maxByOrNull { it.width.toLong() * it.height.toLong() }
+
+            check(selected != null) {
+                "No compatible single-channel FLOAT32 U2NetP mask output. Outputs=[$outputSummary]"
+            }
+            outputTensorIndex = selected.index
+            outputWidth = selected.width
+            outputHeight = selected.height
+
+            val diagnostic = "U2-NetP tensors: input=${inputShape.contentToString()} " +
+                "outputs=[$outputSummary] selected=#${selected.index} " +
+                "${selected.name} ${selected.shape.contentToString()}"
+            PLog.i("CinematicAI", diagnostic)
+            PLog.d(TAG, diagnostic)
             PLog.d(TAG, "U2NetP ready: backend=CPU/XNNPACK threads=4 " +
-                "input=${input.shape().contentToString()} output=${output.shape().contentToString()} " +
-                "init=${SystemClock.elapsedRealtime() - startedAt}ms")
+                "mask=${outputWidth}x$outputHeight init=${SystemClock.elapsedRealtime() - startedAt}ms")
             return created
         } catch (error: Throwable) {
-            created.close()
+            runCatching { created.close() }
             throw error
+        }
+    }
+
+    private fun resolveMaskDimensions(shape: IntArray): Pair<Int, Int>? {
+        if (shape.any { it <= 0 }) return null
+        return when {
+            // NHWC [1, H, W, 1]
+            shape.size == 4 && shape[0] == 1 && shape[3] == 1 &&
+                shape[1] > 1 && shape[2] > 1 -> shape[2] to shape[1]
+            // NCHW [1, 1, H, W]
+            shape.size == 4 && shape[0] == 1 && shape[1] == 1 &&
+                shape[2] > 1 && shape[3] > 1 -> shape[3] to shape[2]
+            // Rank-three saliency mask [1, H, W]
+            shape.size == 3 && shape[0] == 1 &&
+                shape[1] > 1 && shape[2] > 1 -> shape[2] to shape[1]
+            else -> null
         }
     }
 
@@ -159,24 +232,47 @@ object SharedSubjectMaskEstimator {
                 pixelCount.toLong() * CHANNEL_COUNT * Float.SIZE_BYTES, "U2NetP input",
             ) ?: throw IllegalStateException("Unable to allocate U2NetP input buffer")
             inputBytes = inputBuffer
+            inputBuffer.order(ByteOrder.nativeOrder())
+            val outputTensor = model.getOutputTensor(outputTensorIndex)
+            check(outputTensor.dataType() == DataType.FLOAT32) {
+                "Selected U2NetP mask output is not FLOAT32: ${outputTensor.dataType()}"
+            }
+            val outputElementCount = outputWidth.toLong() * outputHeight.toLong()
+            check(outputTensor.numBytes().toLong() == outputElementCount * Float.SIZE_BYTES) {
+                "U2NetP selected output byte count mismatch: tensorBytes=${outputTensor.numBytes()} " +
+                    "expected=${outputElementCount * Float.SIZE_BYTES}"
+            }
             val outputBuffer = LargeDirectBuffer.allocate(
-                pixelCount.toLong() * Float.SIZE_BYTES, "U2NetP output",
+                outputTensor.numBytes().toLong(), "U2NetP output",
             ) ?: throw IllegalStateException("Unable to allocate U2NetP output buffer")
             outputBytes = outputBuffer
+            outputBuffer.order(ByteOrder.nativeOrder())
+
+            // This model's published preprocessing divides RGB values by the brightest
+            // channel in the frame before ImageNet normalization (not by a fixed 255).
+            val brightestValue = pixels.maxOf { pixel ->
+                maxOf((pixel ushr 16) and 0xff, (pixel ushr 8) and 0xff, pixel and 0xff)
+            }.coerceAtLeast(1).toFloat()
             val input = inputBuffer.asFloatBuffer()
-            val output = outputBuffer.asFloatBuffer()
             for (pixel in pixels) {
-                input.put((((pixel ushr 16) and 0xff) / 255f - INPUT_MEAN[0]) / INPUT_STD[0])
-                input.put((((pixel ushr 8) and 0xff) / 255f - INPUT_MEAN[1]) / INPUT_STD[1])
-                input.put(((pixel and 0xff) / 255f - INPUT_MEAN[2]) / INPUT_STD[2])
+                input.put((((pixel ushr 16) and 0xff) / brightestValue - INPUT_MEAN[0]) / INPUT_STD[0])
+                input.put((((pixel ushr 8) and 0xff) / brightestValue - INPUT_MEAN[1]) / INPUT_STD[1])
+                input.put(((pixel and 0xff) / brightestValue - INPUT_MEAN[2]) / INPUT_STD[2])
             }
-            input.rewind()
-            output.rewind()
+            inputBuffer.rewind()
+            outputBuffer.rewind()
             val runStartedAt = SystemClock.elapsedRealtime()
-            model.run(input, output)
+            model.runForMultipleInputsOutputs(
+                arrayOf(inputBuffer),
+                mapOf(outputTensorIndex to outputBuffer),
+            )
             val runFinishedAt = SystemClock.elapsedRealtime()
-            output.rewind()
-            val values = FloatArray(pixelCount)
+            outputBuffer.rewind()
+            val output = outputBuffer.asFloatBuffer()
+            val values = FloatArray(outputWidth * outputHeight)
+            check(output.remaining() >= values.size) {
+                "U2NetP output buffer is too small: remaining=${output.remaining()} required=${values.size}"
+            }
             output.get(values)
             var minimum = Float.POSITIVE_INFINITY
             var maximum = Float.NEGATIVE_INFINITY

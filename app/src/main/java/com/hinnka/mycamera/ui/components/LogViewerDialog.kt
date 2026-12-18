@@ -45,6 +45,7 @@ fun LogViewerDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     filterTag: String? = null,
+    title: String? = null,
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -52,7 +53,7 @@ fun LogViewerDialog(
         PLog.getAllLogs().filter { filterTag == null || it.tag == filterTag }
     }
     val logStats = remember(logs) { PLog.getLogStats(logs) }
-    val viewerTitle = when (filterTag) {
+    val viewerTitle = title ?: when (filterTag) {
         "TopOffZoom" -> "Top Off Zoom diagnostics"
         POSITION_LOCK_ULTRA_WIDE_DIAGNOSTIC_TAG -> "Ultra-Wide Position Lock diagnostics"
         else -> "日志查看器"
