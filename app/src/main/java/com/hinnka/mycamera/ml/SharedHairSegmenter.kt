@@ -71,31 +71,43 @@ object SharedHairSegmenter {
                     try {
                         val timestamp = maxOf(cameraTimestampMs, lastTimestampMs + 1L)
                         val image = BitmapImageBuilder(guide).build()
-                        val result = active.segmentForVideo(image, timestamp)
+                        val result = try {
+                            active.segmentForVideo(image, timestamp)
+                        } finally {
+                            // MediaPipe MPImage keeps a reference-counted native bitmap wrapper.
+                            image.close()
+                        }
                         lastTimestampMs = timestamp
                         ensureActive()
                         val masks = result.confidenceMasks().orElse(null) ?: return@withLock null
-                        if (masks.isEmpty()) return@withLock null
-                        val index = hairMaskIndex.takeIf { it in masks.indices } ?: masks.lastIndex
-                        val hairImage = masks[index]
-                        val floatBuffer = ByteBufferExtractor.extract(hairImage)
-                            .order(ByteOrder.nativeOrder())
-                            .asFloatBuffer()
-                        val maskWidth = hairImage.width
-                        val maskHeight = hairImage.height
-                        val count = maskWidth * maskHeight
-                        if (maskWidth <= 0 || maskHeight <= 0 ||
-                            count < MIN_MASK_PIXELS || floatBuffer.capacity() < count
-                        ) {
-                            PLog.w(TAG, "Invalid hair confidence mask: ${maskWidth}x${maskHeight}")
-                            return@withLock null
+                        try {
+                            if (masks.isEmpty()) return@withLock null
+                            val index = hairMaskIndex.takeIf { it in masks.indices } ?: masks.lastIndex
+                            val hairImage = masks[index]
+                            val floatBuffer = ByteBufferExtractor.extract(hairImage)
+                                .order(ByteOrder.nativeOrder())
+                                .asFloatBuffer()
+                            val maskWidth = hairImage.width
+                            val maskHeight = hairImage.height
+                            val count = maskWidth * maskHeight
+                            if (maskWidth <= 0 || maskHeight <= 0 ||
+                                count < MIN_MASK_PIXELS || floatBuffer.capacity() < count
+                            ) {
+                                PLog.w(TAG, "Invalid hair confidence mask: ${maskWidth}x${maskHeight}")
+                                return@withLock null
+                            }
+                            val values = FloatArray(count)
+                            for (i in 0 until count) {
+                                val value = floatBuffer.get(i)
+                                values[i] = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
+                            }
+                            SubjectMask(maskWidth, maskHeight, values, SubjectMaskRegion.FULL)
+                        } finally {
+                            // ImageSegmenter returns copied CPU masks when no result listener is set.
+                            // Release every native image as soon as its confidence data is copied.
+                            masks.forEach { it.close() }
+                            result.categoryMask().ifPresent { it.close() }
                         }
-                        val values = FloatArray(count)
-                        for (i in 0 until count) {
-                            val value = floatBuffer.get(i)
-                            values[i] = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
-                        }
-                        SubjectMask(maskWidth, maskHeight, values, SubjectMaskRegion.FULL)
                     } finally {
                         if (guide !== inputBitmap && !guide.isRecycled) guide.recycle()
                     }
