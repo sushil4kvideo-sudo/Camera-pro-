@@ -23,21 +23,27 @@ object SharedDepthEstimator {
     private var estimatorInstallationRevision = -1L
 
     suspend fun prewarm(context: Context) {
-        if (!DepthModelManager.isInstalled(context)) {
-            throw IllegalStateException("A compatible depth model is not installed")
+        val appContext = context.applicationContext
+        val bundledModelReady = withContext(estimatorDispatcher) {
+            DepthModelManager.ensureBundledModelInstalled(appContext)
         }
-        withEstimator(context) { }
+        if (!bundledModelReady) {
+            throw IllegalStateException("The bundled Depth Anything V2 model failed verification")
+        }
+        withEstimator(appContext) { }
     }
 
     suspend fun estimateDepth(
         context: Context,
         inputBitmap: Bitmap
     ): RelativeDepthMap? {
-        if (!DepthModelManager.isInstalled(context)) {
-            return null
+        val appContext = context.applicationContext
+        val bundledModelReady = withContext(estimatorDispatcher) {
+            DepthModelManager.ensureBundledModelInstalled(appContext)
         }
+        if (!bundledModelReady) return null
         return try {
-            withEstimator(context) { estimator ->
+            withEstimator(appContext) { estimator ->
                 estimator.estimateDepth(inputBitmap)
             }
         } catch (e: Exception) {
