@@ -5233,125 +5233,115 @@ private fun CaptureModeSwitcher(
     onVideoEditSwipeUp: () -> Unit,
     onVideoPillBoundsChanged: (Rect) -> Unit
 ) {
-    val selectedIndex = if (shootingMode == CameraShootingMode.VIDEO) 0 else 1
+    val selectedIndex = when (shootingMode) {
+        CameraShootingMode.CINEMATIC -> 0
+        CameraShootingMode.VIDEO -> 1
+        CameraShootingMode.PROFESSIONAL,
+        CameraShootingMode.PHOTO -> 2
+    }
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val pillWidth = 85.5.dp
+    val selectedOffset by animateDpAsState(
+        targetValue = pillWidth * selectedIndex,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+        label = "camera-mode-pill-offset",
+    )
 
-    if (oppoStyle) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .width(171.dp)
-                .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
-                .onGloballyPositioned { coordinates ->
-                    val bounds = coordinates.boundsInRoot()
-                    onVideoPillBoundsChanged(Rect(bounds.left, bounds.top, bounds.left + bounds.width / 2f, bounds.bottom))
-                }
-                .videoPillSwipeUpGesture(
-                    videoSelected = shootingMode == CameraShootingMode.VIDEO,
-                    enabled = enabled,
-                    onSwipeUp = onVideoEditSwipeUp
-                )
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF202020))
-                .padding(3.dp)
-        ) {
-            // Preserve the existing OPPO-style switcher; only the standard liquid-glass
-            // switcher is replaced by the Prismal segmented-control component.
-            val knobWidth = maxWidth / 2
-            val knobOffset = knobWidth * selectedIndex
+    LaunchedEffect(selectedIndex) {
+        val targetScroll = with(density) { (pillWidth * selectedIndex).roundToPx() }
+        scrollState.animateScrollTo(targetScroll.coerceAtMost(scrollState.maxValue))
+    }
 
-            Box(
-                modifier = Modifier
-                    .offset(x = knobOffset)
-                    .width(knobWidth)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(Color(0xFF303030))
+    Box(
+        modifier = Modifier
+            .width(171.dp)
+            .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
+            .clip(if (oppoStyle) RoundedCornerShape(18.dp) else CircleShape)
+            .background(
+                if (oppoStyle) Color(0xFF202020)
+                else Color(0xFF787880).copy(alpha = 0.36f)
             )
-
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ModeSwitcherItem(
-                    label = stringResource(R.string.capture_mode_video).uppercase() +
-                        if (shootingMode == CameraShootingMode.VIDEO) " ▴" else "",
-                    selected = shootingMode == CameraShootingMode.VIDEO,
-                    enabled = enabled,
-                    onClick = { onModeSelected(CameraShootingMode.VIDEO) },
-                    modifier = Modifier.weight(1f),
-                    selectedContentColor = Color(0xFFFF9A32)
-                )
-                ModeSwitcherItem(
-                    label = stringResource(R.string.capture_mode_photo).uppercase() +
-                        if (shootingMode != CameraShootingMode.VIDEO) " ▴" else "",
-                    selected = shootingMode != CameraShootingMode.VIDEO,
-                    enabled = enabled,
-                    onClick = { onModeSelected(CameraShootingMode.PHOTO) },
-                    modifier = Modifier.weight(1f),
-                    selectedContentColor = Color(0xFFFF9A32)
-                )
-            }
-        }
-    } else {
-        // Use the actual Prismal segmented control (the top component in the reference),
-        // not the bottom-tabs or horizontal-selector component. It provides the springy
-        // selected pill, refractive highlight, tap selection and draggable thumb.
-        Box(
-            modifier = Modifier
-                .width(171.dp)
-                .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
-                // Match the outer track height to Prismal's full-height selected pill.
-                // The library's built-in track is intentionally inset by 6.dp vertically.
-                .clip(CircleShape)
-                .background(Color(0xFF787880).copy(alpha = 0.36f))
-                .onGloballyPositioned { coordinates ->
-                    val bounds = coordinates.boundsInRoot()
-                    onVideoPillBoundsChanged(Rect(bounds.left, bounds.top, bounds.left + bounds.width / 2f, bounds.bottom))
-                }
-                .videoPillSwipeUpGesture(
-                    videoSelected = shootingMode == CameraShootingMode.VIDEO,
-                    enabled = enabled,
-                    onSwipeUp = onVideoEditSwipeUp
-                )
-                .pointerInput(enabled) {
-                    if (!enabled) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent(PointerEventPass.Initial)
-                                    .changes
-                                    .forEach { it.consume() }
-                            }
+            .pointerInput(enabled) {
+                if (!enabled) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                                .changes
+                                .forEach { it.consume() }
                         }
                     }
-                },
-            contentAlignment = Alignment.Center
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .horizontalScroll(scrollState),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            PrismalSegmentedControl(
-                labels = listOf(
-                    stringResource(R.string.capture_mode_video).uppercase(),
-                    stringResource(R.string.capture_mode_photo).uppercase()
-                ),
-                selectedIndex = selectedIndex,
-                onSelected = { index ->
-                    if (enabled) {
-                        onModeSelected(
-                            if (index == 0) CameraShootingMode.VIDEO else CameraShootingMode.PHOTO
+            Box(
+                modifier = Modifier
+                    .width(pillWidth * 3)
+                    .height(CameraControlsLayoutDefaults.ModeSwitcherHeight),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = selectedOffset)
+                        .width(pillWidth)
+                        .fillMaxHeight()
+                        .padding(if (oppoStyle) 3.dp else 0.dp)
+                        .clip(if (oppoStyle) RoundedCornerShape(15.dp) else CircleShape)
+                        .background(
+                            if (oppoStyle) Color(0xFF303030)
+                            else Color.White.copy(alpha = 0.28f)
                         )
-                    }
-                },
-                backdrop = modeSwitcherBackdrop,
-                modifier = Modifier.fillMaxSize(),
-                textStyle = TextStyle(
-                    fontSize = 14.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.sp
-                ),
-                textColor = Color.White,
-                trackColor = Color.Transparent,
-                thumbColor = Color.White.copy(alpha = 0.28f),
-                height = CameraControlsLayoutDefaults.ModeSwitcherHeight,
-                hapticFeedback = enabled
-            )
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModeSwitcherItem(
+                        label = "CINEMATIC",
+                        selected = shootingMode == CameraShootingMode.CINEMATIC,
+                        enabled = enabled,
+                        onClick = { onModeSelected(CameraShootingMode.CINEMATIC) },
+                        modifier = Modifier.width(pillWidth),
+                        selectedContentColor = if (oppoStyle) Color(0xFFFF9A32) else Color.White,
+                    )
+                    ModeSwitcherItem(
+                        label = "VIDEO",
+                        selected = shootingMode == CameraShootingMode.VIDEO,
+                        enabled = enabled,
+                        onClick = { onModeSelected(CameraShootingMode.VIDEO) },
+                        modifier = Modifier
+                            .width(pillWidth)
+                            .onGloballyPositioned { coordinates ->
+                                val bounds = coordinates.boundsInRoot()
+                                onVideoPillBoundsChanged(
+                                    Rect(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                                )
+                            }
+                            .videoPillSwipeUpGesture(
+                                videoSelected = shootingMode == CameraShootingMode.VIDEO,
+                                enabled = enabled,
+                                onSwipeUp = onVideoEditSwipeUp,
+                            ),
+                        selectedContentColor = if (oppoStyle) Color(0xFFFF9A32) else Color.White,
+                    )
+                    ModeSwitcherItem(
+                        label = stringResource(R.string.capture_mode_photo).uppercase(),
+                        selected = shootingMode == CameraShootingMode.PHOTO ||
+                            shootingMode == CameraShootingMode.PROFESSIONAL,
+                        enabled = enabled,
+                        onClick = { onModeSelected(CameraShootingMode.PHOTO) },
+                        modifier = Modifier.width(pillWidth),
+                        selectedContentColor = if (oppoStyle) Color(0xFFFF9A32) else Color.White,
+                    )
+                }
+            }
         }
     }
 }
