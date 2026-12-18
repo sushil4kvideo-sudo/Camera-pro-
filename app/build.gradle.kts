@@ -131,15 +131,18 @@ val depthAnythingV2AssetFile = cinematicAiAssetDirectory.map {
     it.file("depth_anything_v2/depth_anything_v2.tflite")
 }
 val u2NetpAssetFile = cinematicAiAssetDirectory.map { it.file("u2netp/u2netp.tflite") }
+val hairSegmenterAssetFile = cinematicAiAssetDirectory.map { it.file("cinematic_ai/hair_segmenter.tflite") }
 val depthAnythingV2Sha256 =
     "69302c7b94a2ebe6f31d5caa78cb72d7e15f5ba72804d0423e699787368a255f"
 val depthAnythingV2SizeBytes = 98_920_480L
 val u2NetpSha256 =
     "558136589a47e97f53944ac3f65ba56f4efb5f6bae8e92b573e7c463d20fdb58"
 val u2NetpSizeBytes = 4_575_464L
+val hairSegmenterSha256 = "2628cf3ce5f695f604cbea2841e00befcaa3624bf80caf3664bef2656d59bf84"
+val hairSegmenterSizeBytes = 781_618L
 
 val downloadCinematicAiModels by tasks.registering {
-    outputs.files(depthAnythingV2AssetFile, u2NetpAssetFile)
+    outputs.files(depthAnythingV2AssetFile, u2NetpAssetFile, hairSegmenterAssetFile)
     doLast {
         fun sha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -227,6 +230,22 @@ val downloadCinematicAiModels by tasks.registering {
             ) {
                 segmentationFile.delete()
                 throw GradleException("U2-NetP segmentation asset failed size/SHA-256 verification")
+            }
+        }
+
+        val hairFile = hairSegmenterAssetFile.get().asFile
+        if (!hairFile.isFile || hairFile.length() != hairSegmenterSizeBytes ||
+            sha256(hairFile) != hairSegmenterSha256
+        ) {
+            download(
+                "https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Hair/resolve/main/hair_segmenter.tflite",
+                hairFile,
+            )
+            if (hairFile.length() != hairSegmenterSizeBytes ||
+                sha256(hairFile) != hairSegmenterSha256
+            ) {
+                hairFile.delete()
+                throw GradleException("MediaPipe Hair Segmenter asset failed size/SHA-256 verification")
             }
         }
     }
