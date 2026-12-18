@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 object SharedHairSegmenter {
     private const val TAG = "SharedHairSegmenter"
     private const val MODEL_ASSET = "cinematic_ai/hair_segmenter.tflite"
-    private const val MAX_INPUT_EDGE = 320
+    private const val MAX_INPUT_EDGE = 512 // Preserve hair detail at the model's native input edge.
     private const val MIN_MASK_PIXELS = 16
 
     private val mutex = Mutex()
