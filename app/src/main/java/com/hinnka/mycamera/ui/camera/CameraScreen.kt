@@ -546,6 +546,9 @@ fun CameraScreen(
         if (!modelsReady) {
             viewModel.setCinematicBokehEnabled(false, cinematicAperture)
             viewModel.setCinematicSubjectMask(null)
+            cinematicPerformance = CinematicPerformanceSnapshot(
+                modelStatus = "Bundled AI model initialization failed",
+            )
             return@LaunchedEffect
         }
 
@@ -5466,11 +5469,8 @@ private fun Modifier.videoPillSwipeUpGesture(
                 pass = PointerEventPass.Initial
             )
 
-            // The Video segment is the left half. Photo taps/drags remain untouched.
-            if (down.position.x >= size.width / 2f) {
-                return@awaitEachGesture
-            }
-
+            // This gesture is attached only to the Video pill, so the complete
+            // pill width is eligible; Cinematic and Photo remain unaffected.
             var triggered = false
             while (true) {
                 // Observe after child handlers so the segmented control cannot hide
