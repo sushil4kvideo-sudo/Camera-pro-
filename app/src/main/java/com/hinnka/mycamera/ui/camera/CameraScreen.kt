@@ -584,7 +584,7 @@ fun CameraScreen(
         while (isActive) {
             val frameStartedAtMs = SystemClock.elapsedRealtime()
             val frame = suspendCancellableCoroutine<Bitmap?> { continuation ->
-                glView.captureOriginalPreviewFrame(1280) { bitmap ->
+                glView.captureOriginalPreviewFrame(720) { bitmap ->
                     if (continuation.isActive) {
                         continuation.resume(bitmap)
                     } else if (bitmap != null && !bitmap.isRecycled) {
@@ -615,7 +615,7 @@ fun CameraScreen(
                             null
                         }
                         latestHairLatencyMs = SystemClock.elapsedRealtime() - hairStartedAt
-                        if (hairModelReady) hairRunCount += 1
+                        if (hairMask != null) hairRunCount += 1
                         if (subjectMask != null && isActive) {
                             latestModelStatus = if (hairMask != null) {
                                 "Depth + U²-NetP + hair ready"
