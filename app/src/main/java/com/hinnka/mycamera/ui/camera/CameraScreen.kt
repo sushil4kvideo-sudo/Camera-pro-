@@ -621,6 +621,13 @@ fun CameraScreen(
         var latestHairLatencyMs = 0L
         var latestGuideResolution = "—"
         var latestModelStatus = "Models ready"
+        var cinematicFailureDiagnosticsOpened = false
+        fun reportCinematicFailure(message: String, error: Throwable? = null) {
+            if (cinematicFailureDiagnosticsOpened) return
+            cinematicFailureDiagnosticsOpened = true
+            PLog.e("CinematicAI", message, error)
+            showCinematicAIDiagnostics = true
+        }
         while (isActive) {
             val frameStartedAtMs = SystemClock.elapsedRealtime()
             val frame = suspendCancellableCoroutine<Bitmap?> { continuation ->
@@ -681,14 +688,21 @@ fun CameraScreen(
                             // A missing mask must never turn into a full-frame blur.
                             latestModelStatus = "Segmentation output unavailable"
                             viewModel.setCinematicSubjectMask(null)
+                            reportCinematicFailure(
+                                "U²-NetP returned no usable subject mask during Cinematic video inference."
+                            )
                         }
                     } else {
                         latestModelStatus = "Depth output unavailable"
                         viewModel.setCinematicSubjectMask(null)
+                        reportCinematicFailure(
+                            "Depth estimator returned no depth map during Cinematic video inference."
+                        )
                     }
                 } catch (error: Exception) {
                     latestModelStatus = "AI inference error"
                     viewModel.setCinematicSubjectMask(null)
+                    reportCinematicFailure("Cinematic AI frame inference failed.", error)
                 } finally {
                     if (!frame.isRecycled) frame.recycle()
                 }

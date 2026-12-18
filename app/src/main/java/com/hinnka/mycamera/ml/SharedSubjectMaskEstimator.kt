@@ -90,7 +90,7 @@ object SharedSubjectMaskEstimator {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            PLog.e(TAG, "U2NetP subject mask inference failed", error)
+            PLog.e("CinematicAI", "U²-NetP subject mask inference failed", error)
             null
         }
     }
