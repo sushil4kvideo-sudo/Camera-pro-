@@ -602,6 +602,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     @Volatile var cinematicAperture: Float = 2.8f
     @Volatile var cinematicFocusDepth: Float = 0.5f
     private val cinematicSubjectMaskTexture = CinematicSubjectMaskTexture()
+    private var lastCinematicBokehGate = "UNSET"
 
     fun setHumanVisionDepthMap(depthMap: com.hinnka.mycamera.ml.RelativeDepthMap?) {
         humanVisionDepthTexture.setDepthMap(depthMap)
@@ -1045,6 +1046,22 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             if ((applyHumanVisionDepth && hasDepthMap) || (cinematicBokehEnabled && hasDepthMap)) 1 else 0,
         )
         val subjectMaskBinding = cinematicSubjectMaskTexture.bindAndUpload(textureUnit = 6)
+        val cinematicBokehGate = when {
+            !cinematicBokehEnabled -> "DISABLED"
+            !hasDepthMap -> "DEPTH_TEXTURE_MISSING"
+            !subjectMaskBinding.available -> "SUBJECT_MASK_TEXTURE_MISSING"
+            videoLogProfile.isEnabled -> "VIDEO_LOG_ACTIVE"
+            else -> "ACTIVE"
+        }
+        if (cinematicBokehGate != lastCinematicBokehGate) {
+            lastCinematicBokehGate = cinematicBokehGate
+            PLog.i(
+                "CinematicAI",
+                "Preview bokeh gate=$cinematicBokehGate depthTexture=$hasDepthMap " +
+                    "maskTexture=${subjectMaskBinding.available} aperture=$cinematicAperture " +
+                    "focusDepth=$cinematicFocusDepth",
+            )
+        }
         GLES30.glUniform1i(locations.uCinematicMaskTextureLocation, 6)
         GLES30.glUniform1i(
             locations.uCinematicMaskAvailableLocation,
@@ -1052,9 +1069,7 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         )
         GLES30.glUniform1i(
             locations.uCinematicBokehEnabledLocation,
-            if (cinematicBokehEnabled && hasDepthMap && subjectMaskBinding.available &&
-                !videoLogProfile.isEnabled
-            ) 1 else 0,
+            if (cinematicBokehGate == "ACTIVE") 1 else 0,
         )
         GLES30.glUniform1f(locations.uCinematicApertureLocation, cinematicAperture.coerceIn(1.4f, 11f))
         GLES30.glUniform1f(locations.uCinematicFocusDepthLocation, cinematicFocusDepth.coerceIn(0f, 1f))
