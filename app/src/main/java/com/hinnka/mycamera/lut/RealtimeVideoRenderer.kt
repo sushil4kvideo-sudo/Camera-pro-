@@ -15,6 +15,7 @@ import android.opengl.Matrix
 import android.util.Size
 import android.view.Surface
 import com.hinnka.mycamera.model.ColorRecipeParams
+import com.hinnka.mycamera.processor.GlesGpuTimerQuery
 import com.hinnka.mycamera.stabilization.DEFAULT_VIDEO_STABILIZATION_LOOKAHEAD
 import com.hinnka.mycamera.stabilization.POSITION_LOCK_CROP_ZOOM
 import com.hinnka.mycamera.stabilization.RealtimeStabilizationCoordinator
@@ -240,6 +241,9 @@ class RealtimeVideoRenderer(
     private var diagnosticEglSwapFrames = 0L
     private var diagnosticEglSwapTotalNs = 0L
     private var diagnosticEglSwapMaxNs = 0L
+    private val diagnosticPendingGpuTimerQueries = java.util.ArrayDeque<Int>()
+    private var diagnosticActiveGpuTimerQuery = 0
+    @Volatile private var diagnosticGpuTimerSupported = false
 
     val inputSurface: Surface?
         get() = cameraSurface
@@ -484,6 +488,11 @@ class RealtimeVideoRenderer(
         diagnosticGpuVendor = GLES30.glGetString(GLES30.GL_VENDOR) ?: "unavailable"
         diagnosticGpuRenderer = GLES30.glGetString(GLES30.GL_RENDERER) ?: "unavailable"
         diagnosticGpuVersion = GLES30.glGetString(GLES30.GL_VERSION) ?: "unavailable"
+        diagnosticGpuTimerSupported = runCatching {
+            GlesGpuTimerQuery.counterBits() > 0
+        }.getOrDefault(false)
+        CinematicPerformanceMonitor.setGpuTimerAvailable(diagnosticGpuTimerSupported)
+        PLog.i(TAG, "GPU timer query supported=$diagnosticGpuTimerSupported renderer=$diagnosticGpuRenderer")
         initializeGeometry()
         initializeLayerTextures()
         initializeWatermarkOverlay()
@@ -701,6 +710,7 @@ class RealtimeVideoRenderer(
             return null
         }
 
+        beginDiagnosticGpuTimerQuery()
         val firstLayer = layers.first()
         val grainEnabled = finalFilmGrainEnabled
         val clarityStrength = currentClarityStrength()
@@ -814,6 +824,7 @@ class RealtimeVideoRenderer(
         drawDualCaptureOverlay()
         drawWatermarkOverlay()
         GLES30.glViewport(0, 0, encoderOutputSize.width, encoderOutputSize.height)
+        endDiagnosticGpuTimerQuery()
 
         EGLExt.eglPresentationTimeANDROID(eglDisplay, encoderEglSurface, presentationTimeNs)
         val swapStartNs = System.nanoTime()
@@ -827,8 +838,57 @@ class RealtimeVideoRenderer(
         diagnosticEglSwapFrames += 1L
         diagnosticEglSwapTotalNs += swapDurationNs
         diagnosticEglSwapMaxNs = maxOf(diagnosticEglSwapMaxNs, swapDurationNs)
+        CinematicPerformanceMonitor.recordEglSwapTime(swapDurationNs)
         diagnosticLastSkipReason = "NONE"
         return presentationTimeNs
+    }
+
+    /** Measure encoder draw work with non-blocking GL_EXT_disjoint_timer_query. */
+    private fun beginDiagnosticGpuTimerQuery() {
+        if (!diagnosticGpuTimerSupported) return
+        // If a preceding frame exited midway through GL submission, close its query first.
+        if (diagnosticActiveGpuTimerQuery != 0) endDiagnosticGpuTimerQuery()
+        pollDiagnosticGpuTimerQueries()
+        diagnosticActiveGpuTimerQuery = runCatching {
+            GlesGpuTimerQuery.begin()
+        }.getOrDefault(0)
+    }
+
+    private fun endDiagnosticGpuTimerQuery() {
+        val query = diagnosticActiveGpuTimerQuery
+        if (query == 0) return
+        diagnosticActiveGpuTimerQuery = 0
+        if (!runCatching { GlesGpuTimerQuery.end() }.isSuccess) {
+            runCatching { GlesGpuTimerQuery.delete(query) }
+            diagnosticGpuTimerSupported = false
+            CinematicPerformanceMonitor.setGpuTimerAvailable(false)
+            return
+        }
+        diagnosticPendingGpuTimerQueries.addLast(query)
+        while (diagnosticPendingGpuTimerQueries.size > 8) {
+            runCatching { GlesGpuTimerQuery.delete(diagnosticPendingGpuTimerQueries.removeFirst()) }
+        }
+    }
+
+    /** Poll only older query objects; never wait for the current GPU frame to finish. */
+    private fun pollDiagnosticGpuTimerQueries() {
+        if (!diagnosticGpuTimerSupported) return
+        while (diagnosticPendingGpuTimerQueries.isNotEmpty()) {
+            val query = diagnosticPendingGpuTimerQueries.peekFirst()
+            val elapsedNs = runCatching { GlesGpuTimerQuery.poll(query) }.getOrDefault(-1L)
+            if (elapsedNs < 0L) return
+            diagnosticPendingGpuTimerQueries.removeFirst()
+            runCatching { GlesGpuTimerQuery.delete(query) }
+            val disjoint = runCatching { GlesGpuTimerQuery.isDisjoint() }.getOrDefault(true)
+            if (disjoint) {
+                diagnosticPendingGpuTimerQueries.forEach { pending ->
+                    runCatching { GlesGpuTimerQuery.delete(pending) }
+                }
+                diagnosticPendingGpuTimerQueries.clear()
+                return
+            }
+            CinematicPerformanceMonitor.recordGpuRenderTime(elapsedNs)
+        }
     }
 
     private fun initializeSwitchableCameraInput(size: Size, onFrameAvailable: () -> Unit) {
@@ -2010,6 +2070,11 @@ class RealtimeVideoRenderer(
         ) {
             makeCurrent()
         }
+        if (diagnosticActiveGpuTimerQuery != 0) endDiagnosticGpuTimerQuery()
+        diagnosticPendingGpuTimerQueries.forEach { query ->
+            runCatching { GlesGpuTimerQuery.delete(query) }
+        }
+        diagnosticPendingGpuTimerQueries.clear()
         cameraSurfaceTexture?.setOnFrameAvailableListener(null)
         cameraSurface?.release()
         cameraSurface = null
