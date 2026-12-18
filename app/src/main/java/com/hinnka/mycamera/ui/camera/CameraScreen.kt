@@ -96,6 +96,9 @@ import com.hinnka.mycamera.camera.AiSubjectTrackingController
 import com.hinnka.mycamera.ml.DepthModelDownloadState
 import com.hinnka.mycamera.ml.DepthModelManager
 import com.hinnka.mycamera.ml.SharedDepthEstimator
+import com.hinnka.mycamera.ml.SharedSubjectMaskEstimator
+import com.hinnka.mycamera.ml.TemporalSubjectMaskFilter
+import com.hinnka.mycamera.ml.resolveCinematicFocusDepth
 import com.hinnka.mycamera.ml.TemporalRelativeDepthFilter
 import com.hinnka.mycamera.camera.AspectRatio
 import com.hinnka.mycamera.camera.ZoomCropGeometry
@@ -154,8 +157,9 @@ enum class ActivePanel {
 
 private enum class CameraShootingMode {
     PROFESSIONAL,
-    PHOTO,
-    VIDEO
+    CINEMATIC,
+    VIDEO,
+    PHOTO
 }
 
 private const val PreviewTransitionRevealDurationMillis = 800
@@ -445,12 +449,21 @@ fun CameraScreen(
     var videoEditPillBounds by remember { mutableStateOf<Rect?>(null) }
     var cameraGLSurfaceView by remember { mutableStateOf<CameraGLSurfaceView?>(null) }
     var humanVisionDepthEnabled by rememberSaveable { mutableStateOf(false) }
+    var cinematicModeActive by rememberSaveable { mutableStateOf(false) }
+    var cinematicAperture by rememberSaveable { mutableFloatStateOf(2.8f) }
 
-    LaunchedEffect(humanVisionDepthEnabled, cameraGLSurfaceView, state.captureMode) {
-        val enabled = humanVisionDepthEnabled && state.captureMode == CaptureMode.VIDEO
-        // HVDE runs at fixed full strength; no intensity control is exposed.
+    LaunchedEffect(
+        humanVisionDepthEnabled,
+        cameraGLSurfaceView,
+        state.captureMode,
+        cinematicModeActive,
+    ) {
+        val enabled = humanVisionDepthEnabled &&
+            state.captureMode == CaptureMode.VIDEO &&
+            !cinematicModeActive
+        // HVDE remains independent; Cinematic uses the same depth input for bokeh.
         viewModel.setHumanVisionDepthEnabled(enabled, 1f)
-        if (!enabled) viewModel.setHumanVisionDepthMap(null)
+        if (!enabled && !cinematicModeActive) viewModel.setHumanVisionDepthMap(null)
     }
 
     // Depth Anything V2 inference runs on its own single-threaded estimator dispatcher.
@@ -458,17 +471,19 @@ fun CameraScreen(
     // The temporally filtered map is shared by preview and encoder rendering.
     LaunchedEffect(
         humanVisionDepthEnabled,
+        cinematicModeActive,
         cameraGLSurfaceView,
         state.captureMode,
         humanVisionAiDepthReady,
     ) {
         val glView = cameraGLSurfaceView
         if (!humanVisionDepthEnabled ||
+            cinematicModeActive ||
             state.captureMode != CaptureMode.VIDEO ||
             !humanVisionAiDepthReady ||
             glView == null
         ) {
-            viewModel.setHumanVisionDepthMap(null)
+            if (!cinematicModeActive) viewModel.setHumanVisionDepthMap(null)
             return@LaunchedEffect
         }
 
@@ -495,6 +510,80 @@ fun CameraScreen(
             }
             delay(850L)
         }
+    }
+
+
+    // Cinematic uses the existing Camera2/GL preview and the existing MediaCodec
+    // renderer. Only one frame is captured and inferred at a time; slow inference
+    // therefore drops intermediate preview frames instead of building a stale queue.
+    LaunchedEffect(cinematicModeActive, cameraGLSurfaceView, state.captureMode) {
+        val glView = cameraGLSurfaceView
+        if (!cinematicModeActive || state.captureMode != CaptureMode.VIDEO || glView == null) {
+            viewModel.setCinematicBokehEnabled(false, cinematicAperture)
+            viewModel.setCinematicSubjectMask(null)
+            if (!humanVisionDepthEnabled) viewModel.setHumanVisionDepthMap(null)
+            return@LaunchedEffect
+        }
+
+        viewModel.setCinematicBokehEnabled(true, cinematicAperture)
+        val modelsReady = runCatching {
+            SharedDepthEstimator.prewarm(context)
+        }.isSuccess
+        if (!modelsReady) {
+            viewModel.setCinematicBokehEnabled(false, cinematicAperture)
+            viewModel.setCinematicSubjectMask(null)
+            return@LaunchedEffect
+        }
+
+        val depthFilter = TemporalRelativeDepthFilter()
+        val maskFilter = TemporalSubjectMaskFilter()
+        while (isActive) {
+            val frameStartedAtMs = SystemClock.elapsedRealtime()
+            val frame = suspendCancellableCoroutine<Bitmap?> { continuation ->
+                glView.captureOriginalPreviewFrame(1280) { bitmap ->
+                    if (continuation.isActive) {
+                        continuation.resume(bitmap)
+                    } else if (bitmap != null && !bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
+                }
+            }
+            if (frame != null) {
+                try {
+                    val depthMap = SharedDepthEstimator.estimateDepth(context, frame)
+                    if (depthMap != null && isActive) {
+                        val subjectMask = SharedSubjectMaskEstimator.estimateMask(context, frame, depthMap)
+                        if (subjectMask != null && isActive) {
+                            val stableDepth = depthFilter.update(depthMap)
+                            val stableMask = maskFilter.update(subjectMask)
+                            viewModel.setHumanVisionDepthMap(stableDepth)
+                            viewModel.setCinematicSubjectMask(stableMask)
+                            viewModel.setCinematicFocusDepth(
+                                resolveCinematicFocusDepth(stableDepth, stableMask)
+                            )
+                        } else {
+                            // A missing mask must never turn into a full-frame blur.
+                            viewModel.setCinematicSubjectMask(null)
+                        }
+                    } else {
+                        viewModel.setCinematicSubjectMask(null)
+                    }
+                } catch (error: Exception) {
+                    viewModel.setCinematicSubjectMask(null)
+                } finally {
+                    if (!frame.isRecycled) frame.recycle()
+                }
+            }
+            val elapsedMs = SystemClock.elapsedRealtime() - frameStartedAtMs
+            delay((50L - elapsedMs).coerceAtLeast(0L))
+        }
+    }
+
+    LaunchedEffect(cinematicModeActive, cinematicAperture, state.captureMode) {
+        viewModel.setCinematicBokehEnabled(
+            enabled = cinematicModeActive && state.captureMode == CaptureMode.VIDEO,
+            aperture = cinematicAperture,
+        )
     }
 
     var joystickTopOffPanX by remember { mutableFloatStateOf(topOffZoomPanX) }
@@ -1269,15 +1358,18 @@ fun CameraScreen(
 
     fun setShootingModeImmediately(mode: CameraShootingMode) {
         if (mode == CameraShootingMode.PROFESSIONAL && !state.isRawSupported) return
+        cinematicModeActive = mode == CameraShootingMode.CINEMATIC
 
         val targetCaptureMode = when (mode) {
             CameraShootingMode.PROFESSIONAL,
             CameraShootingMode.PHOTO -> CaptureMode.PHOTO
+            CameraShootingMode.CINEMATIC,
             CameraShootingMode.VIDEO -> CaptureMode.VIDEO
         }
         val targetUseRaw = when (mode) {
             CameraShootingMode.PROFESSIONAL -> true
             CameraShootingMode.PHOTO -> false
+            CameraShootingMode.CINEMATIC,
             CameraShootingMode.VIDEO -> null
         }
         if (
@@ -1717,6 +1809,9 @@ fun CameraScreen(
                 captureMode = state.captureMode,
                 isRecording = state.videoRecordingState.isRecording,
                 recordingElapsedMs = state.videoRecordingState.elapsedMs,
+                isCinematicMode = cinematicModeActive,
+                cinematicAperture = cinematicAperture,
+                onCinematicApertureChange = { cinematicAperture = it },
                 flashMode = state.flashMode,
                 onFlashToggle = {
                     viewModel.toggleFlash()
@@ -4649,10 +4744,10 @@ private fun Controls(
                     oppoStyle = uiStyle == "OPPO",
                     modeSwitcherBackdrop = modeSwitcherBackdrop,
                     // Pro/RAW remains an internal capture option, not a visible mode.
-                    shootingMode = if (state.captureMode == CaptureMode.VIDEO) {
-                        CameraShootingMode.VIDEO
-                    } else {
-                        CameraShootingMode.PHOTO
+                    shootingMode = when {
+                        cinematicModeActive && state.captureMode == CaptureMode.VIDEO -> CameraShootingMode.CINEMATIC
+                        state.captureMode == CaptureMode.VIDEO -> CameraShootingMode.VIDEO
+                        else -> CameraShootingMode.PHOTO
                     },
                     enabled = modeSwitchEnabled &&
                         !state.videoRecordingState.isRecording &&
