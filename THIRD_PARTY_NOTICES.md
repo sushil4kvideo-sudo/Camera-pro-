@@ -38,3 +38,13 @@ This notice is not legal advice. The upstream license restricts commercial use a
 - The APK build verifies the packaged model using its pinned size and SHA-256 before adding it to generated Android assets.
 
 The model weights remain subject to their respective upstream licenses. This notice is not legal advice.
+
+
+### MediaPipe Hair Segmenter
+
+- Project: https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter
+- Model distribution: https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Hair
+- License: Apache License 2.0.
+- Output: background and hair confidence channels. Camera Pro uses the hair channel as a detail refinement on top of the separate salient-subject mask; it is not treated as a complete body/person mask.
+- Runtime: MediaPipe ImageSegmenter VIDEO mode, which retains temporal state between guide frames.
+- The APK build verifies the pinned model size and SHA-256 before packaging it as an Android asset.
