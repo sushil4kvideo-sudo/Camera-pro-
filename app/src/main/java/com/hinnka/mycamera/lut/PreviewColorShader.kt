@@ -315,18 +315,27 @@ internal object PreviewColorShader {
             // Depth-aware, subject-protected bokeh approximation. The camera source is
             // sampled before the colour recipe so LUTs and grading are applied consistently
             // to the composited result. Relative depth is used only as a focus-distance cue.
-            vec3 applyCinematicBokeh(vec3 centerColor, vec2 uv) {
+            // AI maps are generated from the captured display frame. vTexCoord/uvCoord is
+            // already transformed by SurfaceTexture (rotation and front-camera mirroring),
+            // so it must never be used to address those display-space maps.
+            vec3 applyCinematicBokeh(vec3 centerColor, vec2 sourceUv, vec2 outputUv) {
                 if (!uCinematicBokehEnabled || !uHumanVisionDepthMapAvailable ||
                     !uCinematicMaskAvailable) {
                     return centerColor;
                 }
 
-                vec2 depthUv = vec2(uv.x, 1.0 - uv.y);
-                float depth = texture(uHumanVisionDepthTexture, depthUv).r;
-                float subjectCoverage = sampleCinematicSubjectMask(uv);
+                // gl_FragCoord is in the same output-frame space as captureOriginalPreviewFrame().
+                // The uploaded depth/mask buffers are top-left-origin bitmaps, hence the Y flip.
+                vec2 imageUv = vec2(outputUv.x, 1.0 - outputUv.y);
+                float depth = texture(uHumanVisionDepthTexture, imageUv).r;
+                float subjectCoverage = sampleCinematicSubjectMask(outputUv);
                 float backgroundCoverage = 1.0 - smoothstep(0.28, 0.78, subjectCoverage);
                 float depthDistance = abs(depth - uCinematicFocusDepth);
-                float depthOfField = smoothstep(0.025, 0.28, depthDistance);
+
+                // The segmentation mask is the primary subject boundary. Keep a restrained
+                // minimum blur outside it when monocular depth is locally ambiguous.
+                float depthConfidence = smoothstep(0.012, 0.22, depthDistance);
+                float depthOfField = mix(0.55, 1.0, depthConfidence);
 
                 float apertureStrength = clamp(
                     (11.0 / max(uCinematicAperture, 1.4) - 1.0) / (11.0 / 1.4 - 1.0),
@@ -334,7 +343,7 @@ internal object PreviewColorShader {
                     1.0
                 );
                 float blurAmount = apertureStrength * depthOfField * backgroundCoverage;
-                float radiusPixels = blurAmount * 24.0;
+                float radiusPixels = blurAmount * 36.0;
                 if (radiusPixels < 0.65) return centerColor;
 
                 vec2 radius = max(uTexelSize, vec2(1.0 / 8192.0)) * radiusPixels;
@@ -348,8 +357,10 @@ internal object PreviewColorShader {
                     vec2(0.7071, -0.7071), vec2(-0.7071, -0.7071)
                 );
                 for (int i = 0; i < 8; ++i) {
-                    vec2 sampleUv = clamp(uv + directions[i] * radius, 0.0, 1.0);
-                    float sampleSubject = sampleCinematicSubjectMask(sampleUv);
+                    vec2 sampleUv = clamp(sourceUv + directions[i] * radius, 0.0, 1.0);
+                    // Mask protection follows output pixels, not transformed camera texture UVs.
+                    vec2 sampleOutputUv = clamp(outputUv + directions[i] * radius, 0.0, 1.0);
+                    float sampleSubject = sampleCinematicSubjectMask(sampleOutputUv);
                     // Do not pull sharp foreground/subject pixels into the background blur.
                     float protection = 1.0 - smoothstep(0.22, 0.68, sampleSubject);
                     float tapWeight = protection * 0.095;
@@ -359,7 +370,11 @@ internal object PreviewColorShader {
 
                 vec3 bokehColor = accumulated / max(totalWeight, 0.0001);
                 float edgeProtection = 1.0 - smoothstep(0.16, 0.70, subjectCoverage);
-                return mix(centerColor, bokehColor, clamp(blurAmount * edgeProtection, 0.0, 1.0));
+                return mix(
+                    centerColor,
+                    bokehColor,
+                    clamp(blurAmount * 1.25 * edgeProtection, 0.0, 0.82)
+                );
             }
 
             // LUMO: restrained SDR highlight shoulder, shadow-detail lift and hue-preserving chroma management.
@@ -413,7 +428,7 @@ internal object PreviewColorShader {
                 }
                 """ else "vec4 color = samplePreviewSource(uvCoord);"}
                 if (uCinematicBokehEnabled) {
-                    color.rgb = applyCinematicBokeh(color.rgb, uvCoord);
+                    color.rgb = applyCinematicBokeh(color.rgb, uvCoord, gl_FragCoord.xy * uTexelSize);
                 }
 
                 ${if (variant.includeJpegInputToneCurve) """

@@ -664,11 +664,6 @@ fun CameraScreen(
                         latestHairLatencyMs = SystemClock.elapsedRealtime() - hairStartedAt
                         if (hairMask != null) hairRunCount += 1
                         if (subjectMask != null && isActive) {
-                            latestModelStatus = if (hairMask != null) {
-                                "Depth + U²-NetP + hair ready"
-                            } else {
-                                "Depth + U²-NetP ready; hair fallback"
-                            }
                             combinedUpdateCount += 1
                             val stableDepth = depthFilter.update(depthMap)
                             val combinedMask = mergeCinematicSubjectMasks(subjectMask, hairMask)
@@ -679,6 +674,23 @@ fun CameraScreen(
                                 lumaWidth = motionGuide.width,
                                 lumaHeight = motionGuide.height,
                             )
+                            val foregroundCoverage = stableMask.values.count { it >= 0.5f }
+                                .toFloat() / stableMask.values.size.coerceAtLeast(1)
+                            val foregroundCoveragePercent = (foregroundCoverage * 100f).toInt()
+                            latestModelStatus = if (hairMask != null) {
+                                "Depth + U²-NetP + hair ready · subject ${foregroundCoveragePercent}%"
+                            } else {
+                                "Depth + U²-NetP ready · subject ${foregroundCoveragePercent}%"
+                            }
+                            if (foregroundCoverage < 0.01f || foregroundCoverage > 0.95f) {
+                                PLog.w(
+                                    "CinematicAI",
+                                    "Subject mask coverage looks unusable: " +
+                                        "foreground=${foregroundCoveragePercent}% " +
+                                        "mask=${stableMask.width}x${stableMask.height} " +
+                                        "depth=${stableDepth.width}x${stableDepth.height}",
+                                )
+                            }
                             viewModel.setHumanVisionDepthMap(stableDepth)
                             viewModel.setCinematicSubjectMask(stableMask)
                             viewModel.setCinematicFocusDepth(
