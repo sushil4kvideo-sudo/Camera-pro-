@@ -18,3 +18,23 @@ This notice is not legal advice. The upstream license restricts commercial use a
 - License: Apache License 2.0 (see the repository root `LICENSE`).
 - Adapted components: color recipe workspace, precision rulers and tool dock, palette workspace, color grading workspace, curve editor, and liquid-glass editor surface.
 - Changes: integrated with Camera-pro's existing `ColorRecipeParams`, `EffectParams`, live preview, and video-brightness state. Camera capture code is not replaced by these UI components.
+
+## Cinematic video AI models
+
+### Depth Anything V2 Small (TensorFlow Lite)
+
+- Project: https://github.com/DepthAnything/Depth-Anything-V2
+- Distribution: Qualcomm AI Hub, Depth Anything V2 Small TFLite export.
+- License: MIT. See https://aihub.qualcomm.com/models/depth_anything_v2.
+- Model input: 518 × 518; model is a relative-depth estimator, not a metric range sensor.
+- The APK build verifies the packaged model using its pinned size and SHA-256 before adding it to generated Android assets.
+
+### U²-NetP (TensorFlow Lite)
+
+- Project: https://github.com/xuebinqin/U-2-Net
+- Distribution: wasi-master/u2netp-tflite, an unmodified float32 TFLite export.
+- License: Apache License 2.0. See https://huggingface.co/wasi-master/u2netp-tflite.
+- Model input: 320 × 320 RGB; output is a salient-subject coverage mask. It is not a multi-class human-only or hair matting model.
+- The APK build verifies the packaged model using its pinned size and SHA-256 before adding it to generated Android assets.
+
+The model weights remain subject to their respective upstream licenses. This notice is not legal advice.
