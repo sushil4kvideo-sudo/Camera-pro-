@@ -5463,6 +5463,9 @@ private fun CaptureModeSwitcher(
     val density = LocalDensity.current
     val pillWidth = 85.5.dp
     val verticalDragOffset = remember { Animatable(0f) }
+    // Pointer gesture scopes are restricted coroutine scopes. Run Animatable
+    // mutations from the composable scope instead of suspending inside the gesture.
+    val dragAnimationScope = rememberCoroutineScope()
 
     // Center the selected liquid-glass droplet while keeping one neighbouring mode
     // partially visible at each side, matching the compact camera selector layout.
@@ -5490,6 +5493,7 @@ private fun CaptureModeSwitcher(
             var lastPosition = down.position
             var totalDrag = Offset.Zero
             var ownsVerticalDrag = false
+            var latestDragOffset = 0f
 
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -5514,15 +5518,24 @@ private fun CaptureModeSwitcher(
                     val maxPullPx = with(density) { 44.dp.toPx() }
                     val resisted = maxPullPx *
                         (1f - kotlin.math.exp(-abs(totalDrag.y) / maxPullPx))
-                    verticalDragOffset.snapTo(kotlin.math.sign(totalDrag.y) * resisted)
+                    latestDragOffset = kotlin.math.sign(totalDrag.y) * resisted
+                    dragAnimationScope.launch {
+                        verticalDragOffset.snapTo(latestDragOffset)
+                    }
                 }
             }
 
             if (ownsVerticalDrag) {
-                verticalDragOffset.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 430f),
-                )
+                val releaseOffset = latestDragOffset
+                dragAnimationScope.launch {
+                    // Apply the final pointer position, then spring the pill back
+                    // to its fixed center position.
+                    verticalDragOffset.snapTo(releaseOffset)
+                    verticalDragOffset.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.42f, stiffness = 430f),
+                    )
+                }
             }
         }
     }
