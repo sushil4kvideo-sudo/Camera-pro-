@@ -3764,7 +3764,11 @@ fun CameraScreen(
                     )
                     Text(cinematicPerformance.modelStatus, color = AccentColor, fontSize = 10.sp)
                     Text(
-                        if (cinematicPerformance.gpuTimerAvailable) "GPU timer query active" else "GPU timer query unsupported on this EGL driver",
+                        when {
+                            !state.videoRecordingState.isRecording -> "GPU and encoder timing appears while recording"
+                            cinematicPerformance.gpuTimerAvailable -> "GPU timer query active"
+                            else -> "GPU timer query unavailable on this EGL driver"
+                        },
                         color = Color.White.copy(alpha = 0.72f), fontSize = 9.sp
                     )
                 }
