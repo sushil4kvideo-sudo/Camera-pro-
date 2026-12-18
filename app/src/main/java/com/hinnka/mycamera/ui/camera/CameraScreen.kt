@@ -91,6 +91,7 @@ import com.hinnka.mycamera.preview.EyeFocusPreviewFrame
 import com.hinnka.mycamera.preview.PreviewSubjectTrackingProcessor
 import com.hinnka.mycamera.ui.theme.accentContentColor
 import com.hinnka.mycamera.MyCameraApplication
+import com.hinnka.mycamera.BuildConfig
 import com.hinnka.mycamera.R
 import com.hinnka.mycamera.camera.AiSubjectTrackingController
 import com.hinnka.mycamera.ml.DepthModelDownloadState
@@ -166,6 +167,17 @@ private const val PreviewTransitionRevealDurationMillis = 800
 private const val RawCaptureTapDebounceMillis = 1000L
 private const val DefaultShutterSpeedNs = 1_000_000_000f / 60f
 private const val DefaultIso = 100f
+
+private data class CinematicPerformanceSnapshot(
+    val depthFps: Float = 0f,
+    val segmentationFps: Float = 0f,
+    val combinedAiFps: Float = 0f,
+    val depthLatencyMs: Long = 0L,
+    val segmentationLatencyMs: Long = 0L,
+    val guideResolution: String = "—",
+    val modelStatus: String = "Waiting",
+    val scheduleOverruns: Int = 0,
+)
 private const val DefaultAwbTemperature = 5000f
 private const val DefaultFocusDistance = 0f
 private val CameraTopBarBaseTopPadding = 32.dp
@@ -451,6 +463,7 @@ fun CameraScreen(
     var humanVisionDepthEnabled by rememberSaveable { mutableStateOf(false) }
     var cinematicModeActive by rememberSaveable { mutableStateOf(false) }
     var cinematicAperture by rememberSaveable { mutableFloatStateOf(2.8f) }
+    var cinematicPerformance by remember { mutableStateOf(CinematicPerformanceSnapshot()) }
 
     LaunchedEffect(
         humanVisionDepthEnabled,
@@ -535,8 +548,18 @@ fun CameraScreen(
             return@LaunchedEffect
         }
 
+        cinematicPerformance = CinematicPerformanceSnapshot(modelStatus = "Depth ready; segmentation starting")
         val depthFilter = TemporalRelativeDepthFilter()
         val maskFilter = TemporalSubjectMaskFilter()
+        var metricWindowStartedAt = SystemClock.elapsedRealtime()
+        var depthRunCount = 0
+        var segmentationRunCount = 0
+        var combinedUpdateCount = 0
+        var scheduleOverruns = 0
+        var latestDepthLatencyMs = 0L
+        var latestSegmentationLatencyMs = 0L
+        var latestGuideResolution = "—"
+        var latestModelStatus = "Loading"
         while (isActive) {
             val frameStartedAtMs = SystemClock.elapsedRealtime()
             val frame = suspendCancellableCoroutine<Bitmap?> { continuation ->
@@ -550,10 +573,19 @@ fun CameraScreen(
             }
             if (frame != null) {
                 try {
+                    latestGuideResolution = "${frame.width}×${frame.height}"
+                    val depthStartedAt = SystemClock.elapsedRealtime()
                     val depthMap = SharedDepthEstimator.estimateDepth(context, frame)
+                    latestDepthLatencyMs = SystemClock.elapsedRealtime() - depthStartedAt
+                    depthRunCount += 1
                     if (depthMap != null && isActive) {
+                        val segmentationStartedAt = SystemClock.elapsedRealtime()
                         val subjectMask = SharedSubjectMaskEstimator.estimateMask(context, frame, depthMap)
+                        latestSegmentationLatencyMs = SystemClock.elapsedRealtime() - segmentationStartedAt
+                        segmentationRunCount += 1
                         if (subjectMask != null && isActive) {
+                            latestModelStatus = "Depth + segmentation ready"
+                            combinedUpdateCount += 1
                             val stableDepth = depthFilter.update(depthMap)
                             val stableMask = maskFilter.update(subjectMask)
                             viewModel.setHumanVisionDepthMap(stableDepth)
@@ -563,18 +595,42 @@ fun CameraScreen(
                             )
                         } else {
                             // A missing mask must never turn into a full-frame blur.
+                            latestModelStatus = "Segmentation output unavailable"
                             viewModel.setCinematicSubjectMask(null)
                         }
                     } else {
+                        latestModelStatus = "Depth output unavailable"
                         viewModel.setCinematicSubjectMask(null)
                     }
                 } catch (error: Exception) {
+                    latestModelStatus = "AI inference error"
                     viewModel.setCinematicSubjectMask(null)
                 } finally {
                     if (!frame.isRecycled) frame.recycle()
                 }
             }
             val elapsedMs = SystemClock.elapsedRealtime() - frameStartedAtMs
+            if (elapsedMs > 50L) scheduleOverruns += 1
+            val now = SystemClock.elapsedRealtime()
+            val metricWindowMs = now - metricWindowStartedAt
+            if (metricWindowMs >= 1_000L) {
+                val rateScale = 1_000f / metricWindowMs.toFloat()
+                cinematicPerformance = CinematicPerformanceSnapshot(
+                    depthFps = depthRunCount * rateScale,
+                    segmentationFps = segmentationRunCount * rateScale,
+                    combinedAiFps = combinedUpdateCount * rateScale,
+                    depthLatencyMs = latestDepthLatencyMs,
+                    segmentationLatencyMs = latestSegmentationLatencyMs,
+                    guideResolution = latestGuideResolution,
+                    modelStatus = latestModelStatus,
+                    scheduleOverruns = scheduleOverruns,
+                )
+                metricWindowStartedAt = now
+                depthRunCount = 0
+                segmentationRunCount = 0
+                combinedUpdateCount = 0
+                scheduleOverruns = 0
+            }
             delay((50L - elapsedMs).coerceAtLeast(0L))
         }
     }
@@ -3610,6 +3666,44 @@ fun CameraScreen(
             }
         }
 
+        if (BuildConfig.DEBUG && cinematicModeActive) {
+            val runtime = Runtime.getRuntime()
+            val usedHeapMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L)
+            val recordingResolution = state.videoConfig.resolution.name
+                .replace("UHD_2160P", "4K")
+                .replace("FHD_1080P", "1080p")
+                .replace("HD_720P", "720p")
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 8.dp, top = 154.dp)
+                    .background(Color(0xD9000000), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("CINEMATIC AI DEBUG", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Depth ${String.format(java.util.Locale.US, "%.1f", cinematicPerformance.depthFps)} fps · Seg ${String.format(java.util.Locale.US, "%.1f", cinematicPerformance.segmentationFps)} fps",
+                        color = Color.White, fontSize = 10.sp
+                    )
+                    Text(
+                        "AI ${String.format(java.util.Locale.US, "%.1f", cinematicPerformance.combinedAiFps)} fps · ${cinematicPerformance.guideResolution}",
+                        color = Color.White, fontSize = 10.sp
+                    )
+                    Text(
+                        "Depth ${cinematicPerformance.depthLatencyMs} ms · Seg ${cinematicPerformance.segmentationLatencyMs} ms",
+                        color = Color.White, fontSize = 10.sp
+                    )
+                    Text(
+                        "Out $recordingResolution · Heap ${usedHeapMb} MB · Overruns ${cinematicPerformance.scheduleOverruns}",
+                        color = Color.White, fontSize = 10.sp
+                    )
+                    Text(cinematicPerformance.modelStatus, color = AccentColor, fontSize = 10.sp)
+                    Text("GPU FPS / encoder FPS: not instrumented", color = Color.White.copy(alpha = 0.72f), fontSize = 9.sp)
+                }
+            }
+        }
+
         if (isVideoMode && videoSettingsPanelOpen &&
             !state.videoRecordingState.isRecording &&
             !state.videoRecordingState.isProcessing &&
@@ -5248,7 +5342,7 @@ private fun CaptureModeSwitcher(
         label = "camera-mode-pill-offset",
     )
 
-    LaunchedEffect(selectedIndex) {
+    LaunchedEffect(selectedIndex, scrollState.maxValue) {
         val targetScroll = with(density) { (pillWidth * selectedIndex).roundToPx() }
         scrollState.animateScrollTo(targetScroll.coerceAtMost(scrollState.maxValue))
     }
