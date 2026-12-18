@@ -5462,37 +5462,101 @@ private fun CaptureModeSwitcher(
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
     val pillWidth = 85.5.dp
-    val selectedOffset by animateDpAsState(
-        targetValue = pillWidth * selectedIndex,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
-        label = "camera-mode-pill-offset",
-    )
+    val verticalDragOffset = remember { Animatable(0f) }
 
+    // Center the selected liquid-glass droplet while keeping one neighbouring mode
+    // partially visible at each side, matching the compact camera selector layout.
     LaunchedEffect(selectedIndex, scrollState.maxValue) {
         val targetScroll = with(density) { (pillWidth * selectedIndex).roundToPx() }
-        scrollState.animateScrollTo(targetScroll.coerceAtMost(scrollState.maxValue))
+        scrollState.animateScrollTo(targetScroll.coerceIn(0, scrollState.maxValue))
+    }
+
+    val outerDragGesture = Modifier.pointerInput(enabled, shootingMode) {
+        if (!enabled) {
+            awaitPointerEventScope {
+                while (true) {
+                    awaitPointerEvent(PointerEventPass.Initial)
+                        .changes
+                        .forEach { it.consume() }
+                }
+            }
+        }
+
+        awaitEachGesture {
+            val down = awaitFirstDown(
+                requireUnconsumed = false,
+                pass = PointerEventPass.Initial,
+            )
+            var lastPosition = down.position
+            var totalDrag = Offset.Zero
+            var ownsVerticalDrag = false
+
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+
+                val delta = change.position - lastPosition
+                totalDrag += delta
+                lastPosition = change.position
+
+                if (!ownsVerticalDrag &&
+                    abs(totalDrag.y) > viewConfiguration.touchSlop &&
+                    abs(totalDrag.y) > abs(totalDrag.x) * 1.15f
+                ) {
+                    // Keep the existing Video upward-swipe shortcut for the edit panel.
+                    // Other vertical pulls elastically move the whole compact pill.
+                    ownsVerticalDrag = !(shootingMode == CameraShootingMode.VIDEO && totalDrag.y < 0f)
+                }
+
+                if (ownsVerticalDrag) {
+                    change.consume()
+                    val maxPullPx = with(density) { 44.dp.toPx() }
+                    val resisted = maxPullPx *
+                        (1f - kotlin.math.exp(-abs(totalDrag.y) / maxPullPx))
+                    verticalDragOffset.snapTo(kotlin.math.sign(totalDrag.y) * resisted)
+                }
+            }
+
+            if (ownsVerticalDrag) {
+                verticalDragOffset.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 430f),
+                )
+            }
+        }
     }
 
     Box(
         modifier = Modifier
-            .width(171.dp)
+            .width(pillWidth * 2)
             .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
+            .graphicsLayer { translationY = verticalDragOffset.value }
             .clip(if (oppoStyle) RoundedCornerShape(18.dp) else CircleShape)
             .background(
                 if (oppoStyle) Color(0xFF202020)
                 else Color(0xFF787880).copy(alpha = 0.36f)
             )
-            .pointerInput(enabled) {
-                if (!enabled) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitPointerEvent(PointerEventPass.Initial)
-                                .changes
-                                .forEach { it.consume() }
-                        }
-                    }
-                }
-            },
+            .onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInRoot()
+                val segmentWidth = bounds.width * 0.5f
+                val videoCenterX = bounds.left + bounds.width * 0.5f +
+                    (1 - selectedIndex) * segmentWidth
+                onVideoPillBoundsChanged(
+                    Rect(
+                        videoCenterX - segmentWidth * 0.5f,
+                        bounds.top,
+                        videoCenterX + segmentWidth * 0.5f,
+                        bounds.bottom,
+                    )
+                )
+            }
+            .then(outerDragGesture)
+            .videoPillSwipeUpGesture(
+                videoSelected = shootingMode == CameraShootingMode.VIDEO,
+                enabled = enabled,
+                onSwipeUp = onVideoEditSwipeUp,
+            ),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
@@ -5501,66 +5565,52 @@ private fun CaptureModeSwitcher(
                 .horizontalScroll(scrollState),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Two half-segment gutters let the currently selected mode stay centered
+            // while preserving the cropped-neighbour preview at both ends.
             Box(
                 modifier = Modifier
-                    .width(pillWidth * 3)
+                    .width(pillWidth * 4)
                     .height(CameraControlsLayoutDefaults.ModeSwitcherHeight),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
+                PrismalSegmentedControl(
+                    labels = listOf(
+                        "CINEMATIC",
+                        stringResource(R.string.capture_mode_video).uppercase(),
+                        stringResource(R.string.capture_mode_photo).uppercase(),
+                    ),
+                    selectedIndex = selectedIndex,
+                    onSelected = { index ->
+                        if (enabled) {
+                            onModeSelected(
+                                when (index) {
+                                    0 -> CameraShootingMode.CINEMATIC
+                                    1 -> CameraShootingMode.VIDEO
+                                    else -> CameraShootingMode.PHOTO
+                                }
+                            )
+                        }
+                    },
+                    backdrop = modeSwitcherBackdrop,
                     modifier = Modifier
-                        .offset(x = selectedOffset)
-                        .width(pillWidth)
-                        .fillMaxHeight()
-                        .padding(if (oppoStyle) 3.dp else 0.dp)
-                        .clip(if (oppoStyle) RoundedCornerShape(15.dp) else CircleShape)
-                        .background(
-                            if (oppoStyle) Color(0xFF303030)
-                            else Color.White.copy(alpha = 0.28f)
-                        )
+                        .width(pillWidth * 3)
+                        .height(CameraControlsLayoutDefaults.ModeSwitcherHeight),
+                    textStyle = TextStyle(
+                        fontSize = 14.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.sp,
+                    ),
+                    textColor = Color.White,
+                    trackColor = Color.Transparent,
+                    thumbColor = if (oppoStyle) {
+                        Color(0xFF303030).copy(alpha = 0.42f)
+                    } else {
+                        Color.White.copy(alpha = 0.28f)
+                    },
+                    height = CameraControlsLayoutDefaults.ModeSwitcherHeight,
+                    hapticFeedback = enabled,
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ModeSwitcherItem(
-                        label = "CINEMATIC",
-                        selected = shootingMode == CameraShootingMode.CINEMATIC,
-                        enabled = enabled,
-                        onClick = { onModeSelected(CameraShootingMode.CINEMATIC) },
-                        modifier = Modifier.width(pillWidth),
-                        selectedContentColor = if (oppoStyle) Color(0xFFFF9A32) else Color.White,
-                    )
-                    ModeSwitcherItem(
-                        label = "VIDEO",
-                        selected = shootingMode == CameraShootingMode.VIDEO,
-                        enabled = enabled,
-                        onClick = { onModeSelected(CameraShootingMode.VIDEO) },
-                        modifier = Modifier
-                            .width(pillWidth)
-                            .onGloballyPositioned { coordinates ->
-                                val bounds = coordinates.boundsInRoot()
-                                onVideoPillBoundsChanged(
-                                    Rect(bounds.left, bounds.top, bounds.right, bounds.bottom)
-                                )
-                            }
-                            .videoPillSwipeUpGesture(
-                                videoSelected = shootingMode == CameraShootingMode.VIDEO,
-                                enabled = enabled,
-                                onSwipeUp = onVideoEditSwipeUp,
-                            ),
-                        selectedContentColor = if (oppoStyle) Color(0xFFFF9A32) else Color.White,
-                    )
-                    ModeSwitcherItem(
-                        label = stringResource(R.string.capture_mode_photo).uppercase(),
-                        selected = shootingMode == CameraShootingMode.PHOTO ||
-                            shootingMode == CameraShootingMode.PROFESSIONAL,
-                        enabled = enabled,
-                        onClick = { onModeSelected(CameraShootingMode.PHOTO) },
-                        modifier = Modifier.width(pillWidth),
-                        selectedContentColor = if (oppoStyle) Color(0xFFFF9A32) else Color.White,
-                    )
-                }
             }
         }
     }
