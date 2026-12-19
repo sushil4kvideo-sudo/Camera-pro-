@@ -5234,6 +5234,18 @@ class Camera2Controller(private val context: Context) {
                         null
                     } ?: break
                     logStabilizationInputStats(image)
+                    val actualInputPixels = image.width.toLong() * image.height.toLong()
+                    if (actualInputPixels > 8_000_000L) {
+                        PLog.e(
+                            TAG,
+                            "Rejecting oversized MGC EIS+ YUV frame: " +
+                                image.width + "x" + image.height +
+                                " (" + actualInputPixels + " pixels), hardLimit=8000000; " +
+                                "frame will not enter native EIS",
+                        )
+                        image.close()
+                        continue
+                    }
                     realtimeStabilizationCoordinator.submitStabilizationImage(image)
                 }
             }
