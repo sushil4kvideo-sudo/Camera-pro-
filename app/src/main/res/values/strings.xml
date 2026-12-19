@@ -1470,4 +1470,6 @@
     <string name="settings_video_diagnostics_dialog_title">Latest Video Diagnostics</string>
     <string name="settings_video_diagnostics_dismiss">Done</string>
     <string name="settings_video_diagnostics_read_error">Could not read the diagnostics report.</string>
+    <string name="settings_show_video_input_resolution">Show live input resolution</string>
+    <string name="settings_show_video_input_resolution_description">Display the dimensions of the live camera input in the viewfinder. EIS+ uses the dimensions from actual incoming YUV frames.</string>
 </resources>
