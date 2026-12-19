@@ -1631,6 +1631,18 @@ fun SettingsScreen(
                         title = stringResource(R.string.settings_section_video),
                         showTitle = false
                     ) {
+                        SwitchSettingItem(
+                            title = stringResource(R.string.settings_show_video_input_resolution),
+                            description = stringResource(R.string.settings_show_video_input_resolution_description),
+                            checked = userPreferences.showVideoInputResolution,
+                            onCheckedChange = viewModel::setShowVideoInputResolution,
+                        )
+
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.1f),
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+
                         QualityLevelSetting(
                             title = stringResource(R.string.settings_nr_level),
                             description = stringResource(R.string.settings_video_nr_level_description),
