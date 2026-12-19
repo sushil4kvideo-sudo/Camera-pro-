@@ -633,6 +633,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val state: StateFlow<CameraState> = cameraController.state
     val livePhotoRecorder get() = cameraController.livePhotoRecorder
     val realtimeStabilizationCoordinator get() = cameraController.realtimeStabilizationCoordinator
+    val actualEisYuvInputSize get() = cameraController.actualEisYuvInputSize
     val isAlgorithmicStabilizationSupported: Boolean
         get() = cameraController.realtimeStabilizationCoordinator.isGyroscopeAvailable
 
@@ -1743,6 +1744,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     val videoLutId: StateFlow<String?> = userPreferencesRepository.userPreferences
         .map { it.videoLutId }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val showVideoInputResolution: StateFlow<Boolean> = userPreferencesRepository.userPreferences
+        .map { it.showVideoInputResolution }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val rawBaselineLutId: StateFlow<String?> = userPreferencesRepository.userPreferences
         .map { it.rawBaselineLutId }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -6468,6 +6472,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun setVideoEdgeLevel(level: Int) {
         viewModelScope.launch {
             userPreferencesRepository.saveVideoEdgeLevel(level)
+        }
+    }
+
+    fun setShowVideoInputResolution(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.saveShowVideoInputResolution(enabled)
         }
     }
 
