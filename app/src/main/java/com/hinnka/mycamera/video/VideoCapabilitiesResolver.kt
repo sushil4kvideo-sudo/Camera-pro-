@@ -538,9 +538,8 @@ object VideoCapabilitiesResolver {
     }
 
     /**
-     * Position Lock's enhanced-stabilization path uses a dedicated high-detail YUV
-     * source. Keep its 12 MP selection independent from the normal-video 8.3 MP
-     * SurfaceTexture input so the recording bandwidth reduction does not lower EIS detail.
+     * Selects a compatible output stream for the requested preset and aspect ratio.
+     * UHD may use a genuine ~8 MP 4:3 source, with modest scaling to the 4K canvas.
      */
     private fun findBestOutputSize(
         outputSizes: List<Size>,
