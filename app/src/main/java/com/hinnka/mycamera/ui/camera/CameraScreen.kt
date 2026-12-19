@@ -266,6 +266,8 @@ fun CameraScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by viewModel.state.collectAsState()
+    val showVideoInputResolution by viewModel.showVideoInputResolution.collectAsState()
+    val actualEisYuvInputSize by viewModel.actualEisYuvInputSize.collectAsState()
     var showPositionLockUltraWideDiagnostics by rememberSaveable { mutableStateOf(false) }
     var aiSubjectTrackingEnabled by rememberSaveable { mutableStateOf(false) }
     val aiSubjectPanController = remember {
@@ -2480,7 +2482,43 @@ fun CameraScreen(
                         )
                     }
 
-
+                    if (showVideoInputResolution && state.captureMode == CaptureMode.VIDEO) {
+                        val isEisPlusActive =
+                            state.videoConfig.stabilizationMode == VideoStabilizationMode.ENHANCED
+                        val liveInputSize = if (isEisPlusActive) {
+                            actualEisYuvInputSize
+                        } else {
+                            state.currentPreviewSize
+                        }
+                        val liveInputLabel = if (liveInputSize != null) {
+                            val pixels = liveInputSize.width.toLong() * liveInputSize.height.toLong()
+                            val megapixels = String.format(
+                                java.util.Locale.US,
+                                "%.2f MP",
+                                pixels / 1_000_000f,
+                            )
+                            val sourceLabel = if (isEisPlusActive) "EIS+ YUV" else "LIVE PREVIEW"
+                            "$sourceLabel  ${liveInputSize.width}×${liveInputSize.height}  ·  $megapixels"
+                        } else {
+                            "EIS+ YUV  Waiting for live frame…"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = 12.dp, top = 12.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = liveInputLabel,
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
 
                     if (
                         (state.captureMode == CaptureMode.VIDEO || state.captureMode == CaptureMode.PHOTO) &&
