@@ -2455,11 +2455,9 @@ fun CameraScreen(
                             },
                             photoPreviewStabilizationEnabled =
                                 state.photoPreviewStabilizationEnabled,
-                            // Keep MGC EIS+ off the live viewfinder to avoid the extra
-                            // high-resolution stabilization pass while previewing 4K.
-                            // VideoRecorder's dedicated RealtimeVideoRenderer still applies EIS+
-                            // to the encoded recording output.
-                            videoPreviewStabilizationEnabled = false,
+                            videoPreviewStabilizationEnabled =
+                                state.videoConfig.stabilizationMode ==
+                                    VideoStabilizationMode.ENHANCED,
                             videoPreviewPositionLockEnabled = topOffPositionLockActive,
                             videoPreviewPositionLockZoom = positionLockCropZoom,
                             videoPreviewPositionLockTransitionCropZoom =
