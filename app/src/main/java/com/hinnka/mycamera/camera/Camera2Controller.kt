@@ -802,6 +802,8 @@ class Camera2Controller(private val context: Context) {
     )
     private val _dualCaptureStreamSize = MutableStateFlow<Size?>(null)
     val dualCaptureStreamSize: StateFlow<Size?> = _dualCaptureStreamSize.asStateFlow()
+    private val _actualEisYuvInputSize = MutableStateFlow<Size?>(null)
+    val actualEisYuvInputSize: StateFlow<Size?> = _actualEisYuvInputSize.asStateFlow()
     private var imageReader: ImageReader? = null
     private var stabilizationImageReader: StabilizationImageReader? = null
 
@@ -5243,6 +5245,8 @@ class Camera2Controller(private val context: Context) {
     }
 
     private fun logStabilizationInputStats(image: StabilizationImageReader.AcquiredImage) {
+        // Report dimensions from the actual ImageReader frame, never from a preset or label.
+        _actualEisYuvInputSize.value = Size(image.width, image.height)
         val timestampNs = image.timestampNs
         if (timestampNs <= 0L) return
         stabilizationInputFrameCount += 1L
@@ -5389,8 +5393,10 @@ class Camera2Controller(private val context: Context) {
     }
 
     private fun closeStabilizationImageReader() {
-        val reader = stabilizationImageReader ?: return
+        val reader = stabilizationImageReader
         stabilizationImageReader = null
+        _actualEisYuvInputSize.value = null
+        if (reader == null) return
         // Stop acquisition first, then release queued frames. Renderer leases retain both
         // their source image and its reader until the upload/sampling has finished.
         reader.close()
