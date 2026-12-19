@@ -22,9 +22,8 @@ object VideoCapabilitiesResolver {
     private const val TARGET_8_3_MP_INPUT_PIXELS = 8_300_000L
     private const val MIN_8_3_MP_INPUT_PIXELS = 7_500_000L
     private const val MAX_8_3_MP_INPUT_PIXELS = 9_000_000L
-    private const val TARGET_12_MP_INPUT_PIXELS = 12_000_000L
-    private const val MIN_12_MP_INPUT_PIXELS = 9_000_000L
-    private const val MAX_12_MP_INPUT_PIXELS = 13_000_000L
+    // 3840x2160 is 8.29 MP. EIS+ must never request a larger YUV stream.
+    private const val MAX_ENHANCED_YUV_INPUT_PIXELS = 8_300_000L
 
     fun resolve(
         characteristics: CameraCharacteristics,
@@ -69,13 +68,12 @@ object VideoCapabilitiesResolver {
                 openGateAspect,
             )
             ?: previewOutputSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
-        // Position Lock uses a dedicated YUV source. Prefer one high-detail ~12 MP
-        // stream for every preset when the sensor exposes it. Otherwise resolve a native
-        // YUV input independently for each output preset. Requiring a 4K-sized YUV stream
-        // for every preset incorrectly rejects ultra-wide sensors that expose native FHD
-        // YUV but no 4K YUV output.
-        val preferredEnhancedStabilizationInputSize =
-            findPreferred12MpInputSize(yuvOutputSizes, activeArray)
+        // Keep EIS+ YUV bandwidth consistent across all lenses. Never use a stream
+        // larger than the 8.3 MP 4K frame class, even when a rear sensor advertises 12 MP.
+        val enhancedYuvOutputSizes = yuvOutputSizes.filter { size ->
+            size.width > 0 && size.height > 0 &&
+                size.width.toLong() * size.height.toLong() <= MAX_ENHANCED_YUV_INPUT_PIXELS
+        }
         val threeKOutputSize = if (requestedConfig.aspectRatio == VideoAspectRatio.OPEN_GATE) {
             null
         } else {
@@ -182,38 +180,41 @@ object VideoCapabilitiesResolver {
         }.toMap()
         val enhancedStabilizationInputSizesByResolution = availableResolutions.mapNotNull { preset ->
             val presetOutputSize = preset.resolveOutputSize(targetPortraitAspect)
-            // EIS+ consumes a YUV ImageReader stream, not the SurfaceTexture stream selected
-            // above. Resolve that YUV output independently so a single 12 MP stream is not
-            // forced onto 1080p/QHD/3K when a smaller native stream can sustain the target FPS.
+            // EIS+ consumes a YUV ImageReader stream. Select from the capped list only;
+            // a 12 MP rear-camera stream must never be used as a hidden fallback.
             val nativeInput = findPreferredEnhancedYuvInputSize(
-                outputSizes = yuvOutputSizes,
+                outputSizes = enhancedYuvOutputSizes,
                 preset = preset,
                 targetAspect = targetPortraitAspect,
                 outputSize = presetOutputSize,
                 targetFps = requestedConfig.fps.fps,
                 streamConfigMap = streamConfigMap,
             )
-            val fallbackInput = preferredEnhancedStabilizationInputSize
-                ?: findBestOutputSize(
-                    yuvOutputSizes,
-                    preset,
-                    requestedConfig.aspectRatio,
-                    openGateAspect,
-                )?.takeIf { source ->
-                    supportsEnhancedStabilizationInputForResolution(
-                        sourceWidth = source.width,
-                        sourceHeight = source.height,
-                        preset = preset,
-                        outputWidth = presetOutputSize.width,
-                        outputHeight = presetOutputSize.height,
+            val fallbackCandidates = enhancedYuvOutputSizes.filter { source ->
+                supportsEnhancedStabilizationInputForResolution(
+                    sourceWidth = source.width,
+                    sourceHeight = source.height,
+                    preset = preset,
+                    outputWidth = presetOutputSize.width,
+                    outputHeight = presetOutputSize.height,
+                ) && (
+                    canProduceOutputWithoutUpscaling(source, presetOutputSize) ||
+                        (preset == VideoResolutionPreset.UHD_2160P && isEightMpFourThreeSource(source))
                     )
-                }
+            }
+            val fallbackInput = findBestOutputSize(
+                fallbackCandidates,
+                preset,
+                requestedConfig.aspectRatio,
+                openGateAspect,
+            )
             (nativeInput ?: fallbackInput)?.let { preset to it }
         }.toMap()
         PLog.i(
             TAG,
             "MGC YUV inputs by resolution: candidates=$yuvOutputSizes, " +
-                "preferred12MP=$preferredEnhancedStabilizationInputSize, " +
+                "maxInputPixels=$MAX_ENHANCED_YUV_INPUT_PIXELS, " +
+                "eligible=$enhancedYuvOutputSizes, " +
                 "selected=$enhancedStabilizationInputSizesByResolution",
         )
 
@@ -469,7 +470,11 @@ object VideoCapabilitiesResolver {
         val candidates = outputSizes
             .distinctBy { it.width to it.height }
             .filter { source ->
+                val pixels = source.width.toLong() * source.height.toLong()
+                val canFeedOutput = canProduceOutputWithoutUpscaling(source, outputSize) ||
+                    (preset == VideoResolutionPreset.UHD_2160P && isEightMpFourThreeSource(source))
                 source.width > 0 && source.height > 0 &&
+                    pixels <= MAX_ENHANCED_YUV_INPUT_PIXELS &&
                     supportsEnhancedStabilizationInputForResolution(
                         sourceWidth = source.width,
                         sourceHeight = source.height,
@@ -477,7 +482,7 @@ object VideoCapabilitiesResolver {
                         outputWidth = outputSize.width,
                         outputHeight = outputSize.height,
                     ) &&
-                    canProduceOutputWithoutUpscaling(source, outputSize)
+                    canFeedOutput
             }
             .map { source ->
                 val durationNs = runCatching {
@@ -537,35 +542,6 @@ object VideoCapabilitiesResolver {
      * source. Keep its 12 MP selection independent from the normal-video 8.3 MP
      * SurfaceTexture input so the recording bandwidth reduction does not lower EIS detail.
      */
-    private fun findPreferred12MpInputSize(
-        outputSizes: List<Size>,
-        activeArray: android.graphics.Rect?,
-    ): Size? {
-        val targetAspect = activeArray
-            ?.takeIf { it.width() > 0 && it.height() > 0 }
-            ?.let { minOf(it.width(), it.height()).toFloat() / maxOf(it.width(), it.height()) }
-
-        return outputSizes
-            .filter { size ->
-                if (size.width <= 0 || size.height <= 0) return@filter false
-                val pixels = size.width.toLong() * size.height.toLong()
-                pixels in MIN_12_MP_INPUT_PIXELS..MAX_12_MP_INPUT_PIXELS &&
-                    maxOf(size.width, size.height) >= VideoResolutionPreset.UHD_2160P.longEdge
-            }
-            .minWithOrNull(
-                compareBy<Size> {
-                    abs(
-                        (it.width.toLong() * it.height.toLong()).toFloat() -
-                            TARGET_12_MP_INPUT_PIXELS.toFloat()
-                    )
-                }.thenBy { size ->
-                    targetAspect?.let { aspect ->
-                        abs(getPortraitAspectRatio(size) - aspect)
-                    } ?: 0f
-                }
-            )
-    }
-
     private fun findBestOutputSize(
         outputSizes: List<Size>,
         preset: VideoResolutionPreset,
