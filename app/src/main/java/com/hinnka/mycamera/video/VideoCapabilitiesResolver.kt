@@ -22,8 +22,8 @@ object VideoCapabilitiesResolver {
     private const val TARGET_8_3_MP_INPUT_PIXELS = 8_300_000L
     private const val MIN_8_3_MP_INPUT_PIXELS = 7_500_000L
     private const val MAX_8_3_MP_INPUT_PIXELS = 9_000_000L
-    // 3840x2160 is 8.29 MP. EIS+ must never request a larger YUV stream.
-    private const val MAX_ENHANCED_YUV_INPUT_PIXELS = 8_300_000L
+    // Hard limit requested for every lens: EIS+ YUV input must stay at or below 8 MP.
+    private const val MAX_ENHANCED_YUV_INPUT_PIXELS = 8_000_000L
 
     fun resolve(
         characteristics: CameraCharacteristics,
@@ -69,7 +69,7 @@ object VideoCapabilitiesResolver {
             )
             ?: previewOutputSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
         // Keep EIS+ YUV bandwidth consistent across all lenses. Never use a stream
-        // larger than the 8.3 MP 4K frame class, even when a rear sensor advertises 12 MP.
+        // larger than the 8 MP input limit, even when a rear sensor advertises 12 MP.
         val enhancedYuvOutputSizes = yuvOutputSizes.filter { size ->
             size.width > 0 && size.height > 0 &&
                 size.width.toLong() * size.height.toLong() <= MAX_ENHANCED_YUV_INPUT_PIXELS
