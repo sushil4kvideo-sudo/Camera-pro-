@@ -2482,9 +2482,14 @@ fun CameraScreen(
                         )
                     }
 
-                    if (showVideoInputResolution && state.captureMode == CaptureMode.VIDEO) {
+                    if (
+                        showVideoInputResolution &&
+                        isCameraPrepared &&
+                        state.captureMode == CaptureMode.VIDEO
+                    ) {
                         val isEisPlusActive =
-                            state.videoConfig.stabilizationMode == VideoStabilizationMode.ENHANCED
+                            state.videoConfig.stabilizationMode == VideoStabilizationMode.ENHANCED ||
+                                topOffPositionLockActive
                         val liveInputSize = if (isEisPlusActive) {
                             actualEisYuvInputSize
                         } else {
@@ -2497,7 +2502,7 @@ fun CameraScreen(
                                 "%.2f MP",
                                 pixels / 1_000_000f,
                             )
-                            val sourceLabel = if (isEisPlusActive) "EIS+ YUV" else "LIVE PREVIEW"
+                            val sourceLabel = if (isEisPlusActive) "EIS+ YUV" else "PREVIEW SURFACE"
                             "$sourceLabel  ${liveInputSize.width}×${liveInputSize.height}  ·  $megapixels"
                         } else {
                             "EIS+ YUV  Waiting for live frame…"
