@@ -949,6 +949,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         cameraController.setHumanVisionDepthMap(depthMap)
     }
 
+    /** Push editor changes into the GPU pipeline while recording is active. */
+    fun updateVideoRecordingColorRecipeParams(params: ColorRecipeParams) {
+        if (state.value.captureMode != CaptureMode.VIDEO || !state.value.videoRecordingState.isRecording) return
+        cameraController.updateVideoRecordingColorRecipeParams(
+            getMergedRecipeParams(params, forVideo = true)
+        )
+    }
+
     fun getMergedRecipeParams(
         recipe: ColorRecipeParams? = null,
         forVideo: Boolean = state.value.captureMode == CaptureMode.VIDEO,
