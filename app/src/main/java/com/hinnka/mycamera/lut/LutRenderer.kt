@@ -1091,6 +1091,11 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
                 highlights = params.highlights,
                 shadows = params.shadows
             )
+            GLES30.glUniform1f(locations.uShadowRecoveryLocation, params.shadowRecovery)
+            GLES30.glUniform1f(locations.uShadowContrastLocation, params.shadowContrast)
+            GLES30.glUniform1f(locations.uBlackPointLocation, params.blackPoint)
+            GLES30.glUniform1f(locations.uMidtoneDetailLocation, params.midtoneDetail)
+            GLES30.glUniform1f(locations.uHighlightRollOffLocation, params.highlightRollOff)
             GLES30.glUniform1f(locations.uSharpeningLocation, params.sharpness.coerceIn(-1f, 1f))
             GLES30.glUniform1f(locations.uFilmGrainLocation, params.filmGrain)
             GLES30.glUniform1f(
