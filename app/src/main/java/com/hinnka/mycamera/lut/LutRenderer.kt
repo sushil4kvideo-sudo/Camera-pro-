@@ -474,6 +474,23 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
     @Volatile
     var shadows: Float = 0f // -1.0 ~ +1.0
 
+    // Video-only tonal controls. Keep them in renderer state so recipe snapshots
+    // used to select shaders and bind uniforms do not silently reset them to zero.
+    @Volatile
+    var shadowRecovery: Float = 0f
+
+    @Volatile
+    var shadowContrast: Float = 0f
+
+    @Volatile
+    var blackPoint: Float = 0f
+
+    @Volatile
+    var midtoneDetail: Float = 0f
+
+    @Volatile
+    var highlightRollOff: Float = 0f
+
     @Volatile
     var filmGrain: Float = 0f // 0.0 ~ 1.0
 
@@ -4528,6 +4545,11 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
             color = vibrance,
             highlights = highlights,
             shadows = shadows,
+            shadowRecovery = shadowRecovery,
+            shadowContrast = shadowContrast,
+            blackPoint = blackPoint,
+            midtoneDetail = midtoneDetail,
+            highlightRollOff = highlightRollOff,
             tonality = tonality,
             fade = fade,
             filmGrain = filmGrain,
@@ -4619,6 +4641,11 @@ class LutRenderer(context: Context) : GLSurfaceView.Renderer {
         vibrance = params.color
         highlights = params.highlights
         shadows = params.shadows
+        shadowRecovery = params.shadowRecovery
+        shadowContrast = params.shadowContrast
+        blackPoint = params.blackPoint
+        midtoneDetail = params.midtoneDetail
+        highlightRollOff = params.highlightRollOff
         tonality = params.tonality
         filmGrain = params.filmGrain
         vignette = params.vignette
