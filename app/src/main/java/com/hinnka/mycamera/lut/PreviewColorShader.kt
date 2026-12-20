@@ -58,6 +58,11 @@ internal object PreviewColorShader {
             uniform float uVibrance;
             uniform float uHighlights;
             uniform float uShadows;
+            uniform float uShadowRecovery;
+            uniform float uShadowContrast;
+            uniform float uBlackPoint;
+            uniform float uMidtoneDetail;
+            uniform float uHighlightRollOff;
             ${if (variant.includeSharpening) "uniform float uSharpening;" else ""}
             ${if (variant.includePreLogFilmGrain) """
             uniform float uFilmGrain;
@@ -134,6 +139,12 @@ internal object PreviewColorShader {
 
             float getLuma(vec3 color) {
                 return dot(color, W);
+            }
+
+            vec3 setLumaPreservingChroma(vec3 rgb, float targetLuma) {
+                float sourceLuma = getLuma(max(rgb, vec3(0.0)));
+                if (sourceLuma <= 0.0001) return vec3(max(targetLuma, 0.0));
+                return max(rgb, vec3(0.0)) * (max(targetLuma, 0.0) / sourceLuma);
             }
 
             ${PreviewShadowsHighlightsShader.GLSL}
@@ -368,6 +379,65 @@ internal object PreviewColorShader {
 
                     color.rgb = applyBasicToneLut(color.rgb);
                     color.rgb = sanitizeColor(color.rgb);
+
+                    // Video-only tone controls. Keep RGB ratios intact while adjusting luminance,
+                    // matching the gallery/export shader so preview, recording and export agree.
+                    float toneLuma = clamp(getLuma(color.rgb), 0.0, 1.0);
+                    if (abs(uBlackPoint) > 0.0001) {
+                        float toeMask = 1.0 - smoothstep(0.015, 0.28, toneLuma);
+                        float blackPointLuma = clamp(toneLuma + uBlackPoint * 0.055 * toeMask, 0.0, 1.0);
+                        color.rgb = setLumaPreservingChroma(color.rgb, blackPointLuma);
+                        toneLuma = clamp(getLuma(color.rgb), 0.0, 1.0);
+                    }
+                    if (uShadowRecovery > 0.0001) {
+                        float blackProtection = smoothstep(0.004, 0.045, toneLuma);
+                        float recoveryMask = 1.0 - smoothstep(0.12, 0.62, toneLuma);
+                        float recoveredLuma = clamp(
+                            toneLuma + uShadowRecovery * 0.12 * recoveryMask * blackProtection * (1.0 - toneLuma * 0.25),
+                            0.0, 1.0
+                        );
+                        color.rgb = setLumaPreservingChroma(color.rgb, recoveredLuma);
+                        toneLuma = clamp(getLuma(color.rgb), 0.0, 1.0);
+                    }
+                    if (abs(uShadowContrast) > 0.0001) {
+                        float shadowContrastMask = (1.0 - smoothstep(0.10, 0.58, toneLuma)) * smoothstep(0.005, 0.055, toneLuma);
+                        float contrastedShadow = clamp(0.20 + (toneLuma - 0.20) * (1.0 + uShadowContrast * 0.90), 0.0, 1.0);
+                        float shadowContrastLuma = mix(toneLuma, contrastedShadow, shadowContrastMask);
+                        color.rgb = setLumaPreservingChroma(color.rgb, shadowContrastLuma);
+                        toneLuma = clamp(getLuma(color.rgb), 0.0, 1.0);
+                    }
+                    if (abs(uMidtoneDetail) > 0.0001) {
+                        // A lightweight 5-tap luminance high-pass; sample through the same
+                        // SurfaceTexture transform used by the main preview source.
+                        float sourceDetailLuma = getLuma(samplePreviewSource(uvCoord).rgb);
+                        vec2 rawDx = vec2(uTexelSize.x, 0.0);
+                        vec2 rawDy = vec2(0.0, uTexelSize.y);
+                        float detailBlurLuma = sourceDetailLuma * 0.5;
+                        detailBlurLuma += getLuma(samplePreviewSource(
+                            (uSTMatrix * vec4(rcCoord - rawDx, 0.0, 1.0)).xy
+                        ).rgb) * 0.125;
+                        detailBlurLuma += getLuma(samplePreviewSource(
+                            (uSTMatrix * vec4(rcCoord + rawDx, 0.0, 1.0)).xy
+                        ).rgb) * 0.125;
+                        detailBlurLuma += getLuma(samplePreviewSource(
+                            (uSTMatrix * vec4(rcCoord - rawDy, 0.0, 1.0)).xy
+                        ).rgb) * 0.125;
+                        detailBlurLuma += getLuma(samplePreviewSource(
+                            (uSTMatrix * vec4(rcCoord + rawDy, 0.0, 1.0)).xy
+                        ).rgb) * 0.125;
+                        float detailResidual = sourceDetailLuma - detailBlurLuma;
+                        float midtoneMask = smoothstep(0.08, 0.25, toneLuma) * (1.0 - smoothstep(0.66, 0.90, toneLuma));
+                        float detailedLuma = clamp(toneLuma + detailResidual * uMidtoneDetail * 1.35 * midtoneMask, 0.0, 1.0);
+                        color.rgb = setLumaPreservingChroma(color.rgb, detailedLuma);
+                        toneLuma = clamp(getLuma(color.rgb), 0.0, 1.0);
+                    }
+                    if (uHighlightRollOff > 0.0001) {
+                        float highlightT = clamp((toneLuma - 0.70) / 0.30, 0.0, 1.0);
+                        float rolledHighlight = 0.70 + 0.30 * pow(highlightT, 1.0 + uHighlightRollOff * 1.65);
+                        float rollOffMask = smoothstep(0.60, 0.82, toneLuma);
+                        float rollOffLuma = mix(toneLuma, rolledHighlight, rollOffMask);
+                        color.rgb = setLumaPreservingChroma(color.rgb, rollOffLuma);
+                    }
 
                     color.r += uTemperature * 0.1;
                     color.b -= uTemperature * 0.1;
