@@ -67,12 +67,18 @@ private enum class BasicRecipeControl(
     val recipeParam: RecipeParam? = null,
     val effectType: EffectType? = null,
     val dividerBefore: Boolean = false,
+    val videoOnly: Boolean = false,
 ) {
     EXPOSURE(R.string.recipe_param_exposure, recipeParam = RecipeParam.EXPOSURE),
     TONE(R.string.recipe_palette_tone, recipeParam = RecipeParam.TONALITY),
     CONTRAST(R.string.recipe_param_contrast, recipeParam = RecipeParam.CONTRAST),
     HIGHLIGHTS(R.string.recipe_param_highlights, recipeParam = RecipeParam.HIGHLIGHTS),
     SHADOWS(R.string.recipe_param_shadows, recipeParam = RecipeParam.SHADOWS),
+    SHADOW_RECOVERY(R.string.recipe_param_shadow_recovery, recipeParam = RecipeParam.SHADOW_RECOVERY, dividerBefore = true, videoOnly = true),
+    SHADOW_CONTRAST(R.string.recipe_param_shadow_contrast, recipeParam = RecipeParam.SHADOW_CONTRAST, videoOnly = true),
+    BLACK_POINT(R.string.recipe_param_black_point, recipeParam = RecipeParam.BLACK_POINT, videoOnly = true),
+    MIDTONE_DETAIL(R.string.recipe_param_midtone_detail, recipeParam = RecipeParam.MIDTONE_DETAIL, videoOnly = true),
+    HIGHLIGHT_ROLLOFF(R.string.recipe_param_highlight_rolloff, recipeParam = RecipeParam.HIGHLIGHT_ROLLOFF, videoOnly = true),
 
     TEMPERATURE(R.string.recipe_param_temperature, recipeParam = RecipeParam.TEMPERATURE, dividerBefore = true),
     TINT(R.string.recipe_param_tint, recipeParam = RecipeParam.TINT),
@@ -246,7 +252,11 @@ fun ColorRecipePanel(
 
     val visibleBasicControls = remember(showEffects, replaceVignetteWithVideoBrightness) {
         BasicRecipeControl.entries
-            .filter { (showEffects || it.effectType == null) && it != BasicRecipeControl.VIDEO_BRIGHTNESS }
+            .filter {
+                (showEffects || it.effectType == null) &&
+                    it != BasicRecipeControl.VIDEO_BRIGHTNESS &&
+                    (!it.videoOnly || replaceVignetteWithVideoBrightness)
+            }
             .let { controls ->
                 if (replaceVignetteWithVideoBrightness) {
                     controls.map { control ->
@@ -1383,6 +1393,11 @@ private fun getBasicControlColor(control: BasicRecipeControl): Color = when (con
     BasicRecipeControl.TINT -> Color(0xFFE56CD8)
     BasicRecipeControl.HIGHLIGHTS -> Color(0xFFFF8D74)
     BasicRecipeControl.SHADOWS -> Color(0xFF748FFF)
+    BasicRecipeControl.SHADOW_RECOVERY -> Color(0xFF5B9EFF)
+    BasicRecipeControl.SHADOW_CONTRAST -> Color(0xFF7F8CFF)
+    BasicRecipeControl.BLACK_POINT -> Color(0xFF9E9E9E)
+    BasicRecipeControl.MIDTONE_DETAIL -> Color(0xFF55D6C2)
+    BasicRecipeControl.HIGHLIGHT_ROLLOFF -> Color(0xFFFFB36B)
     BasicRecipeControl.VIGNETTE -> Color(0xFFB38A74)
     BasicRecipeControl.VIDEO_BRIGHTNESS -> Color(0xFFFFD45C)
     BasicRecipeControl.FILM_GRAIN -> Color(0xFFB7B7B7)
@@ -1477,6 +1492,11 @@ private fun getParamColor(param: RecipeParam): Color {
         RecipeParam.COLOR -> Color(0xFF4FC3F7)
         RecipeParam.HIGHLIGHTS -> Color(0xFFFF8D74)
         RecipeParam.SHADOWS -> Color(0xFF748FFF)
+        RecipeParam.SHADOW_RECOVERY -> Color(0xFF5B9EFF)
+        RecipeParam.SHADOW_CONTRAST -> Color(0xFF7F8CFF)
+        RecipeParam.BLACK_POINT -> Color(0xFF9E9E9E)
+        RecipeParam.MIDTONE_DETAIL -> Color(0xFF55D6C2)
+        RecipeParam.HIGHLIGHT_ROLLOFF -> Color(0xFFFFB36B)
         RecipeParam.SKIN_HUE,
         RecipeParam.SKIN_CHROMA,
         RecipeParam.SKIN_LIGHTNESS -> Color(0xFFD8A47F)

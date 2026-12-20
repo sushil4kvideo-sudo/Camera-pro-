@@ -543,6 +543,11 @@
     <string name="recipe_param_color">Vibrance</string>
     <string name="recipe_param_highlights">Highlights</string>
     <string name="recipe_param_shadows">Shadows</string>
+    <string name="recipe_param_shadow_recovery">Shadow Recovery</string>
+    <string name="recipe_param_shadow_contrast">Shadow Contrast</string>
+    <string name="recipe_param_black_point">Black Point</string>
+    <string name="recipe_param_midtone_detail">Midtone Detail</string>
+    <string name="recipe_param_highlight_rolloff">Highlight Roll-off</string>
     <string name="recipe_param_film_grain">Grain</string>
     <string name="recipe_param_vignette">Vignette</string>
     <string name="recipe_param_flash">Flash</string>

@@ -133,6 +133,11 @@ private class VideoLutShaderProgram(
             uniform float uVibrance;      // 0.0 ~ 2.0
             uniform float uHighlights;    // -1.0 ~ +1.0
             uniform float uShadows;       // -1.0 ~ +1.0
+            uniform float uShadowRecovery; // 0.0 ~ 1.0
+            uniform float uShadowContrast; // -1.0 ~ 1.0
+            uniform float uBlackPoint; // -1.0 ~ 1.0
+            uniform float uMidtoneDetail; // -1.0 ~ 1.0
+            uniform float uHighlightRollOff; // 0.0 ~ 1.0
             uniform float uFilmGrain;     // 0.0 ~ 1.0
             uniform float uFilmGrainSeed;
             uniform float uFilmGrainPixelScale;
@@ -173,6 +178,13 @@ private class VideoLutShaderProgram(
             float getLuma(vec3 color) {
                 vec3 weights = (uInputColorSpace == 1) ? vec3(0.2290, 0.6917, 0.0793) : vec3(0.2126, 0.7152, 0.0722);
                 return dot(color, weights);
+            }
+
+            // Change luminance while keeping the current RGB chroma ratios intact.
+            vec3 setLumaPreservingChroma(vec3 rgb, float targetLuma) {
+                float sourceLuma = getLuma(max(rgb, vec3(0.0)));
+                if (sourceLuma <= 0.0001) return vec3(max(targetLuma, 0.0));
+                return max(rgb, vec3(0.0)) * (max(targetLuma, 0.0) / sourceLuma);
             }
 
             // Approximate the preview's three Gaussian luminance scales in one export pass.
@@ -561,6 +573,48 @@ private class VideoLutShaderProgram(
 
                     color.rgb = applyBasicToneLut(color.rgb);
                     color.rgb = sanitizeColor(color.rgb);
+
+                    // Video-only tonal controls. Each operation is luminance-masked and
+                    // preserves RGB ratios so recovered shadows do not turn grey or shift hue.
+                    float toneLuma = clamp(getLuma(color.rgb), 0.0, 1.0);
+                    if (abs(uBlackPoint) > 0.0001) {
+                        float toeMask = 1.0 - smoothstep(0.015, 0.28, toneLuma);
+                        float blackPointLuma = clamp(toneLuma + uBlackPoint * 0.055 * toeMask, 0.0, 1.0);
+                        color.rgb = setLumaPreservingChroma(color.rgb, blackPointLuma);
+                        toneLuma = clamp(getLuma(color.rgb), 0.0, 1.0);
+                    }
+                    if (uShadowRecovery > 0.0001) {
+                        float blackProtection = smoothstep(0.004, 0.045, toneLuma);
+                        float recoveryMask = 1.0 - smoothstep(0.12, 0.62, toneLuma);
+                        float recoveredLuma = clamp(
+                            toneLuma + uShadowRecovery * 0.12 * recoveryMask * blackProtection * (1.0 - toneLuma * 0.25),
+                            0.0, 1.0
+                        );
+                        color.rgb = setLumaPreservingChroma(color.rgb, recoveredLuma);
+                        toneLuma = clamp(getLuma(color.rgb), 0.0, 1.0);
+                    }
+                    if (abs(uShadowContrast) > 0.0001) {
+                        float shadowContrastMask = (1.0 - smoothstep(0.10, 0.58, toneLuma)) * smoothstep(0.005, 0.055, toneLuma);
+                        float contrastedShadow = clamp(0.20 + (toneLuma - 0.20) * (1.0 + uShadowContrast * 0.90), 0.0, 1.0);
+                        float shadowContrastLuma = mix(toneLuma, contrastedShadow, shadowContrastMask);
+                        color.rgb = setLumaPreservingChroma(color.rgb, shadowContrastLuma);
+                        toneLuma = clamp(getLuma(color.rgb), 0.0, 1.0);
+                    }
+                    if (abs(uMidtoneDetail) > 0.0001) {
+                        float sourceDetailLuma = getLuma(max(texture(uImageTexture, uvCoord).rgb, vec3(0.0)));
+                        float detailResidual = sourceDetailLuma - clarityGaussianLuma(uvCoord, 1.2);
+                        float midtoneMask = smoothstep(0.08, 0.25, toneLuma) * (1.0 - smoothstep(0.66, 0.90, toneLuma));
+                        float detailedLuma = clamp(toneLuma + detailResidual * uMidtoneDetail * 1.35 * midtoneMask, 0.0, 1.0);
+                        color.rgb = setLumaPreservingChroma(color.rgb, detailedLuma);
+                        toneLuma = clamp(getLuma(color.rgb), 0.0, 1.0);
+                    }
+                    if (uHighlightRollOff > 0.0001) {
+                        float highlightT = clamp((toneLuma - 0.70) / 0.30, 0.0, 1.0);
+                        float rolledHighlight = 0.70 + 0.30 * pow(highlightT, 1.0 + uHighlightRollOff * 1.65);
+                        float rollOffMask = smoothstep(0.60, 0.82, toneLuma);
+                        float rollOffLuma = mix(toneLuma, rolledHighlight, rollOffMask);
+                        color.rgb = setLumaPreservingChroma(color.rgb, rollOffLuma);
+                    }
 
                     color.r += uTemperature * 0.1;
                     color.b -= uTemperature * 0.1;
@@ -1007,6 +1061,11 @@ private class VideoLutShaderProgram(
                 currentRecipeParams.highlights,
                 currentRecipeParams.shadows
             )
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uShadowRecovery"), currentRecipeParams.shadowRecovery)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uShadowContrast"), currentRecipeParams.shadowContrast)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uBlackPoint"), currentRecipeParams.blackPoint)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uMidtoneDetail"), currentRecipeParams.midtoneDetail)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uHighlightRollOff"), currentRecipeParams.highlightRollOff)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uVignette"), currentRecipeParams.vignette)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uFlash"), currentRecipeParams.flash)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(programId, "uBleachBypass"), currentRecipeParams.bleachBypass)

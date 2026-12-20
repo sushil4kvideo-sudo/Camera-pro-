@@ -22,6 +22,12 @@ data class ColorRecipeParams(
     val color: Float = 0f,       // -1.0 ~ 1.0 (色彩密度，0为无调整)
     val highlights: Float = 0f,     // -1.0 ~ +1.0 (高光调整，0为无调整)
     val shadows: Float = 0f,        // -1.0 ~ +1.0 (阴影调整，0为无调整)
+    // Video-only tone controls. Defaults preserve the exact legacy rendering.
+    val shadowRecovery: Float = 0f,   // 0.0 ~ 1.0
+    val shadowContrast: Float = 0f,   // -1.0 ~ 1.0
+    val blackPoint: Float = 0f,      // -1.0 ~ 1.0
+    val midtoneDetail: Float = 0f,   // -1.0 ~ 1.0
+    val highlightRollOff: Float = 0f, // 0.0 ~ 1.0
     val filmGrain: Float = 0f,      // 0.0 ~ 1.0 (颗粒强度，0为无颗粒)
     val vignette: Float = 0f,       // -1.0 ~ +1.0 (晕影，负值暗角，正值亮角)
     val flash: Float = 0f,          // 0.0 ~ 1.0 (镜头轴向直闪模拟强度，0为无效果)
@@ -107,6 +113,11 @@ data class ColorRecipeParams(
                 color == 0f &&
                 highlights == 0f &&
                 shadows == 0f &&
+                shadowRecovery == 0f &&
+                shadowContrast == 0f &&
+                blackPoint == 0f &&
+                midtoneDetail == 0f &&
+                highlightRollOff == 0f &&
                 filmGrain == 0f &&
                 vignette == 0f &&
                 flash == 0f &&
@@ -187,6 +198,11 @@ data class ColorRecipeParams(
                 color == other.color &&
                 highlights == other.highlights &&
                 shadows == other.shadows &&
+                shadowRecovery == other.shadowRecovery &&
+                shadowContrast == other.shadowContrast &&
+                blackPoint == other.blackPoint &&
+                midtoneDetail == other.midtoneDetail &&
+                highlightRollOff == other.highlightRollOff &&
                 filmGrain == other.filmGrain &&
                 vignette == other.vignette &&
                 flash == other.flash &&
@@ -315,6 +331,11 @@ enum class RecipeParam(
     COLOR(R.string.recipe_param_color, -1.0f, 1.0f, 0f),
     HIGHLIGHTS(R.string.recipe_param_highlights, -1.0f, 1.0f, 0f),
     SHADOWS(R.string.recipe_param_shadows, -1.0f, 1.0f, 0f),
+    SHADOW_RECOVERY(R.string.recipe_param_shadow_recovery, 0.0f, 1.0f, 0f),
+    SHADOW_CONTRAST(R.string.recipe_param_shadow_contrast, -1.0f, 1.0f, 0f),
+    BLACK_POINT(R.string.recipe_param_black_point, -1.0f, 1.0f, 0f),
+    MIDTONE_DETAIL(R.string.recipe_param_midtone_detail, -1.0f, 1.0f, 0f),
+    HIGHLIGHT_ROLLOFF(R.string.recipe_param_highlight_rolloff, 0.0f, 1.0f, 0f),
     FILM_GRAIN(R.string.recipe_param_film_grain, 0.0f, 1.0f, 0f),
     VIGNETTE(R.string.recipe_param_vignette, -1.0f, 1.0f, 0f),
     FLASH(R.string.recipe_param_flash, 0.0f, 1.0f, 0f),
@@ -388,6 +409,11 @@ enum class RecipeParam(
             COLOR -> params.color
             HIGHLIGHTS -> params.highlights
             SHADOWS -> params.shadows
+            SHADOW_RECOVERY -> params.shadowRecovery
+            SHADOW_CONTRAST -> params.shadowContrast
+            BLACK_POINT -> params.blackPoint
+            MIDTONE_DETAIL -> params.midtoneDetail
+            HIGHLIGHT_ROLLOFF -> params.highlightRollOff
             FILM_GRAIN -> params.filmGrain
             VIGNETTE -> params.vignette
             FLASH -> params.flash
@@ -457,6 +483,11 @@ enum class RecipeParam(
             COLOR -> params.copy(color = clampedValue)
             HIGHLIGHTS -> params.copy(highlights = clampedValue)
             SHADOWS -> params.copy(shadows = clampedValue)
+            SHADOW_RECOVERY -> params.copy(shadowRecovery = clampedValue)
+            SHADOW_CONTRAST -> params.copy(shadowContrast = clampedValue)
+            BLACK_POINT -> params.copy(blackPoint = clampedValue)
+            MIDTONE_DETAIL -> params.copy(midtoneDetail = clampedValue)
+            HIGHLIGHT_ROLLOFF -> params.copy(highlightRollOff = clampedValue)
             FILM_GRAIN -> params.copy(filmGrain = clampedValue)
             VIGNETTE -> params.copy(vignette = clampedValue)
             FLASH -> params.copy(flash = clampedValue)
