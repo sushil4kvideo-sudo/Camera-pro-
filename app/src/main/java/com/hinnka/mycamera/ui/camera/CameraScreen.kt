@@ -3992,7 +3992,12 @@ fun CameraScreen(
                     LutEditPanelContent(
                         lutId = currentLutId,
                         initialParams = effectiveRecipeParams,
-                        onParamsPreviewChange = { previewRecipeParamsOverride = it },
+                        onParamsPreviewChange = {
+                            previewRecipeParamsOverride = it
+                            if (isVideoMode && state.videoRecordingState.isRecording) {
+                                viewModel.updateVideoRecordingColorRecipeParams(it)
+                            }
+                        },
                         showEffects = true,
                         replaceVignetteWithVideoBrightness = isVideoMode,
                         videoOnly = isVideoMode,
