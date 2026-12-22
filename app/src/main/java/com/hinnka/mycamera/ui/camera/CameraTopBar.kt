@@ -1,5 +1,6 @@
 package com.hinnka.mycamera.ui.camera
 
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
