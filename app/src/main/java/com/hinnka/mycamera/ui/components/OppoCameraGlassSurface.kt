@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
+import com.hinnka.mycamera.ui.theme.LocalHasselbladUiStyle
 
 /**
  * Dark camera glass surface for the live GL preview.
@@ -35,6 +36,7 @@ fun OppoCameraGlassSurface(
     onBoundsChanged: (Rect?) -> Unit = {},
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     val userTransparency = transparency.coerceIn(0f, 1f)
     val blurAmount = blurStrength.coerceIn(0f, 50f) / 50f
     // Even at the most transparent setting, retain a dark 78% substrate so the menu never
@@ -44,14 +46,22 @@ fun OppoCameraGlassSurface(
     val shadowStrength = 1f - userTransparency * 0.28f
 
     val shape = RoundedCornerShape(30.dp)
-    val borderBrush = remember {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.20f),
-                Color.White.copy(alpha = 0.10f),
-                Color.Black.copy(alpha = 0.22f),
+    val borderBrush = remember(hasselbladStyle) {
+        if (hasselbladStyle) {
+            Brush.verticalGradient(
+                0.0f to Color(0x52FFFFFF),
+                0.35f to Color(0x1CFFFFFF),
+                1.0f to Color(0x0DFFFFFF)
             )
-        )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.20f),
+                    Color.White.copy(alpha = 0.10f),
+                    Color.Black.copy(alpha = 0.22f),
+                )
+            )
+        }
     }
 
     Box(
@@ -67,18 +77,27 @@ fun OppoCameraGlassSurface(
             .clip(shape)
             .border(width = 1.dp, brush = borderBrush, shape = shape)
     ) {
-        // The GPU renderer blurs the preview underneath; this uniform dark tint controls
-        // readability without creating additional bright bands across the glass.
+        // The GPU renderer keeps the same live blur; Hasselblad mode swaps only the
+        // optical tint/border to the reference camera's three-stop smoked-glass palette.
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF090B10).copy(alpha = substrateAlpha),
-                            Color(0xFF040509).copy(alpha = (substrateAlpha + 0.045f).coerceAtMost(0.94f)),
+                    if (hasselbladStyle) {
+                        val opacityBoost = 1.20f
+                        Brush.verticalGradient(
+                            0.0f to Color(0x823F4248).copy(alpha = (0x82 / 255f * opacityBoost).coerceIn(0f, 1f)),
+                            0.48f to Color(0xAD212328).copy(alpha = (0xAD / 255f * opacityBoost).coerceIn(0f, 1f)),
+                            1.0f to Color(0xD4111316).copy(alpha = (0xD4 / 255f * opacityBoost).coerceIn(0f, 1f))
                         )
-                    )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF090B10).copy(alpha = substrateAlpha),
+                                Color(0xFF040509).copy(alpha = (substrateAlpha + 0.045f).coerceAtMost(0.94f)),
+                            )
+                        )
+                    }
                 )
         )
 

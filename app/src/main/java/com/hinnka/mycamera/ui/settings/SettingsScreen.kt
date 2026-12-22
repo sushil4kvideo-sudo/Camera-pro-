@@ -81,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +97,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hinnka.mycamera.ui.theme.LocalHasselbladUiStyle
 import com.hinnka.mycamera.ui.theme.PremiumAmber
 import com.hinnka.mycamera.ui.theme.PremiumGold
 import com.hinnka.mycamera.ui.theme.AccentColor
@@ -319,6 +321,7 @@ fun SettingsScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val state by viewModel.state.collectAsState()
     val userPreferences by viewModel.userPreferences.collectAsState()
+    val isHasselbladUi = userPreferences.uiStyle == "HASSELBLAD"
     val showLevelIndicator by viewModel.showLevelIndicator.collectAsState(initial = false)
     val focusPeakingEnabled by viewModel.focusPeakingEnabled.collectAsState(initial = true)
     val eyeFocusEnabled by viewModel.eyeFocusEnabled.collectAsState()
@@ -1007,16 +1010,19 @@ fun SettingsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SettingsBackgroundColor)
+            .background(if (isHasselbladUi) Color.Black else SettingsBackgroundColor)
     ) {
-        Image(
+        if (!isHasselbladUi) Image(
             painter = settingsBackgroundPainter,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
         )
-            CompositionLocalProvider(LocalRippleConfiguration provides settingsRippleConfiguration) {
+            CompositionLocalProvider(
+                LocalHasselbladUiStyle provides isHasselbladUi,
+                LocalRippleConfiguration provides settingsRippleConfiguration
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1029,8 +1035,8 @@ fun SettingsScreen(
                     Text(
                         text = screenTitle,
                         color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Medium
+                        fontSize = if (isHasselbladUi) 21.sp else 20.sp,
+                        fontWeight = if (isHasselbladUi) FontWeight.SemiBold else FontWeight.Medium
                     )
                 },
                 navigationIcon = {
@@ -1042,7 +1048,10 @@ fun SettingsScreen(
                                 selectedPage = null
                             }
                         },
-                        modifier = Modifier.autoRotate()
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isHasselbladUi) Color(0xFF1E1E20) else Color.Transparent)
+                            .autoRotate()
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -3131,6 +3140,7 @@ fun SettingsSection(
     onToggleExpand: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     Column(modifier = modifier) {
         if (showTitle && !isExpandable) {
             Text(
@@ -3145,7 +3155,7 @@ fun SettingsSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFF1B1B1B))
+                .background(if (hasselbladStyle) Color(0xFF141416) else Color(0xFF1B1B1B))
         ) {
             if (isExpandable) {
                 Row(
@@ -3199,6 +3209,7 @@ fun SwitchSettingItem(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -3235,10 +3246,10 @@ fun SwitchSettingItem(
             onCheckedChange = onCheckedChange,
             enabled = enabled,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = OnAccentColor,
-                checkedTrackColor = AccentColor,
+                checkedThumbColor = if (hasselbladStyle) Color.White else OnAccentColor,
+                checkedTrackColor = if (hasselbladStyle) Color(0xFFFF7E15) else AccentColor,
                 uncheckedThumbColor = Color.White.copy(alpha = 0.6f),
-                uncheckedTrackColor = Color.White.copy(alpha = 0.2f)
+                uncheckedTrackColor = if (hasselbladStyle) Color(0xFF48484A) else Color.White.copy(alpha = 0.2f)
             )
         )
     }
@@ -5711,6 +5722,7 @@ fun DefaultFocalLengthSetting(
 @Composable
 private fun UiStyleSetting(currentStyle: String, onStyleSelected: (String) -> Unit) {
     val options = listOf(
+        "HASSELBLAD" to "Hasselblad",
         "ORIGINAL" to "Original",
         "OPPO" to "OPPO",
         "ONE_UI" to "One UI",
@@ -5718,6 +5730,7 @@ private fun UiStyleSetting(currentStyle: String, onStyleSelected: (String) -> Un
     )
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text("UI Style", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text("Hasselblad UI keeps all Camera Pro capture options. Original returns to the standard interface.", color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 3.dp, bottom = 8.dp))
         Text(
             "Choose the camera interface layout",
             color = Color.White.copy(alpha = 0.65f),

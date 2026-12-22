@@ -3,6 +3,7 @@ package com.hinnka.mycamera.ui.camera
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -64,6 +65,7 @@ fun CameraTopBar(
     videoHdrAutoEnabled: Boolean = false,
     onVideoHdrToggle: () -> Unit,
     onSettingsClick: () -> Unit,
+    hasselbladStyle: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (captureMode == CaptureMode.VIDEO) {
@@ -79,6 +81,7 @@ fun CameraTopBar(
             videoHdrAutoEnabled = videoHdrAutoEnabled,
             onVideoHdrToggle = onVideoHdrToggle,
             onSettingsClick = onSettingsClick,
+            hasselbladStyle = hasselbladStyle,
             modifier = modifier
         )
         return
@@ -87,7 +90,7 @@ fun CameraTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 32.dp, start = 8.dp, end = 8.dp, bottom = 8.dp),
+            .padding(top = if (hasselbladStyle) 34.dp else 32.dp, start = 8.dp, end = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -125,7 +128,8 @@ fun CameraTopBar(
         Row(
             modifier = Modifier
                 .height(36.dp)
-                .background(Color(0xCC171717), CircleShape)
+                .background(if (hasselbladStyle) Color(0xFF1A1A1C) else Color(0xCC171717), CircleShape)
+                .border(0.7.dp, Color.White.copy(alpha = if (hasselbladStyle) 0.13f else 0f), CircleShape)
                 .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -266,6 +270,7 @@ private fun VideoTopBar(
     videoHdrAutoEnabled: Boolean = false,
     onVideoHdrToggle: () -> Unit,
     onSettingsClick: () -> Unit,
+    hasselbladStyle: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -287,7 +292,8 @@ private fun VideoTopBar(
                 VideoParameterCluster(
                     videoConfig = videoConfig,
                     onResolutionClick = onVideoResolutionClick,
-                    onFpsClick = onVideoFpsClick
+                    onFpsClick = onVideoFpsClick,
+                    hasselbladStyle = hasselbladStyle
                 )
             }
 
@@ -295,7 +301,8 @@ private fun VideoTopBar(
             Box(
                 modifier = Modifier
                     .height(30.dp)
-                    .background(Color(0xCC171717), CircleShape)
+                    .background(if (hasselbladStyle) Color(0xFF1A1A1C) else Color(0xCC171717), CircleShape)
+                    .border(0.7.dp, Color.White.copy(alpha = if (hasselbladStyle) 0.13f else 0f), CircleShape)
             ) {
                 Row(
                     modifier = Modifier
@@ -363,12 +370,14 @@ private fun VideoTopBar(
 private fun VideoParameterCluster(
     videoConfig: VideoConfig,
     onResolutionClick: () -> Unit,
-    onFpsClick: () -> Unit
+    onFpsClick: () -> Unit,
+    hasselbladStyle: Boolean = false
 ) {
     Box(
         modifier = Modifier
             .height(30.dp)
-                    .background(Color(0xCC171717), CircleShape)
+                    .background(if (hasselbladStyle) Color(0xFF1A1A1C) else Color(0xCC171717), CircleShape)
+            .border(0.7.dp, Color.White.copy(alpha = if (hasselbladStyle) 0.13f else 0f), CircleShape)
     ) {
         Row(
             modifier = Modifier
