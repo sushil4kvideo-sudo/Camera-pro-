@@ -89,6 +89,7 @@ import com.styropyr0.prismal.sources.prismalGlassLayer
 import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import com.hinnka.mycamera.ui.theme.AccentColor
 import com.hinnka.mycamera.ui.theme.LocalHasselbladUiStyle
+import com.hinnka.mycamera.ui.theme.InterFontFamily
 import com.hinnka.mycamera.preview.EyeFocusPreviewFrame
 import com.hinnka.mycamera.preview.PreviewSubjectTrackingProcessor
 import com.hinnka.mycamera.ui.theme.accentContentColor
@@ -1469,7 +1470,12 @@ fun CameraScreen(
         )
     }
 
-    CompositionLocalProvider(LocalHasselbladUiStyle provides (uiStyle == "HASSELBLAD")) {
+    CompositionLocalProvider(
+        LocalHasselbladUiStyle provides (uiStyle == "HASSELBLAD"),
+        LocalTextStyle provides LocalTextStyle.current.copy(
+            fontFamily = if (uiStyle == "HASSELBLAD") InterFontFamily else LocalTextStyle.current.fontFamily
+        )
+    ) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -1781,6 +1787,7 @@ fun CameraScreen(
                         onLensSwitch = { lensId -> switchToLensWithPreviewTransition(lensId) },
                         enabled = true,
                         allowLensSwitch = !topOffPositionLockActive,
+                        hasselbladStyle = uiStyle == "HASSELBLAD",
                         modifier = Modifier
                             .weight(1f)
                             .align(Alignment.Bottom)
@@ -4425,15 +4432,15 @@ private fun Controls(
                     multipleExposureEnabled = useMultipleExposure && state.captureMode == CaptureMode.PHOTO,
                     multipleExposureProgress = multipleExposureState.capturedCount.toFloat() /
                         multipleExposureState.targetCount.coerceAtLeast(1).toFloat(),
-                    customStyle = if ((uiStyle == "OPPO" || uiStyle == "HASSELBLAD") && state.captureMode != CaptureMode.VIDEO) {
+                    customStyle = if (uiStyle == "OPPO" && state.captureMode != CaptureMode.VIDEO) {
                         CaptureButtonStyle.COLOR
                     } else {
                         captureButtonStyle
                     },
-                    customColor = when {
-                        uiStyle == "HASSELBLAD" && state.captureMode != CaptureMode.VIDEO -> 0xFFFF7E15.toInt()
-                        uiStyle == "OPPO" && state.captureMode != CaptureMode.VIDEO -> 0xFFFF8500.toInt()
-                        else -> captureButtonColor
+                    customColor = if (uiStyle == "OPPO" && state.captureMode != CaptureMode.VIDEO) {
+                        0xFFFF8500.toInt()
+                    } else {
+                        captureButtonColor
                     },
                     customImagePath = captureButtonImagePath,
                     onTap = onCaptureTap,
@@ -4726,9 +4733,13 @@ private fun Controls(
                         .align(Alignment.CenterEnd)
                         .padding(end = sideControlInset ?: 32.dp)
                         .size(CameraControlsLayoutDefaults.SideButtonSize)
+                        .then(
+                            if (uiStyle == "HASSELBLAD") Modifier.border(0.55.dp, Color(0x20FFFFFF), CircleShape)
+                            else Modifier
+                        )
                         .autoRotate(),
                     shape = CircleShape,
-                    backgroundColor = Color.White.copy(alpha = 0.12f)
+                    backgroundColor = if (uiStyle == "HASSELBLAD") Color(0xFF1E1E20) else Color.White.copy(alpha = 0.12f)
                 ) {
                     Icon(
                         imageVector = AppIcons.RestartAlt,
@@ -4978,6 +4989,7 @@ fun CaptureButton(
     onLongPressEnd: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     val progressColor = AccentColor
     val showMultipleExposureProgress = captureMode == CaptureMode.PHOTO && multipleExposureEnabled
     val showCaptureProgress = captureMode == CaptureMode.PHOTO && isCapturing
@@ -5028,7 +5040,7 @@ fun CaptureButton(
 
     PhysicalButton(
         modifier = modifier
-            .size(CameraControlsLayoutDefaults.CaptureButtonSize)
+            .size(if (hasselbladStyle) 68.dp else CameraControlsLayoutDefaults.CaptureButtonSize)
             .scale(scale)
             .pointerInput(allowLongPress) {
                 var isLongPressStarted = false
@@ -5061,7 +5073,7 @@ fun CaptureButton(
                 )
             },
         shape = CircleShape,
-        backgroundColor = Color(0xFF2D2D2D),
+        backgroundColor = if (hasselbladStyle) Color(0xFF3E3E40) else Color(0xFF2D2D2D),
         contentAlignment = Alignment.Center
     ) {
         val ringColor = when {
@@ -5071,14 +5083,26 @@ fun CaptureButton(
                 if (isPaused) Color.White.copy(alpha = 0.8f)
                 else Color.Red.copy(alpha = pulseAlpha)
             }
-            else -> Color(0xFF505050)
+            else -> if (hasselbladStyle) Color(0x4DFFFFFF) else Color(0xFF505050)
         }
 
+        if (hasselbladStyle && captureMode == CaptureMode.PHOTO && !isCapturing) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val radius = size.minDimension / 2f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x55FF7E15), Color(0x18FF7E15), Color.Transparent),
+                        radius = radius * 1.18f
+                    ),
+                    radius = radius
+                )
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .border(
-                    width = if (captureMode == CaptureMode.VIDEO) 2.dp else 1.dp,
+                    width = if (hasselbladStyle) 0.8.dp else if (captureMode == CaptureMode.VIDEO) 2.dp else 1.dp,
                     color = ringColor,
                     shape = CircleShape
                 )
@@ -5087,18 +5111,24 @@ fun CaptureButton(
         // Center shutter surface
         val centerPadding by animateDpAsState(
             targetValue = when {
-                captureMode == CaptureMode.VIDEO && isVideoRecording -> 19.dp
+                captureMode == CaptureMode.VIDEO && isVideoRecording ->
+                    if (hasselbladStyle) 21.5.dp else 19.dp
                 progressRingCount > 0 -> CaptureProgressRingDefaults.contentPadding(progressRingCount)
+                hasselbladStyle -> 6.5.dp
                 else -> 3.dp
             },
             animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow),
             label = "centerPadding"
         )
         val centerCorner by animateDpAsState(
-            targetValue = if (captureMode == CaptureMode.VIDEO && isVideoRecording) 8.dp else 36.dp,
+            targetValue = if (captureMode == CaptureMode.VIDEO && isVideoRecording) 7.dp else if (hasselbladStyle) 28.dp else 36.dp,
             label = "centerCorner"
         )
         val defaultCenterBackground = when {
+            hasselbladStyle && captureMode == CaptureMode.VIDEO ->
+                Modifier.background(Brush.verticalGradient(listOf(Color(0xFFEE2E26), Color(0xFFD6211A))))
+            hasselbladStyle ->
+                Modifier.background(Brush.verticalGradient(listOf(Color(0xFFFF9624), Color(0xFFFF7E15), Color(0xFFF26C00))))
             captureMode == CaptureMode.VIDEO -> {
                 // Flat saturated red video shutter, matching the reference capture button.
                 Modifier.background(Color(0xFFFF3038))

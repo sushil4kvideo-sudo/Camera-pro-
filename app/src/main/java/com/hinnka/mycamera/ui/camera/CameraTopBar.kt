@@ -98,9 +98,14 @@ fun CameraTopBar(
         // mirrors the compact 48 MP indicator in the reference camera UI.
         Row(
             modifier = Modifier
-                .height(36.dp)
+                .height(if (hasselbladStyle) 39.dp else 36.dp)
                 .clip(CircleShape)
-                .background(Color(0xCC171717))
+                .background(if (hasselbladStyle) Color(0xFF1A1A1C) else Color(0xCC171717))
+                .border(
+                    0.7.dp,
+                    Color.White.copy(alpha = if (hasselbladStyle) 0.13f else 0f),
+                    CircleShape
+                )
                 .clickable(enabled = rawSupported, onClick = onRawToggle)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -127,8 +132,9 @@ fun CameraTopBar(
         // One continuous capsule holds Flash, Motion Photo and the six-dot menu.
         Row(
             modifier = Modifier
-                .height(36.dp)
-                .background(if (hasselbladStyle) Color(0xFF1A1A1C) else Color(0xCC171717), CircleShape)
+                .height(if (hasselbladStyle) 39.dp else 36.dp)
+                .clip(CircleShape)
+                .background(if (hasselbladStyle) Color(0xFF1A1A1C) else Color(0xCC171717))
                 .border(0.7.dp, Color.White.copy(alpha = if (hasselbladStyle) 0.13f else 0f), CircleShape)
                 .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -147,7 +153,7 @@ fun CameraTopBar(
                     },
                     modifier = Modifier.size(16.dp).autoRotate(),
                     contentDescription = null,
-                    tint = Color.White
+                    tint = if (hasselbladStyle && flashMode != 0) Color(0xFFFF7E15) else Color.White
                 )
             }
 
@@ -159,7 +165,9 @@ fun CameraTopBar(
                     painter = painterResource(R.drawable.ic_live_photo),
                     contentDescription = null,
                     modifier = Modifier.size(16.dp).autoRotate(),
-                    tint = if (useLivePhoto) AccentColor else Color.White
+                    tint = if (useLivePhoto) {
+                        if (hasselbladStyle) Color(0xFFFF7E15) else AccentColor
+                    } else Color.White
                 )
                 if (!useLivePhoto) {
                     Canvas(modifier = Modifier.size(20.dp)) {
@@ -301,7 +309,8 @@ private fun VideoTopBar(
             Box(
                 modifier = Modifier
                     .height(30.dp)
-                    .background(if (hasselbladStyle) Color(0xFF1A1A1C) else Color(0xCC171717), CircleShape)
+                    .clip(CircleShape)
+                    .background(if (hasselbladStyle) Color(0xFF1A1A1C) else Color(0xCC171717))
                     .border(0.7.dp, Color.White.copy(alpha = if (hasselbladStyle) 0.13f else 0f), CircleShape)
             ) {
                 Row(

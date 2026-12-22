@@ -1,6 +1,8 @@
 package com.hinnka.mycamera.ui.camera
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -66,6 +68,7 @@ fun ZoomControlBar(
     onLensSwitch: (String) -> Unit,
     enabled: Boolean = true,
     allowLensSwitch: Boolean = true,
+    hasselbladStyle: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val displayMode by viewModel.zoomDisplayMode.collectAsState()
@@ -231,6 +234,7 @@ fun ZoomControlBar(
                     maxZoom = maxZoom,
                     mainCamera = mainCamera,
                     displayMode = displayMode,
+                    hasselbladStyle = hasselbladStyle,
                     onClose = {
                         lastInteractionTime = System.currentTimeMillis()
                         closeContinuousZoomBar()
@@ -243,6 +247,8 @@ fun ZoomControlBar(
                     minZoom = minZoom,
                     maxZoom = maxZoom,
                     enabled = enabled,
+                    hasselbladStyle = hasselbladStyle,
+                    zoomStops = zoomStops,
                     onPresetClick = { preset ->
                         val matchingLensCameras = availableCameras
                             .filter { camera ->
@@ -312,54 +318,107 @@ private fun ZoomPresetPill(
     minZoom: Float,
     maxZoom: Float,
     enabled: Boolean,
+    hasselbladStyle: Boolean,
+    zoomStops: List<Float>,
     onPresetClick: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val visiblePresets = buildVisibleZoomPresets(
-        minZoom = minZoom,
-        maxZoom = maxZoom,
-        includeExtendedDigitalPresets = zoomRatio >= 3f,
-    )
+    val visiblePresets = if (hasselbladStyle) {
+        zoomStops.distinct().sorted().filter { it >= minZoom - 0.001f && it <= maxZoom + 0.001f }
+    } else {
+        buildVisibleZoomPresets(
+            minZoom = minZoom,
+            maxZoom = maxZoom,
+            includeExtendedDigitalPresets = zoomRatio >= 3f,
+        )
+    }
     val selectedPreset = visiblePresets.firstOrNull { abs(it - zoomRatio) <= 0.05f }
 
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(0.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (hasselbladStyle) (-12).dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         visiblePresets.forEach { preset ->
-            val selected = selectedPreset != null && abs(selectedPreset - preset) <= 0.01f
-            Box(
-                modifier = Modifier
-                    .width(37.dp)
-                    .height(29.dp)
-                    .clickable(
-                        enabled = enabled,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onPresetClick(preset) },
-                contentAlignment = Alignment.Center
-            ) {
-                if (selected) {
+            val selected = if (hasselbladStyle) {
+                visiblePresets.minByOrNull { abs(it - zoomRatio) }?.let {
+                    abs(it - preset) < 0.001f && abs(it - zoomRatio) <= 0.12f
+                } == true
+            } else {
+                selectedPreset != null && abs(selectedPreset - preset) <= 0.01f
+            }
+            if (hasselbladStyle) {
+                val pillSize by animateDpAsState(
+                    targetValue = if (selected) 33.dp else 28.dp,
+                    animationSpec = spring(stiffness = 420f),
+                    label = "hasselblad_zoom_pill_size"
+                )
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clickable(
+                            enabled = enabled,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onPresetClick(preset) },
+                    contentAlignment = Alignment.Center
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(29.dp)
+                            .size(pillSize)
                             .clip(CircleShape)
-                            .background(Color(0xFF484651))
+                            .background(if (selected) Color(0xB344464A) else Color.Transparent)
+                    )
+                    Text(
+                        text = if (selected) formatZoomPresetLabel(zoomRatio) else formatZoomPresetLabel(preset),
+                        style = TextStyle(
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) Color(0xFFFF7E15) else Color.White,
+                            textAlign = TextAlign.Center,
+                            shadow = if (!selected) androidx.compose.ui.graphics.Shadow(
+                                color = Color(0x99000000),
+                                offset = Offset(0f, 1f),
+                                blurRadius = 3f
+                            ) else null
+                        ),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
-                val label = formatZoomPresetLabel(preset)
-                Text(
-                    text = if (selected) "${label}x" else label,
-                    style = TextStyle(
-                        fontSize = if (selected) 14.sp else 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = Color.White,
-                        textAlign = TextAlign.Center
-                    ),
-                    maxLines = 1,
-                    softWrap = false
-                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .width(37.dp)
+                        .height(29.dp)
+                        .clickable(
+                            enabled = enabled,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onPresetClick(preset) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .size(29.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF484651))
+                        )
+                    }
+                    val label = formatZoomPresetLabel(preset)
+                    Text(
+                        text = if (selected) label + "x" else label,
+                        style = TextStyle(
+                            fontSize = if (selected) 14.sp else 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
@@ -375,10 +434,11 @@ fun ZoomContinuousRuler(
     maxZoom: Float,
     mainCamera: CameraInfo?,
     displayMode: ZoomDisplayMode,
+    hasselbladStyle: Boolean = false,
     onClose: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val rulerYellow = Color(0xFFFFD52A)
+    val rulerYellow = if (hasselbladStyle) Color(0xFFFF7E15) else Color(0xFFFFD52A)
     val closeDescription = stringResource(R.string.close)
     val currentText = when (displayMode) {
         ZoomDisplayMode.ZOOM_RATIO -> formatZoomRatioLabel(zoomRatio)
@@ -391,7 +451,7 @@ fun ZoomContinuousRuler(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.4f))
+                .background(if (hasselbladStyle) Color(0xE61A1A1C) else Color.Black.copy(alpha = 0.4f))
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val safeZoom = zoomRatio.coerceAtLeast(0.001f).toDouble()
@@ -448,7 +508,7 @@ fun ZoomContinuousRuler(
                     .padding(end = 6.dp)
                     .size(25.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.4f))
+                    .background(if (hasselbladStyle) Color(0xE61A1A1C) else Color.Black.copy(alpha = 0.4f))
                     .clickable(onClick = onClose)
                     .semantics { contentDescription = closeDescription },
                 contentAlignment = Alignment.Center

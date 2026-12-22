@@ -45,7 +45,7 @@ fun OppoCameraGlassSurface(
         .coerceIn(0.76f, 0.90f)
     val shadowStrength = 1f - userTransparency * 0.28f
 
-    val shape = RoundedCornerShape(30.dp)
+    val shape = RoundedCornerShape(if (hasselbladStyle) 32.dp else 30.dp)
     val borderBrush = remember(hasselbladStyle) {
         if (hasselbladStyle) {
             Brush.verticalGradient(

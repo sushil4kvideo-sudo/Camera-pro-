@@ -62,6 +62,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Slider
@@ -99,6 +100,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hinnka.mycamera.ui.theme.LocalHasselbladUiStyle
 import com.hinnka.mycamera.ui.theme.PremiumAmber
+import com.hinnka.mycamera.ui.theme.InterFontFamily
+import com.hinnka.mycamera.ui.theme.JakartaFontFamily
 import com.hinnka.mycamera.ui.theme.PremiumGold
 import com.hinnka.mycamera.ui.theme.AccentColor
 import com.hinnka.mycamera.ui.theme.OnAccentColor
@@ -1021,7 +1024,10 @@ fun SettingsScreen(
         )
             CompositionLocalProvider(
                 LocalHasselbladUiStyle provides isHasselbladUi,
-                LocalRippleConfiguration provides settingsRippleConfiguration
+                LocalRippleConfiguration provides settingsRippleConfiguration,
+                LocalTextStyle provides LocalTextStyle.current.copy(
+                    fontFamily = if (isHasselbladUi) InterFontFamily else LocalTextStyle.current.fontFamily
+                )
             ) {
                 Column(
                     modifier = Modifier
@@ -1029,41 +1035,55 @@ fun SettingsScreen(
                         .background(Color.Transparent)
                         .navigationBarsPadding()
                 ) {
-            // 顶部标题栏
-            TopAppBar(
-                title = {
-                    Text(
-                        text = screenTitle,
-                        color = Color.White,
-                        fontSize = if (isHasselbladUi) 21.sp else 20.sp,
-                        fontWeight = if (isHasselbladUi) FontWeight.SemiBold else FontWeight.Medium
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            if (selectedPage == null) {
-                                onBack()
-                            } else {
-                                selectedPage = null
-                            }
-                        },
+            // Hasselblad rounded back/title header; Original keeps the existing Material toolbar.
+            if (isHasselbladUi) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
                         modifier = Modifier
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(if (isHasselbladUi) Color(0xFF1E1E20) else Color.Transparent)
-                            .autoRotate()
+                            .clickable { if (selectedPage == null) onBack() else selectedPage = null }
+                            .background(Color(0xFF1E1E20))
+                            .autoRotate(),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.back),
-                            tint = Color.White
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = screenTitle,
+                        color = Color.White,
+                        fontFamily = JakartaFontFamily,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                TopAppBar(
+                    title = { Text(text = screenTitle, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium) },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { if (selectedPage == null) onBack() else selectedPage = null },
+                            modifier = Modifier.autoRotate()
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.back),
+                                tint = Color.White
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
                 )
-            )
+            }
 
             // 设置项列表
             Column(
@@ -3154,8 +3174,13 @@ fun SettingsSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(if (hasselbladStyle) 18.dp else 22.dp))
                 .background(if (hasselbladStyle) Color(0xFF141416) else Color(0xFF1B1B1B))
+                .border(
+                    width = if (hasselbladStyle) 0.8.dp else 0.dp,
+                    color = if (hasselbladStyle) Color(0xFF242426) else Color.Transparent,
+                    shape = RoundedCornerShape(if (hasselbladStyle) 18.dp else 22.dp)
+                )
         ) {
             if (isExpandable) {
                 Row(
