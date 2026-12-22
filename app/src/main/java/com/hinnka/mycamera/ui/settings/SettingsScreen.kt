@@ -2722,111 +2722,154 @@ private fun SettingsCategoryOverview(
     onPremiumClick: () -> Unit,
     onPageSelected: (SettingsPage) -> Unit
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
+    var activeOverviewTab by rememberSaveable { mutableStateOf("GENERAL") }
+
     if (showPremium) {
         PremiumCard(onClick = onPremiumClick)
         Spacer(modifier = Modifier.height(20.dp))
     }
 
-    SettingsSection(title = stringResource(R.string.settings_tab_camera)) {
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_assist),
-            description = listOf(
-                stringResource(R.string.settings_grid_lines),
-                stringResource(R.string.settings_level_indicator),
-                stringResource(R.string.settings_focus_peaking)
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.ASSIST) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_focus_lens),
-            description = listOf(
-                stringResource(R.string.settings_eye_focus),
-                stringResource(R.string.settings_default_focal_length),
-                stringResource(R.string.settings_camera_orientation),
-                stringResource(R.string.settings_add_isz_lens)
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.FOCUS_LENS) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_capture_storage),
-            description = listOf(
-                stringResource(R.string.settings_top_sheet_aspect_ratios),
-                stringResource(R.string.settings_multiple_exposure_count),
-                stringResource(R.string.settings_photo_quality),
-                stringResource(R.string.settings_auto_save),
-                stringResource(R.string.settings_save_location)
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.CAPTURE_STORAGE) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_video),
-            description = listOf(
-                stringResource(R.string.settings_nr_level),
-                stringResource(R.string.settings_edge_level),
-                stringResource(R.string.settings_separate_video_lut),
-                stringResource(R.string.settings_video_lock_lens),
-                stringResource(R.string.settings_virtual_telephoto_special_video),
-                stringResource(R.string.settings_video_lock_white_balance)
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.VIDEO) }
-        )
-        SettingsCategoryDivider()
+    // Hasselblad reference uses a compact General | Photo segmented pill.
+    // Each tab filters only the overview groups; all detailed Camera Pro pages remain intact.
+    if (hasselbladStyle) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF18181A))
+                .padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("GENERAL" to "General", "PHOTO" to "Photo").forEach { (tab, label) ->
+                val selected = activeOverviewTab == tab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(if (selected) Color(0xFF3C3C3F) else Color.Transparent)
+                        .clickable { activeOverviewTab = tab },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) Color.White else Color(0xFF8E8E93),
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
     }
 
-    Spacer(modifier = Modifier.height(22.dp))
-
-    SettingsSection(title = stringResource(R.string.settings_tab_system)) {
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_interface),
-            description = stringResource(R.string.settings_section_interface),
-            onClick = { onPageSelected(SettingsPage.INTERFACE) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_system_control),
-            description = listOf(
-                stringResource(R.string.settings_shutter_sound),
-                stringResource(R.string.settings_keep_screen_on),
-                stringResource(R.string.settings_screen_hdr),
-                stringResource(R.string.settings_volume_key_action)
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.SYSTEM_CONTROL) }
-        )
+    if (!hasselbladStyle || activeOverviewTab == "PHOTO") {
+        SettingsSection(title = stringResource(R.string.settings_tab_camera)) {
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_assist),
+                description = listOf(
+                    stringResource(R.string.settings_grid_lines),
+                    stringResource(R.string.settings_level_indicator),
+                    stringResource(R.string.settings_focus_peaking)
+                ).joinToString(" · "),
+                onClick = { onPageSelected(SettingsPage.ASSIST) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_focus_lens),
+                description = listOf(
+                    stringResource(R.string.settings_eye_focus),
+                    stringResource(R.string.settings_default_focal_length),
+                    stringResource(R.string.settings_camera_orientation),
+                    stringResource(R.string.settings_add_isz_lens)
+                ).joinToString(" · "),
+                onClick = { onPageSelected(SettingsPage.FOCUS_LENS) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_capture_storage),
+                description = listOf(
+                    stringResource(R.string.settings_top_sheet_aspect_ratios),
+                    stringResource(R.string.settings_multiple_exposure_count),
+                    stringResource(R.string.settings_photo_quality),
+                    stringResource(R.string.settings_auto_save),
+                    stringResource(R.string.settings_save_location)
+                ).joinToString(" · "),
+                onClick = { onPageSelected(SettingsPage.CAPTURE_STORAGE) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_video),
+                description = listOf(
+                    stringResource(R.string.settings_nr_level),
+                    stringResource(R.string.settings_edge_level),
+                    stringResource(R.string.settings_separate_video_lut),
+                    stringResource(R.string.settings_video_lock_lens),
+                    stringResource(R.string.settings_virtual_telephoto_special_video),
+                    stringResource(R.string.settings_video_lock_white_balance)
+                ).joinToString(" · "),
+                onClick = { onPageSelected(SettingsPage.VIDEO) }
+            )
+            SettingsCategoryDivider()
+        }
     }
 
-    Spacer(modifier = Modifier.height(22.dp))
+    if (!hasselbladStyle || activeOverviewTab == "GENERAL") {
+        Spacer(modifier = Modifier.height(22.dp))
 
-    SettingsSection(title = stringResource(R.string.settings_section_management)) {
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_management),
-            description = stringResource(R.string.settings_section_management),
-            onClick = { onPageSelected(SettingsPage.CONTENT_MANAGEMENT) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.ai_service),
-            description = stringResource(R.string.ai_service),
-            onClick = { onPageSelected(SettingsPage.AI_SERVICE) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_data_maintenance),
-            description = stringResource(R.string.settings_section_data_maintenance),
-            onClick = { onPageSelected(SettingsPage.DATA_MAINTENANCE) }
-        )
-    }
+        SettingsSection(title = stringResource(R.string.settings_tab_system)) {
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_interface),
+                description = stringResource(R.string.settings_section_interface),
+                onClick = { onPageSelected(SettingsPage.INTERFACE) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_system_control),
+                description = listOf(
+                    stringResource(R.string.settings_shutter_sound),
+                    stringResource(R.string.settings_keep_screen_on),
+                    stringResource(R.string.settings_screen_hdr),
+                    stringResource(R.string.settings_volume_key_action)
+                ).joinToString(" · "),
+                onClick = { onPageSelected(SettingsPage.SYSTEM_CONTROL) }
+            )
+        }
 
-    Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-    SettingsSection(title = stringResource(R.string.settings_section_help_about)) {
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_help_about),
-            description = stringResource(R.string.settings_section_help_about),
-            onClick = { onPageSelected(SettingsPage.HELP_ABOUT) }
-        )
+        SettingsSection(title = stringResource(R.string.settings_section_management)) {
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_management),
+                description = stringResource(R.string.settings_section_management),
+                onClick = { onPageSelected(SettingsPage.CONTENT_MANAGEMENT) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.ai_service),
+                description = stringResource(R.string.ai_service),
+                onClick = { onPageSelected(SettingsPage.AI_SERVICE) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_data_maintenance),
+                description = stringResource(R.string.settings_section_data_maintenance),
+                onClick = { onPageSelected(SettingsPage.DATA_MAINTENANCE) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        SettingsSection(title = stringResource(R.string.settings_section_help_about)) {
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_help_about),
+                description = stringResource(R.string.settings_section_help_about),
+                onClick = { onPageSelected(SettingsPage.HELP_ABOUT) }
+            )
+        }
     }
 }
 
