@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hinnka.mycamera.camera.TopOffPanPreset
 import com.hinnka.mycamera.ui.components.OppoCameraGlassSurface
+import com.hinnka.mycamera.ui.theme.LocalHasselbladUiStyle
 import com.hinnka.mycamera.video.VideoAspectRatio
 import com.hinnka.mycamera.video.VideoCapabilities
 import com.hinnka.mycamera.video.VideoConfig
@@ -117,27 +118,53 @@ fun FloatingVideoSettingsPanel(
                     onClick = {},
                 ),
         ) {
+            val hasselbladStyle = LocalHasselbladUiStyle.current
             AnimatedVisibility(
                 visible = isOpen,
-                enter = fadeIn(tween(170)) +
-                    scaleIn(
-                        initialScale = 0.78f,
-                        animationSpec = spring(dampingRatio = 0.52f, stiffness = 430f),
-                    ) +
-                    expandVertically(
-                        expandFrom = Alignment.Top,
-                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
-                    ) +
-                    slideInVertically(
-                        initialOffsetY = { -it / 5 },
-                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
-                    ),
-                exit = fadeOut(tween(120)) +
-                    scaleOut(targetScale = 0.94f, animationSpec = tween(120)) +
-                    shrinkVertically(
-                        shrinkTowards = Alignment.Top,
-                        animationSpec = tween(130),
-                    ),
+                enter = if (hasselbladStyle) {
+                    fadeIn(tween(140)) +
+                        scaleIn(
+                            initialScale = 0.90f,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+                        ) +
+                        expandVertically(
+                            expandFrom = Alignment.Top,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+                        ) +
+                        slideInVertically(
+                            initialOffsetY = { -it / 7 },
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+                        )
+                } else {
+                    fadeIn(tween(170)) +
+                        scaleIn(
+                            initialScale = 0.78f,
+                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 430f),
+                        ) +
+                        expandVertically(
+                            expandFrom = Alignment.Top,
+                            animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
+                        ) +
+                        slideInVertically(
+                            initialOffsetY = { -it / 5 },
+                            animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
+                        )
+                },
+                exit = if (hasselbladStyle) {
+                    fadeOut(tween(120)) +
+                        scaleOut(targetScale = 0.92f, animationSpec = tween(210)) +
+                        shrinkVertically(
+                            shrinkTowards = Alignment.Top,
+                            animationSpec = tween(210),
+                        )
+                } else {
+                    fadeOut(tween(120)) +
+                        scaleOut(targetScale = 0.94f, animationSpec = tween(120)) +
+                        shrinkVertically(
+                            shrinkTowards = Alignment.Top,
+                            animationSpec = tween(130),
+                        )
+                },
             ) {
                 OppoCameraGlassSurface(
                     modifier = Modifier

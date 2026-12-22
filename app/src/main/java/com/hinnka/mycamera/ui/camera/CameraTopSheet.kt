@@ -65,6 +65,7 @@ import com.hinnka.mycamera.video.VideoCodec
 import com.hinnka.mycamera.ui.icons.AppIcons
 import com.hinnka.mycamera.ui.theme.AccentColor
 import com.hinnka.mycamera.ui.theme.OnAccentColor
+import com.hinnka.mycamera.ui.theme.LocalHasselbladUiStyle
 
 private enum class VideoSettingPanel {
     ASPECT_RATIO,
@@ -129,6 +130,7 @@ fun CameraTopSheet(
     onVideoAudioInputChange: (String) -> Unit,
     useRaw: Boolean,
     isRawSupported: Boolean,
+    onRawToggle: () -> Unit,
     rawDcpId: String?,
     rawDcpIdsByLens: Map<String, String?> = emptyMap(),
     rawDcpLensOptions: List<RawDcpLensOption> = emptyList(),
@@ -194,10 +196,37 @@ fun CameraTopSheet(
         }
     }
 
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+        enter = if (hasselbladStyle) {
+            fadeIn(tween(140)) +
+                scaleIn(
+                    initialScale = 0.90f,
+                    transformOrigin = TransformOrigin(0.5f, 0f),
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f)
+                ) +
+                slideInVertically(
+                    initialOffsetY = { -it / 7 },
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f)
+                )
+        } else {
+            slideInVertically(initialOffsetY = { -it }) + fadeIn()
+        },
+        exit = if (hasselbladStyle) {
+            fadeOut(tween(120)) +
+                scaleOut(
+                    targetScale = 0.92f,
+                    transformOrigin = TransformOrigin(0.5f, 0f),
+                    animationSpec = tween(210)
+                ) +
+                slideOutVertically(
+                    targetOffsetY = { -it / 7 },
+                    animationSpec = tween(210)
+                )
+        } else {
+            slideOutVertically(targetOffsetY = { -it }) + fadeOut()
+        },
         modifier = modifier
     ) {
         OppoCameraGlassSurface(
@@ -262,6 +291,20 @@ fun CameraTopSheet(
                         horizontalSpacing = 5.dp,
                         verticalSpacing = 4.dp
                     ) { itemModifier ->
+                        if (hasselbladStyle) {
+                            PhotoMenuQuickTile(
+                                label = "RAW ${if (useRaw && isRawSupported) "ON" else "OFF"}",
+                                leadingIcon = { tint ->
+                                    Icon(AppIcons.Layers, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                                },
+                                selected = useRaw && isRawSupported,
+                                checked = useRaw && isRawSupported,
+                                enabled = isRawSupported,
+                                showStatusDot = true,
+                                onClick = onRawToggle,
+                                modifier = itemModifier
+                            )
+                        }
                         if (isProfessionalMode) {
                             PhotoMenuQuickTile(
                                 title = stringResource(R.string.settings_raw_color_engine),
@@ -2251,14 +2294,25 @@ private val VideoMenuRaisedCard = Color(0x77303036)
 
 
 @Suppress("UNUSED_PARAMETER")
+@Composable
 private fun Modifier.menuCardSurface(
     shape: RoundedCornerShape = RoundedCornerShape(9.dp),
     background: Color = CameraMenuCard,
     elevation: Dp = 3.dp
-): Modifier = this
-    .clip(shape)
-    // Menu tiles stay visually transparent; only the subtle outline separates them.
-    .border(0.75.dp, Color.White.copy(alpha = 0.13f), shape)
+): Modifier {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
+    return this
+        .clip(shape)
+        .then(
+            if (hasselbladStyle) Modifier.background(Color(0xFF1A1A1C))
+            else Modifier
+        )
+        .border(
+            if (hasselbladStyle) 0.8.dp else 0.75.dp,
+            if (hasselbladStyle) Color(0xFF242426) else Color.White.copy(alpha = 0.13f),
+            shape
+        )
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -2269,14 +2323,15 @@ private fun QuickSettingGrid(
     verticalSpacing: Dp = 6.dp,
     content: @Composable (Modifier) -> Unit
 ) {
-    // Keep a consistent column count as the available photo controls change.
+    // Hasselblad quick tiles use the denser four-column grid and roomier touch targets.
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
-        verticalArrangement = Arrangement.spacedBy(verticalSpacing),
-        maxItemsInEachRow = columns
+        horizontalArrangement = Arrangement.spacedBy(if (hasselbladStyle) 7.dp else horizontalSpacing),
+        verticalArrangement = Arrangement.spacedBy(if (hasselbladStyle) 9.dp else verticalSpacing),
+        maxItemsInEachRow = if (hasselbladStyle && columns == 3) 4 else columns
     ) {
-        content(Modifier.weight(1f).height(itemHeight))
+        content(Modifier.weight(1f).height(if (hasselbladStyle) maxOf(itemHeight, 42.dp) else itemHeight))
     }
 }
 
@@ -2348,10 +2403,11 @@ fun QuickSettingValue(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .menuCardSurface(shape = RoundedCornerShape(9.dp))
+            .menuCardSurface(shape = RoundedCornerShape(if (hasselbladStyle) 13.dp else 9.dp))
             .clickable { onClick() }
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.CenterStart
@@ -2367,7 +2423,7 @@ fun QuickSettingValue(
             )
             QuickSettingLabel(
                 text = value,
-                color = Color.White,
+                color = if (hasselbladStyle) Color(0xFFFF7E15) else Color.White,
                 fontWeight = FontWeight.Medium
             )
         }
@@ -2381,10 +2437,11 @@ fun QuickSettingButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .menuCardSurface(shape = RoundedCornerShape(9.dp))
+            .menuCardSurface(shape = RoundedCornerShape(if (hasselbladStyle) 13.dp else 9.dp))
             .clickable { onClick() }
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.CenterStart
@@ -2403,7 +2460,7 @@ fun QuickSettingButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = Color.White.copy(alpha = 0.6f),
+                tint = if (hasselbladStyle) Color(0xFFFF7E15) else Color.White.copy(alpha = 0.6f),
                 modifier = Modifier.size(14.dp)
             )
         }
@@ -2419,12 +2476,15 @@ fun QuickSettingButton2(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
+    val tileShape = RoundedCornerShape(if (hasselbladStyle) 13.dp else 9.dp)
     Box(
         modifier = modifier
             .fillMaxHeight()
             .then(
-                if (checked) Modifier.clip(RoundedCornerShape(9.dp)).background(AccentColor)
-                else Modifier.menuCardSurface(shape = RoundedCornerShape(9.dp))
+                if (checked && hasselbladStyle) Modifier.clip(tileShape).background(Color(0xFF2A211A)).border(0.8.dp, Color(0x66FF7E15), tileShape)
+                else if (checked) Modifier.clip(tileShape).background(AccentColor)
+                else Modifier.menuCardSurface(shape = tileShape)
             )
             .clickable { onClick() }
             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -2437,14 +2497,14 @@ fun QuickSettingButton2(
         ) {
             QuickSettingLabel(
                 text = title,
-                color = if (checked) OnAccentColor else Color.White.copy(alpha = 0.9f),
+                color = if (checked && hasselbladStyle) Color(0xFFFF7E15) else if (checked) OnAccentColor else Color.White.copy(alpha = 0.9f),
                 fontWeight = if (checked) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier.weight(1f)
             )
             Icon(
                 imageVector = AppIcons.ChevronRight,
                 contentDescription = null,
-                tint = if (checked) OnAccentColor else Color.White.copy(alpha = 0.9f),
+                tint = if (checked && hasselbladStyle) Color(0xFFFF7E15) else if (checked) OnAccentColor else Color.White.copy(alpha = 0.9f),
                 modifier = Modifier.size(14.dp)
             )
         }
@@ -2459,13 +2519,16 @@ fun QuickSettingToggle(
     enabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     val contentAlpha = if (enabled) 1f else 0.38f
+    val tileShape = RoundedCornerShape(if (hasselbladStyle) 13.dp else 9.dp)
     Box(
         modifier = modifier
             .fillMaxHeight()
             .then(
-                if (checked) Modifier.clip(RoundedCornerShape(9.dp)).background(AccentColor.copy(alpha = contentAlpha))
-                else Modifier.menuCardSurface(shape = RoundedCornerShape(9.dp))
+                if (checked && hasselbladStyle) Modifier.clip(tileShape).background(Color(0xFF2A211A).copy(alpha = contentAlpha)).border(0.8.dp, Color(0x66FF7E15).copy(alpha = contentAlpha), tileShape)
+                else if (checked) Modifier.clip(tileShape).background(AccentColor.copy(alpha = contentAlpha))
+                else Modifier.menuCardSurface(shape = tileShape)
             )
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -2478,7 +2541,9 @@ fun QuickSettingToggle(
         ) {
             QuickSettingLabel(
                 text = title,
-                color = if (checked) {
+                color = if (checked && hasselbladStyle) {
+                    Color(0xFFFF7E15).copy(alpha = contentAlpha)
+                } else if (checked) {
                     OnAccentColor.copy(alpha = contentAlpha)
                 } else {
                     Color.White.copy(alpha = 0.9f * contentAlpha)
@@ -2493,7 +2558,9 @@ fun QuickSettingToggle(
                     .size(8.dp)
                     .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(
-                        if (checked) {
+                        if (checked && hasselbladStyle) {
+                            Color(0xFFFF7E15).copy(alpha = contentAlpha)
+                        } else if (checked) {
                             OnAccentColor.copy(alpha = contentAlpha)
                         } else {
                             Color.White.copy(alpha = 0.2f * contentAlpha)

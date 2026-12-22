@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +88,8 @@ import com.styropyr0.prismal.components.PrismalSegmentedControl
 import com.styropyr0.prismal.sources.prismalGlassLayer
 import com.styropyr0.prismal.sources.rememberPrismalGlassLayer
 import com.hinnka.mycamera.ui.theme.AccentColor
+import com.hinnka.mycamera.ui.theme.LocalHasselbladUiStyle
+import com.hinnka.mycamera.ui.theme.InterFontFamily
 import com.hinnka.mycamera.preview.EyeFocusPreviewFrame
 import com.hinnka.mycamera.preview.PreviewSubjectTrackingProcessor
 import com.hinnka.mycamera.ui.theme.accentContentColor
@@ -1467,6 +1470,12 @@ fun CameraScreen(
         )
     }
 
+    CompositionLocalProvider(
+        LocalHasselbladUiStyle provides (uiStyle == "HASSELBLAD"),
+        LocalTextStyle provides LocalTextStyle.current.copy(
+            fontFamily = if (uiStyle == "HASSELBLAD") InterFontFamily else LocalTextStyle.current.fontFamily
+        )
+    ) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -1723,6 +1732,7 @@ fun CameraScreen(
                 onFlashToggle = {
                     viewModel.toggleFlash()
                 },
+                onFlashSelect = viewModel::setFlashMode,
                 useLivePhoto = useLivePhoto,
                 onLivePhotoToggle = { viewModel.setUseLivePhoto(!state.useLivePhoto) },
                 useRaw = useRaw && state.isRawSupported,
@@ -1747,6 +1757,9 @@ fun CameraScreen(
                 onSettingsClick = {
                     activePanel = if (activePanel == ActivePanel.SETTINGS) ActivePanel.NONE else ActivePanel.SETTINGS
                 },
+                hasselbladStyle = uiStyle == "HASSELBLAD",
+                evValue = state.exposureCompensation * state.getExposureCompensationStep(),
+                onEvClick = { onParameterClick(CameraParameter.EXPOSURE_COMPENSATION) },
                 modifier = Modifier
                     .padding(top = topSafePadding)
                     .offset(y = topBarOffset)
@@ -1777,6 +1790,7 @@ fun CameraScreen(
                         onLensSwitch = { lensId -> switchToLensWithPreviewTransition(lensId) },
                         enabled = true,
                         allowLensSwitch = !topOffPositionLockActive,
+                        hasselbladStyle = uiStyle == "HASSELBLAD",
                         modifier = Modifier
                             .weight(1f)
                             .align(Alignment.Bottom)
@@ -3528,9 +3542,23 @@ fun CameraScreen(
                             Spacer(modifier = Modifier.height(0.dp))
                         }
                     },
-                    // Hide the manual controls (EV/Tv/ISO/AF/AWB and their value ruler)
-                    // in both Photo and Video modes without changing capture functionality.
-                    parameterRuler = {},
+                    // The Hasselblad Flash/EV capsule opens Camera Pro's existing exposure ruler.
+                    // Keep all manual controls hidden in Original mode as before.
+                    parameterRuler = {
+                        AnimatedVisibility(
+                            visible = uiStyle == "HASSELBLAD" && showParameterRuler,
+                            enter = expandVertically(
+                                expandFrom = Alignment.Bottom,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f)
+                            ) + fadeIn(tween(140)),
+                            exit = shrinkVertically(
+                                shrinkTowards = Alignment.Bottom,
+                                animationSpec = tween(210)
+                            ) + fadeOut(tween(120))
+                        ) {
+                            parameterRuler(Modifier.fillMaxWidth())
+                        }
+                    },
                     parameterBar = {},
                     captureControls = {
                         // The video-edit glass panel occupies the lower camera area.
@@ -3726,6 +3754,7 @@ fun CameraScreen(
             onVideoAudioInputChange = { viewModel.setVideoAudioInputId(it) },
             useRaw = useRaw && state.isRawSupported,
             isRawSupported = state.isRawSupported,
+            onRawToggle = { viewModel.toggleRaw() },
             rawDcpId = rawDcpId,
             rawDcpIdsByLens = rawDcpIdsByLens,
             rawDcpLensOptions = rawDcpLensOptions(state.availableCameras),
@@ -4020,6 +4049,7 @@ fun CameraScreen(
         }
 
     }
+        }
 }
 
 @Composable
@@ -4695,6 +4725,7 @@ private fun Controls(
 
                 CaptureModeSwitcher(
                     oppoStyle = uiStyle == "OPPO",
+                    hasselbladStyle = uiStyle == "HASSELBLAD",
                     modeSwitcherBackdrop = modeSwitcherBackdrop,
                     // Pro/RAW remains an internal capture option, not a visible mode.
                     shootingMode = if (state.captureMode == CaptureMode.VIDEO) {
@@ -4720,9 +4751,13 @@ private fun Controls(
                         .align(Alignment.CenterEnd)
                         .padding(end = sideControlInset ?: 32.dp)
                         .size(CameraControlsLayoutDefaults.SideButtonSize)
+                        .then(
+                            if (uiStyle == "HASSELBLAD") Modifier.border(0.55.dp, Color(0x20FFFFFF), CircleShape)
+                            else Modifier
+                        )
                         .autoRotate(),
                     shape = CircleShape,
-                    backgroundColor = Color.White.copy(alpha = 0.12f)
+                    backgroundColor = if (uiStyle == "HASSELBLAD") Color(0xFF1E1E20) else Color.White.copy(alpha = 0.12f)
                 ) {
                     Icon(
                         imageVector = AppIcons.RestartAlt,
@@ -4972,6 +5007,7 @@ fun CaptureButton(
     onLongPressEnd: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     val progressColor = AccentColor
     val showMultipleExposureProgress = captureMode == CaptureMode.PHOTO && multipleExposureEnabled
     val showCaptureProgress = captureMode == CaptureMode.PHOTO && isCapturing
@@ -5022,7 +5058,7 @@ fun CaptureButton(
 
     PhysicalButton(
         modifier = modifier
-            .size(CameraControlsLayoutDefaults.CaptureButtonSize)
+            .size(if (hasselbladStyle) 68.dp else CameraControlsLayoutDefaults.CaptureButtonSize)
             .scale(scale)
             .pointerInput(allowLongPress) {
                 var isLongPressStarted = false
@@ -5055,7 +5091,7 @@ fun CaptureButton(
                 )
             },
         shape = CircleShape,
-        backgroundColor = Color(0xFF2D2D2D),
+        backgroundColor = if (hasselbladStyle) Color(0xFF3E3E40) else Color(0xFF2D2D2D),
         contentAlignment = Alignment.Center
     ) {
         val ringColor = when {
@@ -5065,14 +5101,26 @@ fun CaptureButton(
                 if (isPaused) Color.White.copy(alpha = 0.8f)
                 else Color.Red.copy(alpha = pulseAlpha)
             }
-            else -> Color(0xFF505050)
+            else -> if (hasselbladStyle) Color(0x4DFFFFFF) else Color(0xFF505050)
         }
 
+        if (hasselbladStyle && captureMode == CaptureMode.PHOTO && !isCapturing) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val radius = size.minDimension / 2f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x55FF7E15), Color(0x18FF7E15), Color.Transparent),
+                        radius = radius * 1.18f
+                    ),
+                    radius = radius
+                )
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .border(
-                    width = if (captureMode == CaptureMode.VIDEO) 2.dp else 1.dp,
+                    width = if (hasselbladStyle) 0.8.dp else if (captureMode == CaptureMode.VIDEO) 2.dp else 1.dp,
                     color = ringColor,
                     shape = CircleShape
                 )
@@ -5081,18 +5129,24 @@ fun CaptureButton(
         // Center shutter surface
         val centerPadding by animateDpAsState(
             targetValue = when {
-                captureMode == CaptureMode.VIDEO && isVideoRecording -> 19.dp
+                captureMode == CaptureMode.VIDEO && isVideoRecording ->
+                    if (hasselbladStyle) 21.5.dp else 19.dp
                 progressRingCount > 0 -> CaptureProgressRingDefaults.contentPadding(progressRingCount)
+                hasselbladStyle -> 6.5.dp
                 else -> 3.dp
             },
             animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow),
             label = "centerPadding"
         )
         val centerCorner by animateDpAsState(
-            targetValue = if (captureMode == CaptureMode.VIDEO && isVideoRecording) 8.dp else 36.dp,
+            targetValue = if (captureMode == CaptureMode.VIDEO && isVideoRecording) 7.dp else if (hasselbladStyle) 28.dp else 36.dp,
             label = "centerCorner"
         )
         val defaultCenterBackground = when {
+            hasselbladStyle && captureMode == CaptureMode.VIDEO ->
+                Modifier.background(Brush.verticalGradient(listOf(Color(0xFFEE2E26), Color(0xFFD6211A))))
+            hasselbladStyle ->
+                Modifier.background(Brush.verticalGradient(listOf(Color(0xFFFF9624), Color(0xFFFF7E15), Color(0xFFF26C00))))
             captureMode == CaptureMode.VIDEO -> {
                 // Flat saturated red video shutter, matching the reference capture button.
                 Modifier.background(Color(0xFFFF3038))
@@ -5179,6 +5233,7 @@ private fun rememberPhotoCaptureProgress(progress: PhotoCaptureProgress?): State
 @Composable
 private fun CaptureModeSwitcher(
     oppoStyle: Boolean,
+    hasselbladStyle: Boolean,
     modeSwitcherBackdrop: PrismalBackdrop,
     shootingMode: CameraShootingMode,
     enabled: Boolean,
@@ -5241,6 +5296,63 @@ private fun CaptureModeSwitcher(
                     onClick = { onModeSelected(CameraShootingMode.PHOTO) },
                     modifier = Modifier.weight(1f),
                     selectedContentColor = Color(0xFFFF9A32)
+                )
+            }
+        }
+    } else if (hasselbladStyle) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .width(171.dp)
+                .height(CameraControlsLayoutDefaults.ModeSwitcherHeight)
+                .onGloballyPositioned { coordinates ->
+                    val bounds = coordinates.boundsInRoot()
+                    onVideoPillBoundsChanged(Rect(bounds.left, bounds.top, bounds.left + bounds.width / 2f, bounds.bottom))
+                }
+                .videoPillSwipeUpGesture(
+                    videoSelected = shootingMode == CameraShootingMode.VIDEO,
+                    enabled = enabled,
+                    onSwipeUp = onVideoEditSwipeUp
+                )
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF18181A))
+                .border(0.7.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+                .padding(3.dp)
+        ) {
+            val knobWidth = maxWidth / 2
+            val knobOffset by animateDpAsState(
+                targetValue = knobWidth * selectedIndex,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+                label = "hasselblad_mode_pill"
+            )
+            Box(
+                modifier = Modifier
+                    .offset(x = knobOffset)
+                    .width(knobWidth)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(Color(0xFF2C2C2E))
+            )
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ModeSwitcherItem(
+                    label = stringResource(R.string.capture_mode_video).uppercase() +
+                        if (shootingMode == CameraShootingMode.VIDEO) " ▴" else "",
+                    selected = shootingMode == CameraShootingMode.VIDEO,
+                    enabled = enabled,
+                    onClick = { onModeSelected(CameraShootingMode.VIDEO) },
+                    modifier = Modifier.weight(1f),
+                    selectedContentColor = Color(0xFFFF7E15)
+                )
+                ModeSwitcherItem(
+                    label = stringResource(R.string.capture_mode_photo).uppercase() +
+                        if (shootingMode != CameraShootingMode.VIDEO) " ▴" else "",
+                    selected = shootingMode != CameraShootingMode.VIDEO,
+                    enabled = enabled,
+                    onClick = { onModeSelected(CameraShootingMode.PHOTO) },
+                    modifier = Modifier.weight(1f),
+                    selectedContentColor = Color(0xFFFF7E15)
                 )
             }
         }

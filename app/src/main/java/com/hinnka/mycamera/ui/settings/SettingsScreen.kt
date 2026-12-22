@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +63,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Slider
@@ -81,6 +83,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,7 +99,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hinnka.mycamera.ui.theme.LocalHasselbladUiStyle
 import com.hinnka.mycamera.ui.theme.PremiumAmber
+import com.hinnka.mycamera.ui.theme.InterFontFamily
+import com.hinnka.mycamera.ui.theme.JakartaFontFamily
 import com.hinnka.mycamera.ui.theme.PremiumGold
 import com.hinnka.mycamera.ui.theme.AccentColor
 import com.hinnka.mycamera.ui.theme.OnAccentColor
@@ -319,6 +325,7 @@ fun SettingsScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val state by viewModel.state.collectAsState()
     val userPreferences by viewModel.userPreferences.collectAsState()
+    val isHasselbladUi = userPreferences.uiStyle == "HASSELBLAD"
     val showLevelIndicator by viewModel.showLevelIndicator.collectAsState(initial = false)
     val focusPeakingEnabled by viewModel.focusPeakingEnabled.collectAsState(initial = true)
     val eyeFocusEnabled by viewModel.eyeFocusEnabled.collectAsState()
@@ -1007,54 +1014,78 @@ fun SettingsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SettingsBackgroundColor)
+            .background(if (isHasselbladUi) Color.Black else SettingsBackgroundColor)
     ) {
-        Image(
+        if (!isHasselbladUi) Image(
             painter = settingsBackgroundPainter,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
         )
-            CompositionLocalProvider(LocalRippleConfiguration provides settingsRippleConfiguration) {
+            CompositionLocalProvider(
+                LocalHasselbladUiStyle provides isHasselbladUi,
+                LocalRippleConfiguration provides settingsRippleConfiguration,
+                LocalTextStyle provides LocalTextStyle.current.copy(
+                    fontFamily = if (isHasselbladUi) InterFontFamily else LocalTextStyle.current.fontFamily
+                )
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Transparent)
+                        .then(if (isHasselbladUi) Modifier.statusBarsPadding() else Modifier)
                         .navigationBarsPadding()
                 ) {
-            // 顶部标题栏
-            TopAppBar(
-                title = {
-                    Text(
-                        text = screenTitle,
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            if (selectedPage == null) {
-                                onBack()
-                            } else {
-                                selectedPage = null
-                            }
-                        },
-                        modifier = Modifier.autoRotate()
+            // Hasselblad rounded back/title header; Original keeps the existing Material toolbar.
+            if (isHasselbladUi) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable { if (selectedPage == null) onBack() else selectedPage = null }
+                            .background(Color(0xFF1E1E20))
+                            .autoRotate(),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.back),
-                            tint = Color.White
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = screenTitle,
+                        color = Color.White,
+                        fontFamily = JakartaFontFamily,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                TopAppBar(
+                    title = { Text(text = screenTitle, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium) },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { if (selectedPage == null) onBack() else selectedPage = null },
+                            modifier = Modifier.autoRotate()
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.back),
+                                tint = Color.White
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
                 )
-            )
+            }
 
             // 设置项列表
             Column(
@@ -2691,111 +2722,154 @@ private fun SettingsCategoryOverview(
     onPremiumClick: () -> Unit,
     onPageSelected: (SettingsPage) -> Unit
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
+    var activeOverviewTab by rememberSaveable { mutableStateOf("GENERAL") }
+
     if (showPremium) {
         PremiumCard(onClick = onPremiumClick)
         Spacer(modifier = Modifier.height(20.dp))
     }
 
-    SettingsSection(title = stringResource(R.string.settings_tab_camera)) {
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_assist),
-            description = listOf(
-                stringResource(R.string.settings_grid_lines),
-                stringResource(R.string.settings_level_indicator),
-                stringResource(R.string.settings_focus_peaking)
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.ASSIST) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_focus_lens),
-            description = listOf(
-                stringResource(R.string.settings_eye_focus),
-                stringResource(R.string.settings_default_focal_length),
-                stringResource(R.string.settings_camera_orientation),
-                stringResource(R.string.settings_add_isz_lens)
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.FOCUS_LENS) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_capture_storage),
-            description = listOf(
-                stringResource(R.string.settings_top_sheet_aspect_ratios),
-                stringResource(R.string.settings_multiple_exposure_count),
-                stringResource(R.string.settings_photo_quality),
-                stringResource(R.string.settings_auto_save),
-                stringResource(R.string.settings_save_location)
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.CAPTURE_STORAGE) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_video),
-            description = listOf(
-                stringResource(R.string.settings_nr_level),
-                stringResource(R.string.settings_edge_level),
-                stringResource(R.string.settings_separate_video_lut),
-                stringResource(R.string.settings_video_lock_lens),
-                stringResource(R.string.settings_virtual_telephoto_special_video),
-                stringResource(R.string.settings_video_lock_white_balance)
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.VIDEO) }
-        )
-        SettingsCategoryDivider()
+    // Hasselblad reference uses a compact General | Photo segmented pill.
+    // Each tab filters only the overview groups; all detailed Camera Pro pages remain intact.
+    if (hasselbladStyle) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF18181A))
+                .padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("GENERAL" to "General", "PHOTO" to "Photo").forEach { (tab, label) ->
+                val selected = activeOverviewTab == tab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(if (selected) Color(0xFF3C3C3F) else Color.Transparent)
+                        .clickable { activeOverviewTab = tab },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) Color.White else Color(0xFF8E8E93),
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
     }
 
-    Spacer(modifier = Modifier.height(22.dp))
-
-    SettingsSection(title = stringResource(R.string.settings_tab_system)) {
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_interface),
-            description = stringResource(R.string.settings_section_interface),
-            onClick = { onPageSelected(SettingsPage.INTERFACE) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_system_control),
-            description = listOf(
-                stringResource(R.string.settings_shutter_sound),
-                stringResource(R.string.settings_keep_screen_on),
-                stringResource(R.string.settings_screen_hdr),
-                stringResource(R.string.settings_volume_key_action)
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.SYSTEM_CONTROL) }
-        )
+    if (!hasselbladStyle || activeOverviewTab == "PHOTO") {
+        SettingsSection(title = stringResource(R.string.settings_tab_camera)) {
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_assist),
+                description = listOf(
+                    stringResource(R.string.settings_grid_lines),
+                    stringResource(R.string.settings_level_indicator),
+                    stringResource(R.string.settings_focus_peaking)
+                ).joinToString(" · "),
+                onClick = { onPageSelected(SettingsPage.ASSIST) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_focus_lens),
+                description = listOf(
+                    stringResource(R.string.settings_eye_focus),
+                    stringResource(R.string.settings_default_focal_length),
+                    stringResource(R.string.settings_camera_orientation),
+                    stringResource(R.string.settings_add_isz_lens)
+                ).joinToString(" · "),
+                onClick = { onPageSelected(SettingsPage.FOCUS_LENS) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_capture_storage),
+                description = listOf(
+                    stringResource(R.string.settings_top_sheet_aspect_ratios),
+                    stringResource(R.string.settings_multiple_exposure_count),
+                    stringResource(R.string.settings_photo_quality),
+                    stringResource(R.string.settings_auto_save),
+                    stringResource(R.string.settings_save_location)
+                ).joinToString(" · "),
+                onClick = { onPageSelected(SettingsPage.CAPTURE_STORAGE) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_video),
+                description = listOf(
+                    stringResource(R.string.settings_nr_level),
+                    stringResource(R.string.settings_edge_level),
+                    stringResource(R.string.settings_separate_video_lut),
+                    stringResource(R.string.settings_video_lock_lens),
+                    stringResource(R.string.settings_virtual_telephoto_special_video),
+                    stringResource(R.string.settings_video_lock_white_balance)
+                ).joinToString(" · "),
+                onClick = { onPageSelected(SettingsPage.VIDEO) }
+            )
+            SettingsCategoryDivider()
+        }
     }
 
-    Spacer(modifier = Modifier.height(22.dp))
+    if (!hasselbladStyle || activeOverviewTab == "GENERAL") {
+        Spacer(modifier = Modifier.height(22.dp))
 
-    SettingsSection(title = stringResource(R.string.settings_section_management)) {
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_management),
-            description = stringResource(R.string.settings_section_management),
-            onClick = { onPageSelected(SettingsPage.CONTENT_MANAGEMENT) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.ai_service),
-            description = stringResource(R.string.ai_service),
-            onClick = { onPageSelected(SettingsPage.AI_SERVICE) }
-        )
-        SettingsCategoryDivider()
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_data_maintenance),
-            description = stringResource(R.string.settings_section_data_maintenance),
-            onClick = { onPageSelected(SettingsPage.DATA_MAINTENANCE) }
-        )
-    }
+        SettingsSection(title = stringResource(R.string.settings_tab_system)) {
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_interface),
+                description = stringResource(R.string.settings_section_interface),
+                onClick = { onPageSelected(SettingsPage.INTERFACE) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_system_control),
+                description = listOf(
+                    stringResource(R.string.settings_shutter_sound),
+                    stringResource(R.string.settings_keep_screen_on),
+                    stringResource(R.string.settings_screen_hdr),
+                    stringResource(R.string.settings_volume_key_action)
+                ).joinToString(" · "),
+                onClick = { onPageSelected(SettingsPage.SYSTEM_CONTROL) }
+            )
+        }
 
-    Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-    SettingsSection(title = stringResource(R.string.settings_section_help_about)) {
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_help_about),
-            description = stringResource(R.string.settings_section_help_about),
-            onClick = { onPageSelected(SettingsPage.HELP_ABOUT) }
-        )
+        SettingsSection(title = stringResource(R.string.settings_section_management)) {
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_management),
+                description = stringResource(R.string.settings_section_management),
+                onClick = { onPageSelected(SettingsPage.CONTENT_MANAGEMENT) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.ai_service),
+                description = stringResource(R.string.ai_service),
+                onClick = { onPageSelected(SettingsPage.AI_SERVICE) }
+            )
+            SettingsCategoryDivider()
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_data_maintenance),
+                description = stringResource(R.string.settings_section_data_maintenance),
+                onClick = { onPageSelected(SettingsPage.DATA_MAINTENANCE) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        SettingsSection(title = stringResource(R.string.settings_section_help_about)) {
+            NavigationSettingItem(
+                title = stringResource(R.string.settings_section_help_about),
+                description = stringResource(R.string.settings_section_help_about),
+                onClick = { onPageSelected(SettingsPage.HELP_ABOUT) }
+            )
+        }
     }
 }
 
@@ -3131,6 +3205,7 @@ fun SettingsSection(
     onToggleExpand: () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     Column(modifier = modifier) {
         if (showTitle && !isExpandable) {
             Text(
@@ -3144,8 +3219,13 @@ fun SettingsSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFF1B1B1B))
+                .clip(RoundedCornerShape(if (hasselbladStyle) 18.dp else 22.dp))
+                .background(if (hasselbladStyle) Color(0xFF141416) else Color(0xFF1B1B1B))
+                .border(
+                    width = if (hasselbladStyle) 0.8.dp else 0.dp,
+                    color = if (hasselbladStyle) Color(0xFF242426) else Color.Transparent,
+                    shape = RoundedCornerShape(if (hasselbladStyle) 18.dp else 22.dp)
+                )
         ) {
             if (isExpandable) {
                 Row(
@@ -3199,6 +3279,7 @@ fun SwitchSettingItem(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -3235,10 +3316,10 @@ fun SwitchSettingItem(
             onCheckedChange = onCheckedChange,
             enabled = enabled,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = OnAccentColor,
-                checkedTrackColor = AccentColor,
+                checkedThumbColor = if (hasselbladStyle) Color.White else OnAccentColor,
+                checkedTrackColor = if (hasselbladStyle) Color(0xFFFF7E15) else AccentColor,
                 uncheckedThumbColor = Color.White.copy(alpha = 0.6f),
-                uncheckedTrackColor = Color.White.copy(alpha = 0.2f)
+                uncheckedTrackColor = if (hasselbladStyle) Color(0xFF48484A) else Color.White.copy(alpha = 0.2f)
             )
         )
     }
@@ -5711,6 +5792,7 @@ fun DefaultFocalLengthSetting(
 @Composable
 private fun UiStyleSetting(currentStyle: String, onStyleSelected: (String) -> Unit) {
     val options = listOf(
+        "HASSELBLAD" to "Hasselblad",
         "ORIGINAL" to "Original",
         "OPPO" to "OPPO",
         "ONE_UI" to "One UI",
@@ -5718,6 +5800,7 @@ private fun UiStyleSetting(currentStyle: String, onStyleSelected: (String) -> Un
     )
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text("UI Style", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text("Hasselblad UI keeps all Camera Pro capture options. Original returns to the standard interface.", color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 3.dp, bottom = 8.dp))
         Text(
             "Choose the camera interface layout",
             color = Color.White.copy(alpha = 0.65f),
