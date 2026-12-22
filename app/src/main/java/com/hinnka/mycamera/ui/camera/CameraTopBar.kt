@@ -47,8 +47,6 @@ import com.hinnka.mycamera.ui.icons.AppIcons
 
 @Composable
 fun CameraTopBar(
-    var flashExpanded by remember { mutableStateOf(false) }
-    LaunchedEffect(captureMode) { flashExpanded = false }
     captureMode: CaptureMode,
     isRecording: Boolean,
     recordingElapsedMs: Long,
@@ -74,6 +72,9 @@ fun CameraTopBar(
     onEvClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var flashExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(captureMode) { flashExpanded = false }
+
     if (captureMode == CaptureMode.VIDEO) {
         VideoTopBar(
             isRecording = isRecording,
