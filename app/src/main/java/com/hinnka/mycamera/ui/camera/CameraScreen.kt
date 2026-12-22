@@ -3541,9 +3541,13 @@ fun CameraScreen(
                             Spacer(modifier = Modifier.height(0.dp))
                         }
                     },
-                    // Hide the manual controls (EV/Tv/ISO/AF/AWB and their value ruler)
-                    // in both Photo and Video modes without changing capture functionality.
-                    parameterRuler = {},
+                    // The Hasselblad Flash/EV capsule opens Camera Pro's existing exposure ruler.
+                    // Keep all manual controls hidden in Original mode as before.
+                    parameterRuler = {
+                        if (uiStyle == "HASSELBLAD" && showParameterRuler) {
+                            parameterRuler(Modifier.fillMaxWidth())
+                        }
+                    },
                     parameterBar = {},
                     captureControls = {
                         // The video-edit glass panel occupies the lower camera area.
