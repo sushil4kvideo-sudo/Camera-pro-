@@ -65,6 +65,7 @@ import com.hinnka.mycamera.video.VideoCodec
 import com.hinnka.mycamera.ui.icons.AppIcons
 import com.hinnka.mycamera.ui.theme.AccentColor
 import com.hinnka.mycamera.ui.theme.OnAccentColor
+import com.hinnka.mycamera.ui.theme.LocalHasselbladUiStyle
 
 private enum class VideoSettingPanel {
     ASPECT_RATIO,
@@ -194,10 +195,37 @@ fun CameraTopSheet(
         }
     }
 
+    val hasselbladStyle = LocalHasselbladUiStyle.current
     AnimatedVisibility(
         visible = visible,
-        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+        enter = if (hasselbladStyle) {
+            fadeIn(tween(140)) +
+                scaleIn(
+                    initialScale = 0.90f,
+                    transformOrigin = TransformOrigin(0.5f, 0f),
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f)
+                ) +
+                slideInVertically(
+                    initialOffsetY = { -it / 7 },
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f)
+                )
+        } else {
+            slideInVertically(initialOffsetY = { -it }) + fadeIn()
+        },
+        exit = if (hasselbladStyle) {
+            fadeOut(tween(120)) +
+                scaleOut(
+                    targetScale = 0.92f,
+                    transformOrigin = TransformOrigin(0.5f, 0f),
+                    animationSpec = tween(210)
+                ) +
+                slideOutVertically(
+                    targetOffsetY = { -it / 7 },
+                    animationSpec = tween(210)
+                )
+        } else {
+            slideOutVertically(targetOffsetY = { -it }) + fadeOut()
+        },
         modifier = modifier
     ) {
         OppoCameraGlassSurface(
