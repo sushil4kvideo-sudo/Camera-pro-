@@ -231,7 +231,7 @@ data class UserPreferences(
     val colorPaletteEnabled: Boolean = false,
     val developAnimationStyle: DevelopAnimationStyle = DevelopAnimationStyle.FILM,
     val backgroundImage: String = "camera_bg_black", // Default to solid black background
-    val uiStyle: String = "ORIGINAL",
+    val uiStyle: String = "HASSELBLAD",
     val accentColor: Int = AppAppearance.DEFAULT_ACCENT_COLOR,
     val captureButtonStyle: CaptureButtonStyle = CaptureButtonStyle.DEFAULT,
     val captureButtonColor: Int = 0xFFFFFFFF.toInt(),
@@ -889,7 +889,7 @@ class UserPreferencesRepository(private val context: Context) {
                     it.name == preferences[DEVELOP_ANIMATION_STYLE]
                 } ?: DevelopAnimationStyle.FILM,
                 backgroundImage = preferences[BACKGROUND_IMAGE] ?: "camera_bg_black",
-                uiStyle = preferences[UI_STYLE] ?: "ORIGINAL",
+                uiStyle = preferences[UI_STYLE] ?: "HASSELBLAD",
                 captureButtonStyle = CaptureButtonStyle.fromPersistedName(
                     preferences[CAPTURE_BUTTON_STYLE]
                 ),

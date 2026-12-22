@@ -7889,10 +7889,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
      */
     val uiStyle: StateFlow<String> = userPreferencesRepository.userPreferences
         .map { it.uiStyle }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "ORIGINAL")
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "HASSELBLAD")
 
     fun setUiStyle(style: String) {
-        if (style !in setOf("ORIGINAL", "OPPO", "ONE_UI", "CUSTOM")) return
+        if (style !in setOf("ORIGINAL", "OPPO", "ONE_UI", "CUSTOM", "HASSELBLAD")) return
         viewModelScope.launch { userPreferencesRepository.saveUiStyle(style) }
     }
 

@@ -2,19 +2,26 @@ package com.hinnka.mycamera.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.hinnka.mycamera.model.AppAppearance
 
+val LocalHasselbladUiStyle = staticCompositionLocalOf { false }
+
+private val HasselbladOrange = Color(0xFFFF7E15)
+
 val DefaultAccentColor = Color(AppAppearance.DEFAULT_ACCENT_COLOR)
 
 /** One configurable accent for controls, camera selections, progress and professional mode. */
 val AccentColor: Color
-    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+    @Composable @ReadOnlyComposable get() =
+        if (LocalHasselbladUiStyle.current) HasselbladOrange else MaterialTheme.colorScheme.primary
 
 val OnAccentColor: Color
-    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onPrimary
+    @Composable @ReadOnlyComposable get() =
+        if (LocalHasselbladUiStyle.current) Color.Black else MaterialTheme.colorScheme.onPrimary
 
 /** Choose the foreground with the higher WCAG contrast on a solid accent. */
 fun accentContentColor(color: Color): Color =
