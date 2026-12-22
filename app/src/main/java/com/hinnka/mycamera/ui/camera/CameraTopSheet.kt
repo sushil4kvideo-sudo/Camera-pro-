@@ -130,6 +130,7 @@ fun CameraTopSheet(
     onVideoAudioInputChange: (String) -> Unit,
     useRaw: Boolean,
     isRawSupported: Boolean,
+    onRawToggle: () -> Unit,
     rawDcpId: String?,
     rawDcpIdsByLens: Map<String, String?> = emptyMap(),
     rawDcpLensOptions: List<RawDcpLensOption> = emptyList(),
@@ -290,6 +291,20 @@ fun CameraTopSheet(
                         horizontalSpacing = 5.dp,
                         verticalSpacing = 4.dp
                     ) { itemModifier ->
+                        if (hasselbladStyle) {
+                            PhotoMenuQuickTile(
+                                label = "RAW ${if (useRaw && isRawSupported) "ON" else "OFF"}",
+                                leadingIcon = { tint ->
+                                    Icon(AppIcons.Layers, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                                },
+                                selected = useRaw && isRawSupported,
+                                checked = useRaw && isRawSupported,
+                                enabled = isRawSupported,
+                                showStatusDot = true,
+                                onClick = onRawToggle,
+                                modifier = itemModifier
+                            )
+                        }
                         if (isProfessionalMode) {
                             PhotoMenuQuickTile(
                                 title = stringResource(R.string.settings_raw_color_engine),

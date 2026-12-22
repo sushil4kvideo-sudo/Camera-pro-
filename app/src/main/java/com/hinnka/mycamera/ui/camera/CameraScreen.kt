@@ -1757,6 +1757,8 @@ fun CameraScreen(
                     activePanel = if (activePanel == ActivePanel.SETTINGS) ActivePanel.NONE else ActivePanel.SETTINGS
                 },
                 hasselbladStyle = uiStyle == "HASSELBLAD",
+                evValue = state.exposureCompensation * state.getExposureCompensationStep(),
+                onEvClick = { onParameterClick(CameraParameter.EXPOSURE_COMPENSATION) },
                 modifier = Modifier
                     .padding(top = topSafePadding)
                     .offset(y = topBarOffset)
@@ -3737,6 +3739,7 @@ fun CameraScreen(
             onVideoAudioInputChange = { viewModel.setVideoAudioInputId(it) },
             useRaw = useRaw && state.isRawSupported,
             isRawSupported = state.isRawSupported,
+            onRawToggle = { viewModel.toggleRaw() },
             rawDcpId = rawDcpId,
             rawDcpIdsByLens = rawDcpIdsByLens,
             rawDcpLensOptions = rawDcpLensOptions(state.availableCameras),

@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -42,10 +43,7 @@ import com.hinnka.mycamera.video.VideoCapabilities
 import com.hinnka.mycamera.video.VideoConfig
 import com.hinnka.mycamera.video.VideoLogProfile
 import com.hinnka.mycamera.video.VideoResolutionPreset
-import com.hinnka.mycamera.ui.icons.AppIcons
-
-@Composable
-fun CameraTopBar(
+import com.hinnka.mycamera.ui.iconfun CameraTopBar(
     captureMode: CaptureMode,
     isRecording: Boolean,
     recordingElapsedMs: Long,
@@ -66,6 +64,8 @@ fun CameraTopBar(
     onVideoHdrToggle: () -> Unit,
     onSettingsClick: () -> Unit,
     hasselbladStyle: Boolean = false,
+    evValue: Float = 0f,
+    onEvClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (captureMode == CaptureMode.VIDEO) {
@@ -84,6 +84,84 @@ fun CameraTopBar(
             hasselbladStyle = hasselbladStyle,
             modifier = modifier
         )
+        return
+    }
+
+    if (hasselbladStyle) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(top = 34.dp, start = 14.dp, end = 14.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .height(33.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF1A1A1C))
+                    .border(0.7.dp, Color(0x20FFFFFF), CircleShape)
+                    .padding(start = 5.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TopBarActionButton(
+                    onClick = onFlashToggle,
+                    contentDescription = stringResource(R.string.flash)
+                ) {
+                    Icon(
+                        imageVector = when (flashMode) {
+                            0 -> AppIcons.FlashOff
+                            1 -> AppIcons.FlashOn
+                            2 -> AppIcons.FlashlightOn
+                            else -> AppIcons.FlashOff
+                        },
+                        contentDescription = null,
+                        tint = if (flashMode != 0) Color(0xFFFF7E15) else Color.White,
+                        modifier = Modifier.size(18.dp).autoRotate()
+                    )
+                }
+                Spacer(modifier = Modifier.width(7.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(interactionSource = null, indication = null, onClick = onEvClick)
+                        .padding(vertical = 5.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "EV",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (kotlin.math.abs(evValue) > 0.05f) Color(0xFFFF7E15) else Color(0xB3FFFFFF)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = formatHasselbladEv(evValue),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (kotlin.math.abs(evValue) > 0.05f) Color(0xFFFF7E15) else Color.White
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clickable(interactionSource = null, indication = null, onClick = onSettingsClick),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(39.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1A1A1C))
+                        .border(0.6.dp, Color(0x20FFFFFF), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SixDotMenuIcon()
+                }
+            }
+        }
         return
     }
 
@@ -192,6 +270,11 @@ fun CameraTopBar(
     }
 }
 
+
+private fun formatHasselbladEv(value: Float): String {
+    val formatted = String.format(Locale.US, "%.1f", value)
+    return if (value > 0.05f) "+$formatted" else formatted
+}
 
 @Composable
 private fun TopBarActionButton(
