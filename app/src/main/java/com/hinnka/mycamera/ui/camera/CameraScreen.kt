@@ -3558,7 +3558,17 @@ fun CameraScreen(
                     // The Hasselblad Flash/EV capsule opens Camera Pro's existing exposure ruler.
                     // Keep all manual controls hidden in Original mode as before.
                     parameterRuler = {
-                        if (uiStyle == "HASSELBLAD" && showParameterRuler) {
+                        AnimatedVisibility(
+                            visible = uiStyle == "HASSELBLAD" && showParameterRuler,
+                            enter = expandVertically(
+                                expandFrom = Alignment.Bottom,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f)
+                            ) + fadeIn(tween(140)),
+                            exit = shrinkVertically(
+                                shrinkTowards = Alignment.Bottom,
+                                animationSpec = tween(210)
+                            ) + fadeOut(tween(120))
+                        ) {
                             parameterRuler(Modifier.fillMaxWidth())
                         }
                     },
