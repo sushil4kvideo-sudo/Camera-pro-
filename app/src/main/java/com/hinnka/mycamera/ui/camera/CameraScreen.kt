@@ -1732,20 +1732,7 @@ fun CameraScreen(
                 onFlashToggle = {
                     viewModel.toggleFlash()
                 },
-                onFlashSelect = { targetMode ->
-                    var nextMode = state.flashMode
-                    repeat(3) {
-                        if (nextMode != targetMode) {
-                            viewModel.toggleFlash()
-                            nextMode = when (nextMode) {
-                                0 -> 1
-                                1 -> 2
-                                2 -> 0
-                                else -> 0
-                            }
-                        }
-                    }
-                },
+                onFlashSelect = viewModel::setFlashMode,
                 useLivePhoto = useLivePhoto,
                 onLivePhotoToggle = { viewModel.setUseLivePhoto(!state.useLivePhoto) },
                 useRaw = useRaw && state.isRawSupported,

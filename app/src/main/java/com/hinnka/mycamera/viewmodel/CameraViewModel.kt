@@ -4846,6 +4846,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    /** Set a concrete Camera2 flash mode selected from the Hasselblad quick pill. */
+    fun setFlashMode(mode: Int) {
+        cameraController.setFlashMode(mode.coerceIn(0, 2))
+    }
+
     /**
      * 设置曝光自动模式
      */
