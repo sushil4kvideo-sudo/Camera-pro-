@@ -47,11 +47,14 @@ import com.hinnka.mycamera.ui.icons.AppIcons
 
 @Composable
 fun CameraTopBar(
+    var flashExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(captureMode) { flashExpanded = false }
     captureMode: CaptureMode,
     isRecording: Boolean,
     recordingElapsedMs: Long,
     flashMode: Int,
     onFlashToggle: () -> Unit,
+    onFlashSelect: (Int) -> Unit = {},
     useLivePhoto: Boolean,
     onLivePhotoToggle: () -> Unit,
     useRaw: Boolean,
@@ -98,52 +101,115 @@ fun CameraTopBar(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .height(33.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF1A1A1C))
-                    .border(0.7.dp, Color(0x20FFFFFF), CircleShape)
-                    .padding(start = 5.dp, end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TopBarActionButton(
-                    onClick = onFlashToggle,
-                    contentDescription = stringResource(R.string.flash)
-                ) {
-                    Icon(
-                        imageVector = when (flashMode) {
-                            0 -> AppIcons.FlashOff
-                            1 -> AppIcons.FlashOn
-                            2 -> AppIcons.FlashlightOn
-                            else -> AppIcons.FlashOff
-                        },
-                        contentDescription = null,
-                        tint = if (flashMode != 0) Color(0xFFFF7E15) else Color.White,
-                        modifier = Modifier.size(18.dp).autoRotate()
-                    )
-                }
-                Spacer(modifier = Modifier.width(7.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(interactionSource = null, indication = null, onClick = onEvClick)
-                        .padding(vertical = 5.dp, horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "EV",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (kotlin.math.abs(evValue) > 0.05f) Color(0xFFFF7E15) else Color(0xB3FFFFFF)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = formatHasselbladEv(evValue),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (kotlin.math.abs(evValue) > 0.05f) Color(0xFFFF7E15) else Color.White
-                    )
+            AnimatedContent(
+                targetState = flashExpanded,
+                modifier = Modifier.weight(1f),
+                transitionSpec = {
+                    (fadeIn(tween(170)) + scaleIn(
+                        initialScale = 0.72f,
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.08f, 0.5f),
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    )) togetherWith (fadeOut(tween(120)) + scaleOut(
+                        targetScale = 0.80f,
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.08f, 0.5f)
+                    ))
+                },
+                label = "hasselblad_flash_expand"
+            ) { expanded ->
+                if (expanded) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1A1A1C))
+                            .border(0.7.dp, Color(0x20FFFFFF), CircleShape)
+                            .padding(horizontal = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        TopBarActionButton(
+                            onClick = { flashExpanded = false },
+                            contentDescription = stringResource(R.string.flash)
+                        ) {
+                            Icon(
+                                imageVector = when (flashMode) {
+                                    0 -> AppIcons.FlashOff
+                                    1 -> AppIcons.FlashOn
+                                    2 -> AppIcons.FlashlightOn
+                                    else -> AppIcons.FlashOff
+                                },
+                                contentDescription = null,
+                                tint = if (flashMode != 0) Color(0xFFFF7E15) else Color.White,
+                                modifier = Modifier.size(18.dp).autoRotate()
+                            )
+                        }
+                        HasselbladFlashOption("OFF", flashMode == 0) {
+                            onFlashSelect(0)
+                            flashExpanded = false
+                        }
+                        HasselbladFlashOption("ON", flashMode == 1) {
+                            onFlashSelect(1)
+                            flashExpanded = false
+                        }
+                        HasselbladFlashOption("TORCH", flashMode == 2) {
+                            onFlashSelect(2)
+                            flashExpanded = false
+                        }
+                        HasselbladFlashOption("EV ${formatHasselbladEv(evValue)}", false, onEvClick)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .height(33.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1A1A1C))
+                            .border(0.7.dp, Color(0x20FFFFFF), CircleShape)
+                            .padding(start = 5.dp, end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TopBarActionButton(
+                            onClick = { flashExpanded = true },
+                            contentDescription = stringResource(R.string.flash)
+                        ) {
+                            Icon(
+                                imageVector = when (flashMode) {
+                                    0 -> AppIcons.FlashOff
+                                    1 -> AppIcons.FlashOn
+                                    2 -> AppIcons.FlashlightOn
+                                    else -> AppIcons.FlashOff
+                                },
+                                contentDescription = null,
+                                tint = if (flashMode != 0) Color(0xFFFF7E15) else Color.White,
+                                modifier = Modifier.size(18.dp).autoRotate()
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(interactionSource = null, indication = null, onClick = onEvClick)
+                                .padding(vertical = 5.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "EV",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (kotlin.math.abs(evValue) > 0.05f) Color(0xFFFF7E15) else Color(0xB3FFFFFF)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = formatHasselbladEv(evValue),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (kotlin.math.abs(evValue) > 0.05f) Color(0xFFFF7E15) else Color.White
+                            )
+                        }
+                    }
                 }
             }
 
@@ -273,6 +339,25 @@ fun CameraTopBar(
     }
 }
 
+
+@Composable
+private fun HasselbladFlashOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Text(
+        text = label,
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(interactionSource = null, indication = null, onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 8.dp),
+        fontSize = 10.5.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        color = if (selected) Color(0xFFFF7E15) else Color.White.copy(alpha = 0.85f),
+        maxLines = 1
+    )
+}
 
 private fun formatHasselbladEv(value: Float): String {
     val formatted = String.format(Locale.US, "%.1f", value)
