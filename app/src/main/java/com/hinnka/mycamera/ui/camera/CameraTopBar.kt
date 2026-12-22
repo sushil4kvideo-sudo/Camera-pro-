@@ -43,7 +43,10 @@ import com.hinnka.mycamera.video.VideoCapabilities
 import com.hinnka.mycamera.video.VideoConfig
 import com.hinnka.mycamera.video.VideoLogProfile
 import com.hinnka.mycamera.video.VideoResolutionPreset
-import com.hinnka.mycamera.ui.iconfun CameraTopBar(
+import com.hinnka.mycamera.ui.icons.AppIcons
+
+@Composable
+fun CameraTopBar(
     captureMode: CaptureMode,
     isRecording: Boolean,
     recordingElapsedMs: Long,
